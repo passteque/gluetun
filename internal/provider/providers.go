@@ -73,7 +73,7 @@ func NewProviders(storage Storage, timeNow func() time.Time,
 		providers.Perfectprivacy:        perfectprivacy.New(storage, randSource, unzipper, updaterWarner),
 		providers.Privado:               privado.New(storage, randSource, client, updaterWarner),
 		providers.PrivateInternetAccess: privateinternetaccess.New(storage, randSource, timeNow, client),
-		providers.Privatevpn:            privatevpn.New(storage, randSource, unzipper, updaterWarner, parallelResolver),
+		providers.Privatevpn:            privatevpn.New(storage, randSource, client, updaterWarner, parallelResolver),
 		providers.Protonvpn:             protonvpn.New(storage, randSource, client, updaterWarner, *credentials.ProtonEmail, *credentials.ProtonPassword, *credentials.ProtonTOTPSecret, *credentials.ProtonTOTPCode), //nolint:lll
 		providers.Purevpn:               purevpn.New(storage, randSource, client, updaterWarner, parallelResolver),
 		providers.SlickVPN:              slickvpn.New(storage, randSource, client, updaterWarner, parallelResolver),
