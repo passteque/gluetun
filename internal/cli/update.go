@@ -40,6 +40,7 @@ func (c *CLI) Update(ctx context.Context, args []string, logger UpdaterLogger) e
 	options := settings.Updater{}
 	var endUserMode, maintainerMode, updateAll bool
 	var dnsServer, csvProviders, ipToken, protonUsername, protonEmail, protonPassword string
+	var protonTOTPSecret, protonTOTPCode string
 	flagSet := flag.NewFlagSet("update", flag.ExitOnError)
 	flagSet.BoolVar(&endUserMode, "enduser", false, "Write results to /gluetun/servers.json (for end users)")
 	flagSet.BoolVar(&maintainerMode, "maintainer", false,
@@ -56,6 +57,11 @@ func (c *CLI) Update(ctx context.Context, args []string, logger UpdaterLogger) e
 		"(Retro-compatibility) Username to use to authenticate with Proton. Use -proton-email instead.") // v4 remove this
 	flagSet.StringVar(&protonEmail, "proton-email", "", "Email to use to authenticate with Proton")
 	flagSet.StringVar(&protonPassword, "proton-password", "", "Password to use to authenticate with Proton")
+	flagSet.StringVar(&protonTOTPSecret, "proton-totp-secret", "",
+		"TOTP secret key to use for two-factor authentication with Proton")
+	flagSet.StringVar(&protonTOTPCode, "proton-totp-code", "",
+		"6-digit temporary TOTP code shown in the authenticator app, as an "+
+			"alternative to the TOTP secret")
 	if err := flagSet.Parse(args); err != nil {
 		return err
 	}
@@ -85,6 +91,8 @@ func (c *CLI) Update(ctx context.Context, args []string, logger UpdaterLogger) e
 		}
 		options.ProtonEmail = &protonEmail
 		options.ProtonPassword = &protonPassword
+		options.ProtonTOTPSecret = &protonTOTPSecret
+		options.ProtonTOTPCode = &protonTOTPCode
 	}
 
 	options.SetDefaults(options.Providers[0])
