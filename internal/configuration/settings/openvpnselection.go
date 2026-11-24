@@ -53,6 +53,7 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 	// Validate TCP
 	if o.Protocol == constants.TCP && helpers.IsOneOf(
 		vpnProvider,
+		providers.GhostPath,
 		providers.Giganews,
 		providers.Ipvanish,
 		providers.Vyprvpn,
@@ -68,7 +69,7 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 			providers.Privatevpn, providers.Purevpn, providers.Torguard:
 		// no custom port allowed
 		case providers.Expressvpn, providers.Fastestvpn,
-			providers.Giganews, providers.Ipvanish,
+			providers.GhostPath, providers.Giganews, providers.Ipvanish,
 			providers.Surfshark, providers.VPNSecure,
 			providers.VPNUnlimited, providers.Vyprvpn:
 			return fmt.Errorf("custom endpoint port is not allowed: for VPN service provider %s", vpnProvider)
