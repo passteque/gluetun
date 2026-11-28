@@ -99,7 +99,11 @@ func modifyConfig(lines []string, connection models.Connection,
 	if settings.ProcessUser != "root" {
 		modified = append(modified, "user "+settings.ProcessUser)
 		modified = append(modified, "persist-tun")
-		modified = append(modified, "persist-key")
+		// OpenVPN 2.7 always persists keys across restarts, and warns that
+		// --persist-key is ignored.
+		if settings.Version != openvpn.Openvpn27 {
+			modified = append(modified, "persist-key")
+		}
 	}
 
 	modified = append(modified, "") // trailing line
