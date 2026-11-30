@@ -105,7 +105,11 @@ func buildServerSettings(userSettings settings.DNS,
 	localDNSMiddleware, err := localdns.New(localdns.Settings{
 		Resolvers:          localResolversAddrPorts, // auto-detected at container start only
 		PublicNamesAsLocal: userSettings.PublicNamesAsLocal,
-		Logger:             logger,
+		// The middleware detects the system nameservers itself when it is
+		// given none, so it needs the same exclusions.
+		ExcludeOwnIPv4Addresses: excludeOwnIPv4Addresses,
+		ExcludeOwnIPv6Addresses: excludeOwnIPv6Addresses,
+		Logger:                  logger,
 	})
 	if err != nil {
 		return server.Settings{}, fmt.Errorf("creating local DNS middleware: %w", err)
