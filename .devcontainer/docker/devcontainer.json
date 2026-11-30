@@ -2,9 +2,7 @@
     // See https://containers.dev/implementors/json_reference/
     "name": "gluetun-dev",
     // The image builds an unprivileged account (uid/gid 1000 by default, name `user`)
-    // and runs as it. Keep this value in sync with the USERNAME build argument, and
-    // with the /home/user paths below, if you rebuild the image with other values.
-    "remoteUser": "user",
+    // and runs as it, so no "remoteUser" is set: the container's own user applies.
     "containerEnv": {
         "TZ": "", // User defined timezone
         "GH_TOKEN": "${localEnv:GH_TOKEN}", // GitHub token for GitHub CLI, used for `gh auth login` in the container
@@ -13,7 +11,7 @@
     "build": {
         "dockerfile": "../Dockerfile",
         // The unprivileged account the image creates and runs as (see the README,
-        // "Non-root user"). They must match "remoteUser" above and the /home/user
+        // "Non-root user"). They must match the image's USER and the /home/user
         // mount targets below. DOCKER_GID is read from the host environment, empty
         // meaning the docker group is not created in the image: use
         // DOCKER_GID=$(stat -c %g /var/run/docker.sock) to bake in the group allowed
@@ -46,7 +44,7 @@
         // "--group-add=1001",
     ],
     // The engine also places these in the ambient set of the container's init process,
-    // so the unprivileged remoteUser holds them without sudo. See the README section
+    // so the unprivileged container user holds them without sudo. See the README section
     // "TUN device and raw sockets".
     "capAdd": [
         "NET_ADMIN", // tunnel interfaces: WireGuard TUN setup, netlink route/rule work
