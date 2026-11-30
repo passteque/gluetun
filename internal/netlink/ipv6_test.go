@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -146,8 +147,35 @@ func Test_isIPv6SupportEvidence(t *testing.T) {
 
 func isIPv6LocallySupported() bool {
 	dialer := net.Dialer{Timeout: time.Millisecond}
-	_, err := dialer.Dial("tcp6", "[::1]:9999")
+	conn, err := dialer.Dial("tcp6", "[::1]:9999")
+	if err == nil {
+		// Something listens on the port, so IPv6 works locally.
+		_ = conn.Close()
+		return true
+	}
 	return !strings.HasSuffix(err.Error(), "connect: cannot assign requested address")
+}
+
+// plainDial dials the address without any firewall rule in place, and returns
+// the error of the dial, or nil when the address is reachable. The machine
+// running the tests may have no access to the IPv6 Internet, and the reason
+// depends on it: no IPv6 source address, no IPv6 route, or a connection
+// refused by a middlebox. Comparing the outcome of dialAddrThroughFirewall
+// with this one asserts the accepted output rule does not change it, wherever
+// the test runs.
+func plainDial(t *testing.T, addrPort netip.AddrPort) (dialErr error) {
+	t.Helper()
+
+	const protocol = "tcp"
+	dialer := &net.Dialer{Timeout: time.Second}
+	conn, dialErr := dialer.Dial(protocol, addrPort.String())
+	if dialErr != nil {
+		return dialErr
+	}
+
+	err := conn.Close()
+	require.NoError(t, err, "closing the connection used to probe the address")
+	return nil
 }
 
 // Susceptible to TOCTOU but it should be fine for the use case.
@@ -171,25 +199,22 @@ func findAvailableTCPPort(t *testing.T) (port uint16) {
 func Test_dialAddrThroughFirewall(t *testing.T) {
 	t.Parallel()
 
-	const ipv6InternetWorks = false
-
 	testCases := map[string]struct {
 		getIPv6CheckAddr  func(t *testing.T) netip.AddrPort
 		firewallAddErr    error
 		firewallRemoveErr error
 		errMessageRegex   func() string
+		// expectPlainDialErr expects the error of the dial to be the one of a
+		// dial made without any firewall rule. Set it for an address only
+		// reachable through the IPv6 Internet, which the machine running the
+		// tests may have no access to.
+		expectPlainDialErr bool
 	}{
 		"cloudflare.com": {
 			getIPv6CheckAddr: func(_ *testing.T) netip.AddrPort {
 				return netip.MustParseAddrPort("[2606:4700::6810:84e5]:443")
 			},
-			errMessageRegex: func() string {
-				if ipv6InternetWorks {
-					return ""
-				}
-				return "dialing: dial tcp \\[2606:4700::6810:84e5\\]:443: " +
-					"connect: (cannot assign requested address|network is unreachable)"
-			},
+			expectPlainDialErr: true,
 		},
 		"local_server": {
 			getIPv6CheckAddr: func(t *testing.T) netip.AddrPort {
@@ -217,7 +242,7 @@ func Test_dialAddrThroughFirewall(t *testing.T) {
 				t.Helper()
 
 				loopback := netip.MustParseAddr("::1")
-				if !ipv6InternetWorks {
+				if !isIPv6LocallySupported() {
 					loopback = netip.MustParseAddr("127.0.0.1")
 				}
 
@@ -281,7 +306,12 @@ func Test_dialAddrThroughFirewall(t *testing.T) {
 
 			err := dialAddrThroughFirewall(ctx, intf, checkAddr, firewall)
 			var errMessageRegex string
-			if testCase.errMessageRegex != nil {
+			switch {
+			case testCase.expectPlainDialErr:
+				if plainDialErr := plainDial(t, checkAddr); plainDialErr != nil {
+					errMessageRegex = "dialing: " + regexp.QuoteMeta(plainDialErr.Error())
+				}
+			case testCase.errMessageRegex != nil:
 				errMessageRegex = testCase.errMessageRegex()
 			}
 			if errMessageRegex == "" {

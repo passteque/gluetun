@@ -5,12 +5,15 @@ package netlink
 import (
 	"testing"
 
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func Test_NetLink_LinkList(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutNetAdmin(t)
 
 	netlink := &NetLink{}
 
@@ -59,6 +62,8 @@ func Test_NetLink_LinkList(t *testing.T) {
 
 func Test_NetLink_LinkSetMTU(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutNetAdmin(t)
 
 	netlink := &NetLink{}
 
