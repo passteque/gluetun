@@ -22,8 +22,9 @@ func (p *Provider) PortForward(ctx context.Context, objects utils.PortForwardObj
 	}
 
 	client := natpmp.New()
-	_, externalIPv4Address, err := client.ExternalAddress(ctx,
-		objects.Gateway)
+	defer func() { _ = client.Close() }()
+
+	_, externalIPv4Address, err := client.ExternalAddress(ctx, objects.Gateway)
 	if err != nil {
 		// Use strings.Contains and not strings.HasSuffix, since the connection
 		// refused error is wrapped by the NAT-PMP client error message.
@@ -83,6 +84,8 @@ func (p *Provider) KeepPortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (err error) {
 	client := natpmp.New()
+	defer func() { _ = client.Close() }()
+
 	const refreshTimeout = 45 * time.Second
 	timer := time.NewTimer(refreshTimeout)
 	logger := objects.Logger

@@ -17,7 +17,7 @@ func (c *Client) ExternalAddress(ctx context.Context, gateway netip.Addr) (
 ) {
 	request := []byte{0, 0} // version 0, operationCode 0
 	const responseSize = 12
-	response, err := c.rpc(ctx, gateway, request, responseSize)
+	response, err := c.rpc(ctx, gateway, request, responseSize, noInternalPort)
 	if err != nil {
 		return 0, externalIPv4Address, fmt.Errorf("executing remote procedure call: %w", err)
 	}

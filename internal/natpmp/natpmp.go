@@ -1,14 +1,37 @@
 package natpmp
 
 import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"sync"
 	"time"
 )
 
 // Client is a NAT-PMP protocol client.
+//
+// All its requests share a single UDP connection to the gateway, serialized
+// one after the other, as asked by
+// https://www.ietf.org/rfc/rfc6886.html#section-3.1
+// A connection per request would instead be closed at the end of each request,
+// and the operating system would reuse the ephemeral source port for the next
+// request, which would then receive the late duplicate responses of the
+// previous request, see https://github.com/qdm12/gluetun/issues/3569
+//
+// Close has to be called when the client is not used anymore, to close the
+// underlying UDP connection.
 type Client struct {
 	serverPort                uint16
 	initialConnectionDuration time.Duration
 	maxRetries                uint
+
+	// mutex guards all the fields below. It is held for the whole duration
+	// of a request, to serialize them.
+	mutex      sync.Mutex
+	gateway    netip.Addr
+	connection *net.UDPConn
+	closed     bool
 }
 
 // New creates a new NAT-PMP client.
@@ -23,4 +46,63 @@ func New() (client *Client) {
 		initialConnectionDuration: initialConnectionDuration,
 		maxRetries:                maxTries,
 	}
+}
+
+// Close closes the UDP connection to the gateway, if any has been opened.
+// It is safe to call it more than once, but the client cannot be used after it.
+func (c *Client) Close() (err error) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+
+	return c.closeConnection()
+}
+
+// connectionFor returns the UDP connection to the gateway, opening one the
+// first time it is needed, and replacing it when the gateway has changed.
+// The caller has to hold the mutex.
+func (c *Client) connectionFor(gateway netip.Addr) (connection *net.UDPConn, err error) {
+	if c.closed {
+		return nil, errors.New("client is closed")
+	}
+
+	if c.connection != nil && c.gateway != gateway {
+		// The gateway changed, the connection to the previous one is useless.
+		if err := c.closeConnection(); err != nil {
+			return nil, fmt.Errorf("closing connection to previous gateway: %w", err)
+		}
+	}
+
+	if c.connection == nil {
+		gatewayAddress := &net.UDPAddr{
+			IP:   gateway.AsSlice(),
+			Port: int(c.serverPort),
+		}
+		connection, err = net.DialUDP("udp", nil, gatewayAddress)
+		if err != nil {
+			return nil, fmt.Errorf("dialing udp: %w", err)
+		}
+		c.connection = connection
+		c.gateway = gateway
+	}
+
+	return c.connection, nil
+}
+
+// closeConnection closes the UDP connection if there is one, and drops it.
+// The caller has to hold the mutex.
+func (c *Client) closeConnection() (err error) {
+	c.gateway = netip.Addr{}
+
+	if c.connection == nil {
+		return nil
+	}
+
+	connection := c.connection
+	c.connection = nil
+	return connection.Close()
 }
