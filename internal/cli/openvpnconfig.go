@@ -37,8 +37,8 @@ type IPv6Checker interface {
 	) (level netlink.IPv6SupportLevel, err error)
 }
 
-func (c *CLI) OpenvpnConfig(logger OpenvpnConfigLogger, reader *reader.Reader,
-	ipv6Checker IPv6Checker,
+func (c *CLI) OpenvpnConfig(ctx context.Context, logger OpenvpnConfigLogger,
+	reader *reader.Reader, ipv6Checker IPv6Checker,
 ) error {
 	storage, err := setupStorage(newNoopLogger())
 	if err != nil {
@@ -52,7 +52,7 @@ func (c *CLI) OpenvpnConfig(logger OpenvpnConfigLogger, reader *reader.Reader,
 	}
 	allSettings.SetDefaults()
 
-	ipv6SupportLevel, err := ipv6Checker.FindIPv6SupportLevel(context.Background(),
+	ipv6SupportLevel, err := ipv6Checker.FindIPv6SupportLevel(ctx,
 		allSettings.IPv6.CheckAddresses, &noopFirewall{})
 	if err != nil {
 		return fmt.Errorf("checking for IPv6 support: %w", err)
@@ -73,7 +73,7 @@ func (c *CLI) OpenvpnConfig(logger OpenvpnConfigLogger, reader *reader.Reader,
 	providers := provider.NewProviders(storage, time.Now, warner, client,
 		unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater)
 	providerConf := providers.Get(allSettings.VPN.Provider.Name)
-	connection, err := providerConf.GetConnection(
+	connection, err := providerConf.GetConnection(ctx,
 		allSettings.VPN.Provider.ServerSelection, ipv6SupportLevel == netlink.IPv6Internet,
 	)
 	if err != nil {

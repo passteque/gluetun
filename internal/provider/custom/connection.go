@@ -1,6 +1,7 @@
 package custom
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -10,7 +11,7 @@ import (
 )
 
 // GetConnection gets the connection from the OpenVPN configuration file.
-func (p *Provider) GetConnection(selection settings.ServerSelection, _ bool) (
+func (p *Provider) GetConnection(_ context.Context, selection settings.ServerSelection, _ bool) (
 	connection models.Connection, err error,
 ) {
 	switch selection.VPN {

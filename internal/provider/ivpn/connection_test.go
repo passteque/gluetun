@@ -96,7 +96,7 @@ func Test_Provider_GetConnection(t *testing.T) {
 			parallelResolver := common.ParallelResolver(nil)
 			provider := New(storage, client, warner, parallelResolver)
 
-			connection, err := provider.GetConnection(testCase.selection, testCase.ipv6Supported)
+			connection, err := provider.GetConnection(t.Context(), testCase.selection, testCase.ipv6Supported)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)

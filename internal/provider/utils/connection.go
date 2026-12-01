@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"fmt"
 	"math/rand/v2"
 	"net/netip"
@@ -32,7 +33,8 @@ type Storage interface {
 		servers []models.Server, err error)
 }
 
-func GetConnection(provider string,
+func GetConnection(ctx context.Context,
+	provider string,
 	storage Storage,
 	selection settings.ServerSelection,
 	defaults ConnectionDefaults,

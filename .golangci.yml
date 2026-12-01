@@ -76,6 +76,11 @@ linters:
           - revive
         path: internal\/provider\/(common|utils)\/.+\.go
         text: "var-naming: avoid (bad|meaningless) package names"
+      # TODO: remove once utils.GetConnection uses its context argument
+      - linters:
+          - revive
+        path: internal\/provider\/utils\/connection\.go
+        text: "unused-parameter: parameter 'ctx' seems to be unused"
       - linters:
           - lll
         source: "^// https://.+$"

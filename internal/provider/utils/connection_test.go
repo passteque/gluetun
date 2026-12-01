@@ -428,7 +428,7 @@ func Test_GetConnection(t *testing.T) {
 				FilterServers(testCase.provider, testCase.serverSelection).
 				Return(testCase.filteredServers, testCase.filterError)
 
-			connection, err := GetConnection(testCase.provider, storage,
+			connection, err := GetConnection(t.Context(), testCase.provider, storage,
 				testCase.serverSelection, testCase.defaults, testCase.ipv6Supported,
 				connPicker)
 
@@ -536,7 +536,7 @@ func Test_GetConnection_ordered_selection_mode_fallback(t *testing.T) {
 	}
 
 	for i := range 4 {
-		connection, err := GetConnection("", storage, selection,
+		connection, err := GetConnection(t.Context(), "", storage, selection,
 			defaults, false, connPicker)
 		assert.NoError(t, err)
 		assert.Equal(t, expectedConnections[i], connection)
