@@ -28,13 +28,11 @@ func Test_Settings_String(t *testing.T) {
 |   |       ├── VPN type: openvpn
 |   |       ├── Selection mode: random
 |   |       └── OpenVPN server selection settings:
-|   |           ├── Protocol: UDP
-|   |           └── Private Internet Access encryption preset: strong
+|   |           └── Protocol: UDP
 |   ├── OpenVPN settings:
 |   |   ├── OpenVPN version: 2.7
 |   |   ├── User: [not set]
 |   |   ├── Password: [not set]
-|   |   ├── Private Internet Access encryption preset: strong
 |   |   ├── Network interface: tun0
 |   |   ├── Run OpenVPN as: root
 |   |   └── Verbosity level: 1

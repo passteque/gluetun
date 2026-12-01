@@ -171,7 +171,6 @@ ENV VPN_SERVICE_PROVIDER=pia \
     ISP= \
     OWNED_ONLY=no \
     # # Private Internet Access only:
-    PRIVATE_INTERNET_ACCESS_OPENVPN_ENCRYPTION_PRESET= \
     VPN_PORT_FORWARDING_USERNAME= \
     VPN_PORT_FORWARDING_PASSWORD= \
     # # Cyberghost only:

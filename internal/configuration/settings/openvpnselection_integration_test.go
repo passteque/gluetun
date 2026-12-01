@@ -13,7 +13,6 @@ import (
 	"github.com/qdm12/gluetun/internal/configuration/settings/helpers"
 	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/providers"
-	"github.com/qdm12/gluetun/internal/provider/privateinternetaccess/presets"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,10 +56,9 @@ func Test_OpenVPNSelection_validate_unknownPiaPort(t *testing.T) {
 
 func newPIASelection(protocol string, port uint16) OpenVPNSelection {
 	return OpenVPNSelection{
-		ConfFile:     new(""),
-		Protocol:     protocol,
-		CustomPort:   new(port),
-		PIAEncPreset: new(presets.Strong),
+		ConfFile:   new(""),
+		Protocol:   protocol,
+		CustomPort: new(port),
 	}
 }
 

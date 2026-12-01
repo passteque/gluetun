@@ -10,7 +10,6 @@ import (
 	"github.com/qdm12/gluetun/internal/constants/openvpn"
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gluetun/internal/openvpn/extract"
-	"github.com/qdm12/gluetun/internal/provider/privateinternetaccess/presets"
 	"github.com/qdm12/gosettings"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/validate"
@@ -64,10 +63,6 @@ type OpenVPN struct {
 	// to decrypt the EncryptedPrivateKey. It defaults to the
 	// empty string and must be set if EncryptedPrivateKey is set.
 	KeyPassphrase *string `json:"key_passphrase"`
-	// PIAEncPreset is the encryption preset for
-	// Private Internet Access. It can be set to an
-	// empty string for other providers.
-	PIAEncPreset *string `json:"pia_encryption_preset"`
 	// MSSFix is the value (1 to 10000) to set for the
 	// mssfix option for OpenVPN. It is ignored if set to 0.
 	// It cannot be nil in the internal state.
@@ -254,7 +249,6 @@ func (o *OpenVPN) copy() (copied OpenVPN) {
 		Key:           gosettings.CopyPointer(o.Key),
 		EncryptedKey:  gosettings.CopyPointer(o.EncryptedKey),
 		KeyPassphrase: gosettings.CopyPointer(o.KeyPassphrase),
-		PIAEncPreset:  gosettings.CopyPointer(o.PIAEncPreset),
 		MSSFix:        gosettings.CopyPointer(o.MSSFix),
 		Interface:     o.Interface,
 		ProcessUser:   o.ProcessUser,
@@ -277,7 +271,6 @@ func (o *OpenVPN) overrideWith(other OpenVPN) {
 	o.Key = gosettings.OverrideWithPointer(o.Key, other.Key)
 	o.EncryptedKey = gosettings.OverrideWithPointer(o.EncryptedKey, other.EncryptedKey)
 	o.KeyPassphrase = gosettings.OverrideWithPointer(o.KeyPassphrase, other.KeyPassphrase)
-	o.PIAEncPreset = gosettings.OverrideWithPointer(o.PIAEncPreset, other.PIAEncPreset)
 	o.MSSFix = gosettings.OverrideWithPointer(o.MSSFix, other.MSSFix)
 	o.Interface = gosettings.OverrideWithComparable(o.Interface, other.Interface)
 	o.ProcessUser = gosettings.OverrideWithComparable(o.ProcessUser, other.ProcessUser)
@@ -300,12 +293,6 @@ func (o *OpenVPN) setDefaults(vpnProvider string) {
 	o.Key = gosettings.DefaultPointer(o.Key, "")
 	o.EncryptedKey = gosettings.DefaultPointer(o.EncryptedKey, "")
 	o.KeyPassphrase = gosettings.DefaultPointer(o.KeyPassphrase, "")
-
-	var defaultEncPreset string
-	if vpnProvider == providers.PrivateInternetAccess {
-		defaultEncPreset = presets.Strong
-	}
-	o.PIAEncPreset = gosettings.DefaultPointer(o.PIAEncPreset, defaultEncPreset)
 	o.MSSFix = gosettings.DefaultPointer(o.MSSFix, 0)
 	o.Interface = gosettings.DefaultComparable(o.Interface, "tun0")
 	o.ProcessUser = gosettings.DefaultComparable(o.ProcessUser, "root")
@@ -347,10 +334,6 @@ func (o OpenVPN) toLinesNode() (node *gotree.Node) {
 			gosettings.ObfuscateKey(*o.EncryptedKey), gosettings.ObfuscateKey(*o.KeyPassphrase))
 	}
 
-	if *o.PIAEncPreset != "" {
-		node.Appendf("Private Internet Access encryption preset: %s", *o.PIAEncPreset)
-	}
-
 	if *o.MSSFix > 0 {
 		node.Appendf("MSS Fix: %d", *o.MSSFix)
 	}
@@ -388,8 +371,6 @@ func (o *OpenVPN) read(r *reader.Reader) (err error) {
 	o.Key = r.Get("OPENVPN_KEY", reader.ForceLowercase(false))
 	o.EncryptedKey = r.Get("OPENVPN_ENCRYPTED_KEY", reader.ForceLowercase(false))
 	o.KeyPassphrase = r.Get("OPENVPN_KEY_PASSPHRASE", reader.ForceLowercase(false))
-	o.PIAEncPreset = r.Get("PRIVATE_INTERNET_ACCESS_OPENVPN_ENCRYPTION_PRESET",
-		reader.RetroKeys("ENCRYPTION", "PIA_ENCRYPTION"))
 
 	o.MSSFix, err = r.Uint16Ptr("OPENVPN_MSSFIX")
 	if err != nil {

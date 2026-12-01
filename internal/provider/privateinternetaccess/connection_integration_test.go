@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/qdm12/gluetun/internal/provider/privateinternetaccess/presets"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,44 +20,12 @@ func Test_connectionDefaults(t *testing.T) {
 	t.Parallel()
 
 	groups := fetchAPIPortGroups(t)
+	defaults := connectionDefaults()
 
-	testCases := map[string]struct {
-		encPreset string
-		// served tells if PIA serves the ports of the preset or not.
-		served bool
-	}{
-		"strong_preset": {
-			encPreset: presets.Strong,
-			served:    true,
-		},
-		// The normal preset targets the retired *.privacy.network estate,
-		// with UDP 1198 and TCP 502, which are absent from the API groups.
-		"normal_preset": {
-			encPreset: presets.Normal,
-			served:    false,
-		},
-	}
-
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			defaults := connectionDefaults(testCase.encPreset)
-
-			if !testCase.served {
-				assert.NotContains(t, groups.UDP, defaults.OpenVPNUDPPort,
-					"default udp port is not served by PIA")
-				assert.NotContains(t, groups.TCP, defaults.OpenVPNTCPPort,
-					"default tcp port is not served by PIA")
-				return
-			}
-
-			assert.Contains(t, groups.UDP, defaults.OpenVPNUDPPort,
-				"default udp port is not served by PIA")
-			assert.Contains(t, groups.TCP, defaults.OpenVPNTCPPort,
-				"default tcp port is not served by PIA")
-		})
-	}
+	assert.Contains(t, groups.UDP, defaults.OpenVPNUDPPort,
+		"default udp port is not served by PIA")
+	assert.Contains(t, groups.TCP, defaults.OpenVPNTCPPort,
+		"default tcp port is not served by PIA")
 }
 
 type apiPortGroups struct {

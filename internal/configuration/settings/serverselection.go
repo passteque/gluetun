@@ -355,7 +355,7 @@ func (ss *ServerSelection) setDefaults(vpnProvider string, portForwardingEnabled
 	defaultPortForwardOnly := portForwardingEnabled &&
 		helpers.IsOneOf(vpnProvider, providers.PrivateInternetAccess, providers.Protonvpn)
 	ss.PortForwardOnly = gosettings.DefaultPointer(ss.PortForwardOnly, defaultPortForwardOnly)
-	ss.OpenVPN.setDefaults(vpnProvider)
+	ss.OpenVPN.setDefaults()
 	ss.Wireguard.setDefaults()
 }
 
