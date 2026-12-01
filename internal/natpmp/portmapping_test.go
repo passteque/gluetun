@@ -121,6 +121,7 @@ func Test_Client_AddPortMapping(t *testing.T) {
 				initialConnectionDuration: testCase.initialConnectionDuration,
 				maxRetries:                1,
 			}
+			t.Cleanup(func() { _ = client.Close() })
 
 			durationSinceStartOfEpoch, assignedInternalPort,
 				assignedExternalPort, assignedLifetime, err := client.AddPortMapping(testCase.ctx, testCase.gateway,

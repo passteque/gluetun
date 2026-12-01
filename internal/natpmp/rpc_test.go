@@ -12,11 +12,25 @@ import (
 func Test_Client_rpc(t *testing.T) {
 	t.Parallel()
 
+	// TCP port mapping request, for internal port 123, external port 456,
+	// and a lifetime of 1200 seconds.
+	tcpRequest := []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0}
+	tcpResponse := []byte{0x0, 0x82, 0x0, 0x0, 0x0, 0x0, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}
+	// Response to a UDP port mapping request, the operation code 0x81 differs
+	// from the TCP one (0x82).
+	udpResponse := []byte{0x0, 0x81, 0x0, 0x0, 0x0, 0x0, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0}
+	// Response to a TCP port mapping request for the internal port 456, and so
+	// with the same operation code (0x82) as the one for the internal port 123.
+	tcpResponseOtherInternalPort := []byte{
+		0x0, 0x82, 0x0, 0x0, 0x0, 0x0, 0x4, 0x96, 0x1, 0xc8, 0x0, 0x0, 0x0, 0x0, 0x4, 0xb0,
+	}
+
 	testCases := map[string]struct {
 		ctx                       context.Context
 		gateway                   netip.Addr
 		request                   []byte
 		responseSize              uint
+		expectedInternalPort      uint16
 		initialConnectionDuration time.Duration
 		maxRetries                uint
 		exchanges                 []udpExchange
@@ -43,9 +57,9 @@ func Test_Client_rpc(t *testing.T) {
 			gateway:    netip.AddrFrom4([4]byte{127, 0, 0, 1}),
 			request:    []byte{0, 0},
 			maxRetries: 1,
-			errMessage: `writing to connection: write udp ` +
-				`127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: ` +
-				`i/o timeout`,
+			errMessage: `connection failed: failed attempts: writing to connection: ` +
+				`write udp 127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: ` +
+				`i/o timeout \(try 1\)`,
 		},
 		"call_error": {
 			ctx:                       context.Background(),
@@ -70,68 +84,138 @@ func Test_Client_rpc(t *testing.T) {
 				"read udp 127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: " +
 				"recvfrom: connection refused \\(tries 1, 2, 3\\)",
 		},
-		"response_too_small": {
+		"response_too_small_discarded": {
 			ctx:                       context.Background(),
 			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
 			request:                   []byte{0, 0},
+			responseSize:              12,
 			initialConnectionDuration: initialConnectionDuration,
 			maxRetries:                1,
 			exchanges: []udpExchange{{
-				request:  []byte{0, 0},
-				response: []byte{1},
+				request:        []byte{0, 0},
+				strayResponses: [][]byte{{1}},
+				response:       []byte{0x0, 0x80, 0x0, 0x0, 0x0, 0x0, 0x0, 0x10, 192, 168, 1, 12},
 			}},
-			errMessage: `checking response: response size is too small: ` +
-				`need at least 4 bytes and got 1 byte\(s\)`,
+			expectedResponse: []byte{0x0, 0x80, 0x0, 0x0, 0x0, 0x0, 0x0, 0x10, 192, 168, 1, 12},
 		},
-		"unexpected_response_size": {
+		"response_size_unexpected_discarded": {
 			ctx:                       context.Background(),
 			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-			request:                   []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
-			responseSize:              5,
-			initialConnectionDuration: initialConnectionDuration,
-			maxRetries:                1,
-			exchanges: []udpExchange{{
-				request:  []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
-				response: []byte{0, 1, 2, 3}, // size 4
-			}},
-			errMessage: `checking response: response size is unexpected: ` +
-				`expected 5 bytes and got 4 byte\(s\)`,
-		},
-		"unknown_protocol_version": {
-			ctx:                       context.Background(),
-			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-			request:                   []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
+			request:                   tcpRequest,
 			responseSize:              16,
+			expectedInternalPort:      123,
 			initialConnectionDuration: initialConnectionDuration,
 			maxRetries:                1,
 			exchanges: []udpExchange{{
-				request:  []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
-				response: []byte{0x1, 0x82, 0x0, 0x0, 0x0, 0x14, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
+				request:        tcpRequest,
+				strayResponses: [][]byte{{0x0, 0x82, 0x0, 0x0}}, // size 4
+				response:       tcpResponse,
 			}},
-			errMessage: "checking response: protocol version is unknown: 1",
+			expectedResponse: tcpResponse,
 		},
-		"unexpected_operation_code": {
+		"unknown_protocol_version_discarded": {
 			ctx:                       context.Background(),
 			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-			request:                   []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
+			request:                   tcpRequest,
 			responseSize:              16,
+			expectedInternalPort:      123,
 			initialConnectionDuration: initialConnectionDuration,
 			maxRetries:                1,
 			exchanges: []udpExchange{{
-				request:  []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
-				response: []byte{0x0, 0x88, 0x0, 0x0, 0x0, 0x14, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
+				request: tcpRequest,
+				strayResponses: [][]byte{
+					{0x1, 0x82, 0x0, 0x0, 0x0, 0x14, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
+				},
+				response: tcpResponse,
 			}},
-			errMessage: "checking response: operation code is unexpected: expected 0x82 and got 0x88",
+			expectedResponse: tcpResponse,
+		},
+		// See https://github.com/qdm12/gluetun/issues/3569: a slow gateway
+		// replies to every retransmission of a request, and the late duplicate
+		// reply of the previous request (the UDP port mapping one) can reach the
+		// socket of the current request (the TCP port mapping one) when the
+		// ephemeral source port has been reused. It must be discarded, and the
+		// client must keep reading for its own response.
+		"late_duplicate_response_of_other_mapping_discarded": {
+			ctx:                       context.Background(),
+			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
+			request:                   tcpRequest,
+			responseSize:              16,
+			expectedInternalPort:      123,
+			initialConnectionDuration: initialConnectionDuration,
+			maxRetries:                1,
+			exchanges: []udpExchange{{
+				request:        tcpRequest,
+				strayResponses: [][]byte{udpResponse},
+				response:       tcpResponse,
+			}},
+			expectedResponse: tcpResponse,
+		},
+		// The requests share a single UDP connection, so the late duplicate
+		// response to a request for another internal port reaches the current
+		// request for sure, and has to be discarded even though it has the very
+		// same operation code.
+		"late_duplicate_response_of_other_internal_port_discarded": {
+			ctx:                       context.Background(),
+			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
+			request:                   tcpRequest,
+			responseSize:              16,
+			expectedInternalPort:      123,
+			initialConnectionDuration: initialConnectionDuration,
+			maxRetries:                1,
+			exchanges: []udpExchange{{
+				request:        tcpRequest,
+				strayResponses: [][]byte{tcpResponseOtherInternalPort},
+				response:       tcpResponse,
+			}},
+			expectedResponse: tcpResponse,
+		},
+		"other_internal_port_response_only": {
+			ctx:                       context.Background(),
+			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
+			request:                   tcpRequest,
+			responseSize:              16,
+			expectedInternalPort:      123,
+			initialConnectionDuration: initialConnectionDuration,
+			maxRetries:                1,
+			exchanges: []udpExchange{{
+				request:        tcpRequest,
+				strayResponses: [][]byte{tcpResponseOtherInternalPort},
+				close:          true,
+			}},
+			errMessage: "connection failed: failed attempts: " +
+				"internal port is unexpected: expected 123 and got 456; " +
+				`read udp 127.0.0.1:[0-9]+->127.0.0.1:[0-9]+: i/o timeout ` +
+				"\\(try 1\\)",
+		},
+		"all_packets_discarded": {
+			ctx:                       context.Background(),
+			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
+			request:                   tcpRequest,
+			responseSize:              16,
+			expectedInternalPort:      123,
+			initialConnectionDuration: initialConnectionDuration,
+			maxRetries:                1,
+			exchanges: []udpExchange{{
+				request:        tcpRequest,
+				strayResponses: [][]byte{udpResponse},
+				close:          true,
+			}},
+			errMessage: "connection failed: failed attempts: " +
+				"operation code is unexpected: expected 0x82 and got 0x81; " +
+				`read udp 127.0.0.1:[0-9]+->127.0.0.1:[0-9]+: i/o timeout ` +
+				"\\(try 1\\)",
 		},
 		"failure_result_code": {
 			ctx:                       context.Background(),
 			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-			request:                   []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
+			request:                   tcpRequest,
 			responseSize:              16,
+			expectedInternalPort:      123,
 			initialConnectionDuration: initialConnectionDuration,
 			maxRetries:                1,
 			exchanges: []udpExchange{{
-				request:  []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
+				request:  tcpRequest,
 				response: []byte{0x0, 0x82, 0x0, 0x11, 0x0, 0x14, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
 			}},
 			errMessage: "checking response: result code: result code is unknown: 17",
@@ -139,15 +223,16 @@ func Test_Client_rpc(t *testing.T) {
 		"success": {
 			ctx:                       context.Background(),
 			gateway:                   netip.AddrFrom4([4]byte{127, 0, 0, 1}),
-			request:                   []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
+			request:                   tcpRequest,
 			responseSize:              16,
+			expectedInternalPort:      123,
 			initialConnectionDuration: initialConnectionDuration,
 			maxRetries:                1,
 			exchanges: []udpExchange{{
-				request:  []byte{0x0, 0x2, 0x0, 0x0, 0x0, 0x7b, 0x1, 0xc8, 0x0, 0x0, 0x4, 0xb0},
-				response: []byte{0x0, 0x82, 0x0, 0x0, 0x0, 0x0, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
+				request:  tcpRequest,
+				response: tcpResponse,
 			}},
-			expectedResponse: []byte{0x0, 0x82, 0x0, 0x0, 0x0, 0x0, 0x4, 0x96, 0x0, 0x7b, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0},
+			expectedResponse: tcpResponse,
 		},
 	}
 
@@ -169,9 +254,10 @@ func Test_Client_rpc(t *testing.T) {
 				initialConnectionDuration: testCase.initialConnectionDuration,
 				maxRetries:                testCase.maxRetries,
 			}
+			defer func() { _ = client.Close() }()
 
 			response, err := client.rpc(testCase.ctx, testCase.gateway,
-				testCase.request, testCase.responseSize)
+				testCase.request, testCase.responseSize, testCase.expectedInternalPort)
 
 			if testCase.errMessage != "" {
 				assert.Regexp(t, "^"+testCase.errMessage+"$", err.Error())

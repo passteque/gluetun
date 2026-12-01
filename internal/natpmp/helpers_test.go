@@ -16,7 +16,12 @@ const initialConnectionDuration = 3 * time.Second
 type udpExchange struct {
 	request  []byte
 	response []byte
-	close    bool // to trigger a client error
+	// strayResponses are packets unrelated to the request, sent before the
+	// response. For example a late duplicate response to another request,
+	// delivered to the client because the ephemeral source port of the other
+	// request was reused.
+	strayResponses [][]byte
+	close          bool // to trigger a client error
 }
 
 // launchUDPServer launches an UDP server which will expect
@@ -76,6 +81,11 @@ func launchUDPServer(t *testing.T, exchanges []udpExchange) (
 			if n > 0 {
 				assert.Equal(t, exchange.request, buffer[:n],
 					"request message is unexpected")
+			}
+
+			for _, strayResponse := range exchange.strayResponses {
+				_, err = conn.WriteToUDP(strayResponse, clientAddress)
+				require.NoError(t, err)
 			}
 
 			if exchange.close {

@@ -2,7 +2,6 @@ package natpmp
 
 import (
 	"context"
-	"net"
 	"net/netip"
 	"testing"
 	"time"
@@ -26,13 +25,12 @@ func Test_Client_ExternalAddress(t *testing.T) {
 		err                       error
 		errMessageRegex           string
 	}{
-		"failure": {
+		"context_canceled": {
 			ctx:                 canceledCtx,
 			gateway:             netip.AddrFrom4([4]byte{127, 0, 0, 1}),
 			initialConnDuration: initialConnectionDuration,
-			err:                 net.ErrClosed,
-			errMessageRegex: "executing remote procedure call: setting connection deadline: " +
-				"set udp 127.0.0.1:[1-9][0-9]{1,4}: use of closed network connection",
+			err:                 context.Canceled,
+			errMessageRegex:     "executing remote procedure call: sending request: context canceled",
 		},
 		"success": {
 			ctx:                 context.Background(),
@@ -58,6 +56,7 @@ func Test_Client_ExternalAddress(t *testing.T) {
 				initialConnectionDuration: testCase.initialConnDuration,
 				maxRetries:                1,
 			}
+			t.Cleanup(func() { _ = client.Close() })
 
 			durationSinceStartOfEpoch, externalIPv4Address, err := client.ExternalAddress(testCase.ctx, testCase.gateway)
 			assert.ErrorIs(t, err, testCase.err)
