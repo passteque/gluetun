@@ -46,7 +46,7 @@ func Test_OpenVPNSelection_validate(t *testing.T) {
 			t.Parallel()
 
 			selection := OpenVPNSelection{}
-			selection.setDefaults(testCase.provider)
+			selection.setDefaults()
 			if testCase.protocol != "" {
 				selection.Protocol = testCase.protocol
 			}

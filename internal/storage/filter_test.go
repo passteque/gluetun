@@ -55,8 +55,7 @@ func Test_Storage_FilterServers(t *testing.T) {
 		VPN: vpn.OpenVPN,
 
 		OpenVPN: settings.OpenVPNSelection{
-			Protocol:     constants.UDP,
-			PIAEncPreset: ptrTo(""),
+			Protocol: constants.UDP,
 		},
 		OwnedOnly:       unsetOnly,
 		FreeOnly:        unsetOnly,
