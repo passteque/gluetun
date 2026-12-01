@@ -70,7 +70,9 @@ jobs:
 
       - name: Run integration tests in test container
         run: |
-          docker run --rm --entrypoint go test-container test -tags=integration ./internal/restrictednet
+          docker run --rm --entrypoint go test-container test -tags=integration \
+          ./internal/restrictednet ./internal/configuration/settings \
+          ./internal/provider/privateinternetaccess
 
       - name: Verify dev cross platform compatibility
         run: docker build --target xcompile .
