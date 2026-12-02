@@ -7,7 +7,46 @@ import (
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func Test_addData_wireguard(t *testing.T) {
+	t.Parallel()
+
+	region := regionData{
+		Name:        "CA Vancouver",
+		DNS:         "ca-vancouver.privacy.network",
+		PortForward: true,
+	}
+	region.Servers.UDP = []serverData{{
+		IP: netip.MustParseAddr("198.51.100.1"),
+		CN: "vancouver-openvpn",
+	}}
+	region.Servers.WG = []serverData{{
+		IP: netip.MustParseAddr("198.51.100.2"),
+		CN: "vancouver439",
+	}}
+	serversByKey := make(keyToServer)
+
+	changed := addData([]regionData{region}, serversByKey)
+	require.True(t, changed)
+	servers := serversByKey.toServersSlice()
+	require.Len(t, servers, 2)
+
+	serverByVPN := make(map[string]models.Server, len(servers))
+	for _, server := range servers {
+		serverByVPN[server.VPN] = server
+	}
+	wireguardServer := serverByVPN[vpn.Wireguard]
+	assert.Equal(t, "vancouver439", wireguardServer.ServerName)
+	assert.Equal(t, region.Name, wireguardServer.Region)
+	assert.Equal(t, region.DNS, wireguardServer.Hostname)
+	assert.Equal(t, []netip.Addr{netip.MustParseAddr("198.51.100.2")}, wireguardServer.IPs)
+	assert.True(t, wireguardServer.PortForward)
+	assert.True(t, wireguardServer.WireguardDynamic)
+	assert.False(t, wireguardServer.TCP)
+	assert.False(t, wireguardServer.UDP)
+}
 
 func Test_addData(t *testing.T) {
 	t.Parallel()
@@ -27,7 +66,7 @@ func Test_addData(t *testing.T) {
 			)},
 			expectedChanges: []bool{true, false},
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: cn}: models.Server{
+				serverKey{vpn: vpn.OpenVPN, region: "Ecuador", name: cn}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  cn,
 					Hostname:    "ecuador.pvt.site",
@@ -51,7 +90,7 @@ func Test_addData(t *testing.T) {
 			},
 			expectedChanges: []bool{true, false},
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: cn}: models.Server{
+				serverKey{vpn: vpn.OpenVPN, region: "Ecuador", name: cn}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  cn,
 					Hostname:    "ecuador.pvt.site",
@@ -60,7 +99,7 @@ func Test_addData(t *testing.T) {
 					UDP:         true,
 					IPs:         []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
-				serverKey{region: "Peru", name: cn}: models.Server{
+				serverKey{vpn: vpn.OpenVPN, region: "Peru", name: cn}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: cn,
 					Hostname:   "peru.pvt.site",
@@ -79,7 +118,7 @@ func Test_addData(t *testing.T) {
 			)},
 			expectedChanges: []bool{true, false},
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: cn}: models.Server{
+				serverKey{vpn: vpn.OpenVPN, region: "Ecuador", name: cn}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  cn,
 					Hostname:    "ecuador.pvt.site",
@@ -88,7 +127,7 @@ func Test_addData(t *testing.T) {
 					UDP:         true,
 					IPs:         []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
-				serverKey{region: "Ecuador", name: "Server-12735-1a"}: models.Server{
+				serverKey{vpn: vpn.OpenVPN, region: "Ecuador", name: "Server-12735-1a"}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  "Server-12735-1a",
 					Hostname:    "ecuador.pvt.site",
