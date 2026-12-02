@@ -19,11 +19,7 @@ func noServerFoundError(selection settings.ServerSelection) (err error) {
 
 	messageParts = append(messageParts, "VPN "+selection.VPN)
 
-	protocol := constants.UDP
-	if selection.OpenVPN.Protocol == constants.TCP {
-		protocol = constants.TCP
-	}
-	messageParts = append(messageParts, "protocol "+protocol)
+	messageParts = append(messageParts, openVPNProtocolParts(selection)...)
 
 	switch len(selection.Countries) {
 	case 0:
@@ -141,16 +137,31 @@ func noServerFoundError(selection settings.ServerSelection) (err error) {
 		messageParts = append(messageParts, "tor only")
 	}
 
-	targetIP := selection.OpenVPN.EndpointIP
-	if selection.VPN == vpn.Wireguard {
-		targetIP = selection.Wireguard.EndpointIP
-	}
-	if targetIP.IsValid() {
-		messageParts = append(messageParts,
-			"target ip address "+targetIP.String())
-	}
+	messageParts = append(messageParts, targetIPParts(selection)...)
 
 	message := "for " + strings.Join(messageParts, "; ")
 
 	return fmt.Errorf("no server found: %s", message)
+}
+
+func openVPNProtocolParts(selection settings.ServerSelection) []string {
+	if selection.VPN != vpn.OpenVPN {
+		return nil
+	}
+	protocol := constants.UDP
+	if selection.OpenVPN.Protocol == constants.TCP {
+		protocol = constants.TCP
+	}
+	return []string{"protocol " + protocol}
+}
+
+func targetIPParts(selection settings.ServerSelection) []string {
+	targetIP := selection.OpenVPN.EndpointIP
+	if selection.VPN == vpn.Wireguard {
+		targetIP = selection.Wireguard.EndpointIP
+	}
+	if !targetIP.IsValid() || targetIP.IsUnspecified() {
+		return nil
+	}
+	return []string{"target ip address " + targetIP.String()}
 }
