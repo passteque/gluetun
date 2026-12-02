@@ -223,14 +223,17 @@ func (p *PortForwarding) read(r *reader.Reader) (err error) {
 	p.Provider = r.Get("VPN_PORT_FORWARDING_PROVIDER")
 
 	p.Filepath = r.Get("VPN_PORT_FORWARDING_STATUS_FILE",
+		reader.ForceLowercase(false),
 		reader.RetroKeys(
 			"PORT_FORWARDING_STATUS_FILE",
 			"PRIVATE_INTERNET_ACCESS_VPN_PORT_FORWARDING_STATUS_FILE",
 		))
 
-	p.UpCommand = r.Get("VPN_PORT_FORWARDING_UP_COMMAND")
+	p.UpCommand = r.Get("VPN_PORT_FORWARDING_UP_COMMAND",
+		reader.ForceLowercase(false))
 
-	p.DownCommand = r.Get("VPN_PORT_FORWARDING_DOWN_COMMAND")
+	p.DownCommand = r.Get("VPN_PORT_FORWARDING_DOWN_COMMAND",
+		reader.ForceLowercase(false))
 
 	p.ListeningPorts, err = r.CSVUint16("VPN_PORT_FORWARDING_LISTENING_PORTS",
 		reader.RetroKeys("VPN_PORT_FORWARDING_LISTENING_PORT"))
@@ -243,11 +246,12 @@ func (p *PortForwarding) read(r *reader.Reader) (err error) {
 		return err
 	}
 
-	p.ServerName = r.String("VPN_PORT_FORWARDING_SERVER_NAME")
+	p.ServerName = r.String("VPN_PORT_FORWARDING_SERVER_NAME",
+		reader.ForceLowercase(false))
 
 	usernameKeys := []string{"VPN_PORT_FORWARDING_USERNAME", "OPENVPN_USER", "USER"}
 	for _, key := range usernameKeys {
-		p.Username = r.String(key)
+		p.Username = r.String(key, reader.ForceLowercase(false))
 		if p.Username != "" {
 			break
 		}
@@ -255,7 +259,7 @@ func (p *PortForwarding) read(r *reader.Reader) (err error) {
 
 	passwordKeys := []string{"VPN_PORT_FORWARDING_PASSWORD", "OPENVPN_PASSWORD", "PASSWORD"}
 	for _, key := range passwordKeys {
-		p.Password = r.String(key)
+		p.Password = r.String(key, reader.ForceLowercase(false))
 		if p.Password != "" {
 			break
 		}
