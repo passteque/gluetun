@@ -12,8 +12,6 @@ import (
 func Test_HTTPProxy_setDefaults(t *testing.T) {
 	t.Parallel()
 
-	const customTimeout = 5 * time.Second
-
 	testCases := map[string]struct {
 		settings HTTPProxy
 		expected HTTPProxy
@@ -39,8 +37,8 @@ func Test_HTTPProxy_setDefaults(t *testing.T) {
 				Enabled:           new(true),
 				Stealth:           new(true),
 				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       new(5 * time.Second),
 			},
 			expected: HTTPProxy{
 				User:              new("alice"),
@@ -49,8 +47,8 @@ func Test_HTTPProxy_setDefaults(t *testing.T) {
 				Enabled:           new(true),
 				Stealth:           new(true),
 				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       new(5 * time.Second),
 			},
 		},
 	}
@@ -69,8 +67,6 @@ func Test_HTTPProxy_setDefaults(t *testing.T) {
 func Test_HTTPProxy_copy(t *testing.T) {
 	t.Parallel()
 
-	const customTimeout = 2 * time.Second
-
 	newOriginal := func() HTTPProxy {
 		return HTTPProxy{
 			User:              new("alice"),
@@ -79,8 +75,8 @@ func Test_HTTPProxy_copy(t *testing.T) {
 			Enabled:           new(true),
 			Stealth:           new(true),
 			Log:               new(true),
-			ReadHeaderTimeout: customTimeout,
-			ReadTimeout:       new(customTimeout),
+			ReadHeaderTimeout: 2 * time.Second,
+			ReadTimeout:       new(2 * time.Second),
 		}
 	}
 
@@ -119,8 +115,6 @@ func Test_HTTPProxy_copy(t *testing.T) {
 func Test_HTTPProxy_overrideWith(t *testing.T) {
 	t.Parallel()
 
-	const customTimeout = 5 * time.Second
-
 	testCases := map[string]struct {
 		settings HTTPProxy
 		other    HTTPProxy
@@ -135,8 +129,8 @@ func Test_HTTPProxy_overrideWith(t *testing.T) {
 				Enabled:           new(true),
 				Stealth:           new(true),
 				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       new(5 * time.Second),
 			},
 			expected: HTTPProxy{
 				User:              new("alice"),
@@ -145,8 +139,8 @@ func Test_HTTPProxy_overrideWith(t *testing.T) {
 				Enabled:           new(true),
 				Stealth:           new(true),
 				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       new(5 * time.Second),
 			},
 		},
 		"override_filled_with_empty": {
@@ -189,8 +183,8 @@ func Test_HTTPProxy_overrideWith(t *testing.T) {
 				Enabled:           new(true),
 				Stealth:           new(true),
 				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       new(5 * time.Second),
 			},
 			expected: HTTPProxy{
 				User:              new("bob"),
@@ -199,8 +193,8 @@ func Test_HTTPProxy_overrideWith(t *testing.T) {
 				Enabled:           new(true),
 				Stealth:           new(true),
 				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       new(5 * time.Second),
 			},
 		},
 	}
@@ -218,8 +212,6 @@ func Test_HTTPProxy_overrideWith(t *testing.T) {
 
 func Test_HTTPProxy_String(t *testing.T) {
 	t.Parallel()
-
-	const customReadTimeout = 5 * time.Second
 
 	defaults := HTTPProxy{Enabled: new(true)}
 	defaults.setDefaults()
@@ -256,7 +248,7 @@ func Test_HTTPProxy_String(t *testing.T) {
 				Stealth:           new(false),
 				Log:               new(true),
 				ReadHeaderTimeout: time.Second,
-				ReadTimeout:       new(customReadTimeout),
+				ReadTimeout:       new(5 * time.Second),
 			},
 			expected: `HTTP proxy settings:
 ├── Enabled: yes
