@@ -82,21 +82,22 @@ func (p *Provider) PortForward(ctx context.Context,
 	}
 
 	// First time binding
-	for ctx.Err() == nil {
-		err = bindPort(ctx, privateIPClient, p.apiIP, data)
-		if err == nil {
-			break
-		} else if !errors.Is(err, errPortBusy) {
-			return nil, fmt.Errorf("binding port: %w", err)
-		}
-		logger.Warn("refreshing port forward data and trying again because " + err.Error())
-		client := objects.Client
-		data, err = refreshPIAPortForwardData(ctx, client, privateIPClient, p.apiIP,
-			p.portForwardPath, objects.Username, objects.Password)
-		if err != nil {
-			return nil, fmt.Errorf("refreshing port forward data: %w", err)
-		}
-		durationToExpiration = data.Expiration.Sub(p.timeNow())
+	err = bindWithRefresh(ctx, logger,
+		func() error {
+			return bindPort(ctx, privateIPClient, p.apiIP, data)
+		},
+		func() error {
+			var refreshErr error
+			data, refreshErr = refreshPIAPortForwardData(ctx, objects.Client, privateIPClient, p.apiIP,
+				p.portForwardPath, objects.Username, objects.Password)
+			if refreshErr != nil {
+				return refreshErr
+			}
+			durationToExpiration = data.Expiration.Sub(p.timeNow())
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
 
 	logger.Info("Port forwarded data expires in " + format.FriendlyDuration(durationToExpiration))
@@ -297,6 +298,42 @@ func packPayload(port uint16, token string, expiration time.Time) (payload strin
 
 	payload = base64.StdEncoding.EncodeToString(b)
 	return payload, nil
+}
+
+// bindWithRefresh binds the forwarded port, refreshing the port forwarding
+// data between attempts when the bind fails. A bind failure which is not a
+// busy-port error is usually a token or signature rejected by PIA because the
+// saved data went stale, so the data is refreshed and the bind retried.
+//
+// The retry policy: retries are immediate (no delay), at most 3 consecutive
+// non-busy bind failures are tolerated before giving up and returning the
+// last bind error, and the count resets on a successful bind. Busy-port
+// failures do not count toward the limit, since every refresh allocates
+// another port until a free one is found.
+func bindWithRefresh(ctx context.Context, logger utils.Logger,
+	bind func() error, refresh func() error,
+) error {
+	const maxBindFailures = 3
+	bindFailures := 0
+	for ctx.Err() == nil {
+		err := bind()
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, errPortBusy):
+		default:
+			bindFailures++
+			if bindFailures >= maxBindFailures {
+				return fmt.Errorf("binding port: %w", err)
+			}
+		}
+		logger.Warn("refreshing port forward data and trying again because " + err.Error())
+		refreshErr := refresh()
+		if refreshErr != nil {
+			return fmt.Errorf("refreshing port forward data: %w", refreshErr)
+		}
+	}
+	return ctx.Err()
 }
 
 func fetchToken(ctx context.Context, client *http.Client,
