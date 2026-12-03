@@ -1,10 +1,12 @@
 package settings
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_HTTPProxy_setDefaults(t *testing.T) {
@@ -69,44 +71,49 @@ func Test_HTTPProxy_copy(t *testing.T) {
 
 	const customTimeout = 2 * time.Second
 
-	testCases := map[string]struct {
-		settings HTTPProxy
-		expected HTTPProxy
-	}{
-		"empty_settings": {},
-		"filled_settings": {
-			settings: HTTPProxy{
-				User:              new("alice"),
-				Password:          new("secret"),
-				ListeningAddress:  ":8888",
-				Enabled:           new(true),
-				Stealth:           new(true),
-				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
-			},
-			expected: HTTPProxy{
-				User:              new("alice"),
-				Password:          new("secret"),
-				ListeningAddress:  ":8888",
-				Enabled:           new(true),
-				Stealth:           new(true),
-				Log:               new(true),
-				ReadHeaderTimeout: customTimeout,
-				ReadTimeout:       new(customTimeout),
-			},
-		},
+	newOriginal := func() HTTPProxy {
+		return HTTPProxy{
+			User:              new("alice"),
+			Password:          new("secret"),
+			ListeningAddress:  ":8888",
+			Enabled:           new(true),
+			Stealth:           new(true),
+			Log:               new(true),
+			ReadHeaderTimeout: customTimeout,
+			ReadTimeout:       new(customTimeout),
+		}
 	}
 
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	original := newOriginal()
 
-			copied := testCase.settings.copy()
-
-			assert.Equal(t, testCase.expected, copied)
-		})
+	originalValue := reflect.ValueOf(original)
+	for i := range originalValue.NumField() {
+		require.Falsef(t, originalValue.Field(i).IsZero(),
+			"field %s is not set in the test, update this test",
+			originalValue.Type().Field(i).Name)
 	}
+
+	copied := original.copy()
+
+	assert.Equal(t, original, copied)
+
+	*copied.User = "changed"
+	*copied.Password = "changed"
+	*copied.Enabled = false
+	*copied.Stealth = false
+	*copied.Log = false
+	*copied.ReadTimeout = time.Minute
+
+	copiedValue := reflect.ValueOf(copied)
+	for i := range originalValue.NumField() {
+		if originalValue.Field(i).Kind() != reflect.Pointer {
+			continue
+		}
+		assert.NotSame(t, originalValue.Field(i).Interface(), copiedValue.Field(i).Interface(),
+			"field %s is not deep copied", originalValue.Type().Field(i).Name)
+	}
+
+	assert.Equal(t, newOriginal(), original)
 }
 
 func Test_HTTPProxy_overrideWith(t *testing.T) {
