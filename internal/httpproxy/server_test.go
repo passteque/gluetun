@@ -38,16 +38,14 @@ func Test_Loop_slowHTTPRequestBody(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	proxyAddress := reserveTCPAddress(t)
-
 	var allSettings settings.Settings
 	allSettings.SetDefaults()
 	proxySettings := allSettings.HTTPProxy
-	proxySettings.ListeningAddress = proxyAddress
+	proxySettings.ListeningAddress = "127.0.0.1:0"
 
 	ctrl := gomock.NewController(t)
 	logger := NewMockLogger(ctrl)
-	logger.EXPECT().Info("listening on " + proxyAddress)
+	listeningAddressCh := expectListeningAddress(t, logger)
 	loop := NewLoop(logger, proxySettings)
 
 	runCtx, runCancel := context.WithCancel(ctx)
@@ -60,7 +58,7 @@ func Test_Loop_slowHTTPRequestBody(t *testing.T) {
 
 	_, err := loop.ApplyStatus(ctx, constants.Running)
 	require.NoError(t, err)
-	waitForTCPListening(t, proxyAddress)
+	proxyAddress := receiveListeningAddress(t, listeningAddressCh)
 
 	proxyURL, err := url.Parse("http://" + proxyAddress)
 	require.NoError(t, err)
@@ -178,13 +176,12 @@ func Test_Server_Run(t *testing.T) {
 		}))
 		t.Cleanup(upstream.Close)
 
-		proxyAddress := reserveTCPAddress(t)
 		ctrl := gomock.NewController(t)
 		logger := NewMockLogger(ctrl)
-		logger.EXPECT().Info("listening on " + proxyAddress)
+		listeningAddressCh := expectListeningAddress(t, logger)
 
 		runCtx, runCancel := context.WithCancel(ctx)
-		server := New(runCtx, proxyAddress, logger, false, false, "", "", time.Second, 0)
+		server := New(runCtx, "127.0.0.1:0", logger, false, false, "", "", time.Second, 0)
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)
@@ -193,7 +190,7 @@ func Test_Server_Run(t *testing.T) {
 			runErr := <-errorCh
 			assert.NoError(t, runErr)
 		})
-		waitForTCPListening(t, proxyAddress)
+		proxyAddress := receiveListeningAddress(t, listeningAddressCh)
 
 		proxyURL, err := url.Parse("http://" + proxyAddress)
 		require.NoError(t, err)
@@ -236,14 +233,13 @@ func Test_Server_Run(t *testing.T) {
 
 		ctx := t.Context()
 
-		proxyAddress := reserveTCPAddress(t)
 		ctrl := gomock.NewController(t)
 		logger := NewMockLogger(ctrl)
-		logger.EXPECT().Info("listening on " + proxyAddress)
+		listeningAddressCh := expectListeningAddress(t, logger)
 
 		const shortReadHeaderTimeout = 50 * time.Millisecond
 		runCtx, runCancel := context.WithCancel(ctx)
-		server := New(runCtx, proxyAddress, logger, false, false, "", "", shortReadHeaderTimeout, 0)
+		server := New(runCtx, "127.0.0.1:0", logger, false, false, "", "", shortReadHeaderTimeout, 0)
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)
@@ -252,7 +248,7 @@ func Test_Server_Run(t *testing.T) {
 			runErr := <-errorCh
 			assert.NoError(t, runErr)
 		})
-		waitForTCPListening(t, proxyAddress)
+		proxyAddress := receiveListeningAddress(t, listeningAddressCh)
 
 		dialer := net.Dialer{}
 		connection, err := dialer.DialContext(ctx, "tcp", proxyAddress)
@@ -273,35 +269,32 @@ func Test_Server_Run(t *testing.T) {
 	})
 }
 
-func reserveTCPAddress(t *testing.T) string {
+// expectListeningAddress makes the logger mock capture the listening address the server
+// logs, which is only determined once its listener is bound to the zero port. It returns
+// a channel receiving that address.
+func expectListeningAddress(t *testing.T, logger *MockLogger) <-chan string {
 	t.Helper()
 
-	listenConfig := net.ListenConfig{}
-	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	return address
+	listeningAddressCh := make(chan string, 1)
+	logger.EXPECT().Info(gomock.Any()).Do(func(message string) {
+		const listeningOnPrefix = "listening on "
+		assert.True(t, strings.HasPrefix(message, listeningOnPrefix), "unexpected message %q", message)
+		listeningAddressCh <- strings.TrimPrefix(message, listeningOnPrefix)
+	})
+	return listeningAddressCh
 }
 
-func waitForTCPListening(t *testing.T, address string) {
+// receiveListeningAddress waits for the address captured by expectListeningAddress. The
+// listener is bound before the server logs it, so no dial retry is needed to use it.
+func receiveListeningAddress(t *testing.T, listeningAddressCh <-chan string) string {
 	t.Helper()
 
 	ctx := t.Context()
-	const dialRetryInterval = 10 * time.Millisecond
-	dialer := net.Dialer{}
-	for {
-		connection, err := dialer.DialContext(ctx, "tcp", address)
-		if err == nil {
-			_ = connection.Close()
-			return
-		}
-		timer := time.NewTimer(dialRetryInterval)
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			timer.Stop()
-			require.NoError(t, ctx.Err())
-		}
+	select {
+	case address := <-listeningAddressCh:
+		return address
+	case <-ctx.Done():
+		require.NoError(t, ctx.Err())
+		return ""
 	}
 }

@@ -2,6 +2,7 @@ package httpproxy
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -38,6 +39,16 @@ func (s *Server) Run(ctx context.Context, errorCh chan<- error) {
 		ReadHeaderTimeout: s.readHeaderTimeout,
 		ReadTimeout:       s.readTimeout,
 	}
+	listenConfig := net.ListenConfig{}
+	listener, err := listenConfig.Listen(ctx, "tcp", s.address)
+	if err != nil {
+		if ctx.Err() == nil {
+			errorCh <- err
+		} else {
+			errorCh <- nil
+		}
+		return
+	}
 	go func() { //nolint:gosec
 		<-ctx.Done()
 		const shutdownGraceDuration = 100 * time.Millisecond
@@ -47,8 +58,8 @@ func (s *Server) Run(ctx context.Context, errorCh chan<- error) {
 			s.logger.Error("failed shutting down: " + err.Error())
 		}
 	}()
-	s.logger.Info("listening on " + s.address)
-	err := server.ListenAndServe()
+	s.logger.Info("listening on " + listener.Addr().String())
+	err = server.Serve(listener)
 	s.internalWG.Wait()
 	if err != nil && ctx.Err() == nil {
 		errorCh <- err
