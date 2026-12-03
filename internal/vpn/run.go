@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
@@ -31,6 +32,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		}
 		var vpnInterface string
 		var connection models.Connection
+		var gateway netip.Addr
 		var err error
 		subLogger := l.logger.New(log.SetComponent(settings.Type))
 		switch settings.Type {
@@ -44,14 +46,21 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				l.openvpnConf, providerConf, settings, l.ipv6SupportLevel, l.cmder, subLogger)
 		case vpn.Wireguard:
 			vpnInterface = settings.Wireguard.Interface
-			vpnRunner, connection, err = setupWireguard(ctx, l.netLinker, l.fw,
-				providerConf, settings, l.ipv6SupportLevel, subLogger)
+			vpnRunner, connection, gateway, err = setupWireguard(ctx, l.netLinker, l.fw,
+				providerConf, l.restrictedClient, settings, l.ipv6SupportLevel, subLogger)
 		default:
 			panic("vpn type not implemented: " + settings.Type)
 		}
 		if err != nil {
 			l.crashed(ctx, err)
 			continue
+		}
+		// Custom-provider connections (e.g. a user wg0.conf with PIA port
+		// forwarding) carry no server name; the setting is the fallback for
+		// that case. Native PIA connections always carry one.
+		serverName := connection.ServerName
+		if serverName == "" {
+			serverName = settings.Provider.PortForwarding.ServerName
 		}
 		tunnelUpData := tunnelUpData{
 			upCommand: *settings.UpCommand,
@@ -63,10 +72,11 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				tcpAddrs:  settings.PMTUD.TCPAddresses,
 			},
 			serverIP:       connection.IP,
-			serverName:     connection.ServerName,
+			serverName:     serverName,
 			canPortForward: connection.PortForward,
 			portForwarder:  portForwarder,
 			vpnIntf:        vpnInterface,
+			gateway:        gateway,
 			username:       settings.Provider.PortForwarding.Username,
 			password:       settings.Provider.PortForwarding.Password,
 		}

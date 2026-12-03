@@ -30,6 +30,7 @@ type Server struct {
 	RetroLoc         string       `json:"retroloc,omitempty"` // TODO remove in v4
 	MultiHop         bool         `json:"multihop,omitempty"`
 	WgPubKey         string       `json:"wgpubkey,omitempty"`
+	WireguardDynamic bool         `json:"wireguard_dynamic,omitempty"`
 	Free             bool         `json:"free,omitempty"` // TODO v4 create a SubscriptionTier struct
 	Premium          bool         `json:"premium,omitempty"`
 	Stream           bool         `json:"stream,omitempty"` // TODO v4 create a Features struct
@@ -53,7 +54,9 @@ func (s *Server) HasMinimumInformation() (err error) {
 		return errors.New("no network protocol should be set")
 	case s.VPN == vpn.OpenVPN && !s.TCP && !s.UDP:
 		return errors.New("both TCP and UDP fields are false for OpenVPN")
-	case s.VPN == vpn.Wireguard && s.WgPubKey == "":
+	case s.VPN == vpn.Wireguard && s.WireguardDynamic && s.ServerName == "":
+		return errors.New("server name field is empty for dynamic wireguard")
+	case s.VPN == vpn.Wireguard && s.WgPubKey == "" && !s.WireguardDynamic:
 		return errors.New("wireguard public key field is empty")
 	default:
 		return nil
