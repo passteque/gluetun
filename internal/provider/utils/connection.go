@@ -33,7 +33,7 @@ type Storage interface {
 		servers []models.Server, err error)
 }
 
-func GetConnection(ctx context.Context,
+func GetConnection(_ context.Context,
 	provider string,
 	storage Storage,
 	selection settings.ServerSelection,

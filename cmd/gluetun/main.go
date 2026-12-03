@@ -40,6 +40,7 @@ import (
 	"github.com/qdm12/gluetun/internal/pprof"
 	"github.com/qdm12/gluetun/internal/provider"
 	"github.com/qdm12/gluetun/internal/publicip"
+	"github.com/qdm12/gluetun/internal/restrictednet"
 	"github.com/qdm12/gluetun/internal/routing"
 	"github.com/qdm12/gluetun/internal/server"
 	"github.com/qdm12/gluetun/internal/shadowsocks"
@@ -437,11 +438,25 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	}
 	updaterLogger := logger.New(log.SetComponent("updater"))
 
+	// Used by providers making a single API request when the VPN is not
+	// connected yet, to get dynamic information such as the default ports.
+	// The client is only used by a provider when the user allows API access
+	// without the VPN tunnel, which is off by default.
+	restrictedNetClient := restrictednet.New(restrictednet.Settings{
+		DefaultInterface: defaultRoutes[0].NetInterface,
+		IPv6Supported:    new(ipv6Supported),
+		Firewall:         firewallConf,
+		UpstreamResolvers: []dnsprovider.Provider{
+			dnsprovider.Cloudflare(), dnsprovider.Google(),
+		},
+	})
+
 	unzipper := unzip.New(httpClient)
 	parallelResolver := resolver.NewParallelResolver(dohDialer)
 	openvpnFileExtractor := extract.New()
 	providers := provider.NewProviders(storage, time.Now, updaterLogger,
-		httpClient, unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater)
+		httpClient, unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater,
+		restrictedNetClient, *allSettings.VPN.Provider.AllowAPIWithoutVPN)
 
 	boringPollLogger := logger.New(log.SetComponent("boring poll"))
 	boringPoll := boringpoll.New(httpClient, boringPollLogger, allSettings.BoringPoll)

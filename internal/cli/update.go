@@ -17,6 +17,7 @@ import (
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gluetun/internal/openvpn/extract"
 	"github.com/qdm12/gluetun/internal/provider"
+	"github.com/qdm12/gluetun/internal/restrictednet"
 	"github.com/qdm12/gluetun/internal/updater"
 	"github.com/qdm12/gluetun/internal/updater/resolver"
 	"github.com/qdm12/gluetun/internal/updater/unzip"
@@ -126,8 +127,12 @@ func (c *CLI) Update(ctx context.Context, args []string, logger UpdaterLogger) e
 	parallelResolver := resolver.NewParallelResolver(dnsDialer)
 	openvpnFileExtractor := extract.New()
 
+	// The server update does not need the default ports, so no restricted
+	// network is set up by this CLI command.
+	const allowAPIWithoutVPN = false
 	providers := provider.NewProviders(storage, time.Now, logger, httpClient,
-		unzipper, parallelResolver, openvpnFileExtractor, options)
+		unzipper, parallelResolver, openvpnFileExtractor, options,
+		(*restrictednet.Client)(nil), allowAPIWithoutVPN)
 
 	updater := updater.New(httpClient, storage, providers, logger, *options.PreferDirectDownload)
 	err = updater.UpdateServers(ctx, options.Providers, options.MinRatio)
