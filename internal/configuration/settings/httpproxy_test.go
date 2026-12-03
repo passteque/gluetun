@@ -221,6 +221,9 @@ func Test_HTTPProxy_String(t *testing.T) {
 
 	const customReadTimeout = 5 * time.Second
 
+	defaults := HTTPProxy{Enabled: new(true)}
+	defaults.setDefaults()
+
 	testCases := map[string]struct {
 		settings HTTPProxy
 		expected string
@@ -232,24 +235,15 @@ func Test_HTTPProxy_String(t *testing.T) {
 			expected: `HTTP proxy settings:
 └── Enabled: no`,
 		},
-		"enabled": {
-			settings: HTTPProxy{
-				User:              new("alice"),
-				Password:          new("secret"),
-				ListeningAddress:  ":8888",
-				Enabled:           new(true),
-				Stealth:           new(false),
-				Log:               new(true),
-				ReadHeaderTimeout: time.Second,
-				ReadTimeout:       new(time.Duration(0)),
-			},
+		"defaults": {
+			settings: defaults,
 			expected: `HTTP proxy settings:
 ├── Enabled: yes
 ├── Listening address: :8888
-├── User: alice
-├── Password: [set]
+├── User: 
+├── Password: [not set]
 ├── Stealth mode: no
-├── Log: yes
+├── Log: no
 ├── Read header timeout: 1s
 └── Read timeout: disabled`,
 		},
