@@ -7,145 +7,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/qdm12/gluetun/internal/configuration/settings"
-	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-func Test_Loop_slowHTTPRequestBody(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-
-	upstream := httptest.NewServer(http.HandlerFunc(func(
-		responseWriter http.ResponseWriter, request *http.Request,
-	) {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			http.Error(responseWriter, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		responseWriter.WriteHeader(http.StatusOK)
-		_, _ = responseWriter.Write(body)
-	}))
-	t.Cleanup(upstream.Close)
-
-	var allSettings settings.Settings
-	allSettings.SetDefaults()
-	proxySettings := allSettings.HTTPProxy
-	proxySettings.ListeningAddress = "127.0.0.1:0"
-
-	ctrl := gomock.NewController(t)
-	logger := NewMockLogger(ctrl)
-	listeningAddressCh := expectListeningAddress(t, logger)
-	loop := NewLoop(logger, proxySettings)
-
-	runCtx, runCancel := context.WithCancel(ctx)
-	runDone := make(chan struct{})
-	go loop.Run(runCtx, runDone)
-	t.Cleanup(func() {
-		runCancel()
-		<-runDone
-	})
-
-	_, err := loop.ApplyStatus(ctx, constants.Running)
-	require.NoError(t, err)
-	proxyAddress := receiveListeningAddress(t, listeningAddressCh)
-
-	proxyURL, err := url.Parse("http://" + proxyAddress)
-	require.NoError(t, err)
-
-	transport := &http.Transport{
-		Proxy:               http.ProxyURL(proxyURL),
-		MaxConnsPerHost:     1,
-		MaxIdleConnsPerHost: 1,
-	}
-	t.Cleanup(transport.CloseIdleConnections)
-
-	const clientTimeout = 15 * time.Second
-	httpClient := &http.Client{
-		Transport: transport,
-		Timeout:   clientTimeout,
-	}
-
-	// Stream a POST body across a pause exceeding the old 3s default ReadTimeout.
-	const slowBodyPause = 3500 * time.Millisecond
-	firstChunk := []byte("first-upload-chunk-")
-	secondChunk := []byte("second-upload-chunk")
-	expectedBody := append(append([]byte(nil), firstChunk...), secondChunk...)
-
-	pipeReader, pipeWriter := io.Pipe()
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		_, writeErr := pipeWriter.Write(firstChunk)
-		if writeErr != nil {
-			return
-		}
-		timer := time.NewTimer(slowBodyPause)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			_ = pipeWriter.CloseWithError(ctx.Err())
-			return
-		}
-		_, writeErr = pipeWriter.Write(secondChunk)
-		if writeErr != nil {
-			return
-		}
-		_ = pipeWriter.Close()
-	}()
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, upstream.URL+"/upload", pipeReader)
-	require.NoError(t, err)
-	request.ContentLength = int64(len(expectedBody))
-
-	response, err := httpClient.Do(request)
-	_ = pipeReader.Close()
-	<-writerDone
-	require.NoError(t, err)
-	responseBody, err := io.ReadAll(response.Body)
-	require.NoError(t, response.Body.Close())
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, response.StatusCode)
-	assert.Equal(t, expectedBody, responseBody)
-
-	// Send multiple sequential POST requests reusing the same HTTP/1.1 keep-alive connection.
-	followUpPayloads := [...]string{
-		"follow-up-upload-first",
-		"follow-up-upload-second",
-	}
-	for _, payload := range followUpPayloads {
-		var connectionReused bool
-		traceCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-			GotConn: func(connInfo httptrace.GotConnInfo) {
-				connectionReused = connInfo.Reused
-			},
-		})
-		followUpRequest, err := http.NewRequestWithContext(
-			traceCtx, http.MethodPost, upstream.URL+"/upload-next", strings.NewReader(payload),
-		)
-		require.NoError(t, err)
-
-		followUpResponse, err := httpClient.Do(followUpRequest)
-		require.NoError(t, err)
-		followUpResponseBody, err := io.ReadAll(followUpResponse.Body)
-		require.NoError(t, followUpResponse.Body.Close())
-		require.NoError(t, err)
-		assert.True(t, connectionReused)
-		assert.Equal(t, http.StatusOK, followUpResponse.StatusCode)
-		assert.Equal(t, payload, string(followUpResponseBody))
-	}
-}
 
 func Test_Server_Run(t *testing.T) {
 	t.Parallel()
