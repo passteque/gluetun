@@ -62,6 +62,10 @@ func Test_makeDeviceConfig(t *testing.T) {
 				PreSharedKey: validKey3,
 				FirewallMark: 9876,
 				Endpoint:     netip.AddrPortFrom(netip.AddrFrom4([4]byte{99, 99, 99, 99}), 51820),
+				AllowedIPs: []netip.Prefix{
+					netip.PrefixFrom(netip.IPv4Unspecified(), 0),
+					netip.PrefixFrom(netip.IPv6Unspecified(), 0),
+				},
 			},
 			config: wgtypes.Config{
 				PrivateKey:   parseKey(t, validKey1),
