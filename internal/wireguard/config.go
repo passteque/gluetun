@@ -55,7 +55,7 @@ func makeDeviceConfig(settings Settings) (config wgtypes.Config, err error) {
 	allowedIPs := make([]net.IPNet, len(settings.AllowedIPs))
 	for i, allowedIP := range settings.AllowedIPs {
 		allowedIPs[i] = net.IPNet{
-			IP:   allowedIP.Addr().AsSlice(),
+			IP:   net.IP(allowedIP.Addr().AsSlice()).To16(),
 			Mask: net.CIDRMask(allowedIP.Bits(), allowedIP.Addr().BitLen()),
 		}
 	}
