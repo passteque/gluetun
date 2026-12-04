@@ -97,6 +97,10 @@ func comparablesAreEqualNoOrder[T comparable](a, b []T) bool {
 	return true
 }
 
+// Key identifies the server, and is used to match persisted servers to keep
+// with the hardcoded ones. Distinct servers can share a hostname (e.g. several
+// Private Internet Access regions use the same regional hostname), so the
+// server name is part of the key.
 func (s *Server) Key() (key string) {
 	var protocols []string
 	if s.TCP {
@@ -106,5 +110,6 @@ func (s *Server) Key() (key string) {
 		protocols = append(protocols, "udp")
 	}
 
-	return fmt.Sprintf("%s-%s-%s", s.VPN, strings.Join(protocols, "-"), s.Hostname)
+	return fmt.Sprintf("%s-%s-%s-%s",
+		s.VPN, strings.Join(protocols, "-"), s.Hostname, s.ServerName)
 }
