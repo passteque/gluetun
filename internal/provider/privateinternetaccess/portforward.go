@@ -82,21 +82,22 @@ func (p *Provider) PortForward(ctx context.Context,
 	}
 
 	// First time binding
-	for ctx.Err() == nil {
-		err = bindPort(ctx, privateIPClient, p.apiIP, data)
-		if err == nil {
-			break
-		} else if !errors.Is(err, errPortBusy) {
-			return nil, fmt.Errorf("binding port: %w", err)
-		}
-		logger.Warn("refreshing port forward data and trying again because " + err.Error())
-		client := objects.Client
-		data, err = refreshPIAPortForwardData(ctx, client, privateIPClient, p.apiIP,
-			p.portForwardPath, objects.Username, objects.Password)
-		if err != nil {
-			return nil, fmt.Errorf("refreshing port forward data: %w", err)
-		}
-		durationToExpiration = data.Expiration.Sub(p.timeNow())
+	err = bindWithRefresh(ctx, logger,
+		func() error {
+			return bindPort(ctx, privateIPClient, p.apiIP, data)
+		},
+		func() error {
+			var refreshErr error
+			data, refreshErr = refreshPIAPortForwardData(ctx, objects.Client, privateIPClient, p.apiIP,
+				p.portForwardPath, objects.Username, objects.Password)
+			if refreshErr != nil {
+				return refreshErr
+			}
+			durationToExpiration = data.Expiration.Sub(p.timeNow())
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
 
 	logger.Info("Port forwarded data expires in " + format.FriendlyDuration(durationToExpiration))
@@ -297,6 +298,50 @@ func packPayload(port uint16, token string, expiration time.Time) (payload strin
 
 	payload = base64.StdEncoding.EncodeToString(b)
 	return payload, nil
+}
+
+// bindWithRefresh binds the forwarded port, refreshing the port forwarding
+// data between attempts when PIA rejects it. A 401 or 403 bind failure means
+// the token or signature the bind used was rejected, so the data is refreshed
+// and the bind retried. Any other bind failure (busy-port errors aside) is
+// returned to the caller unchanged, leaving the retry with the same data to
+// the caller.
+//
+// The retry policy: retries are immediate (no delay), at most 3 consecutive
+// rejected-data bind failures are tolerated before giving up and returning
+// the last bind error, and the count resets on a successful bind. Busy-port
+// failures keep their existing behavior (refresh and retry until a free port
+// is found) and do not count toward the limit, since every refresh allocates
+// another port.
+func bindWithRefresh(ctx context.Context, logger utils.Logger,
+	bind, refresh func() error,
+) error {
+	const maxBindFailures = 3
+	bindFailures := 0
+	for ctx.Err() == nil {
+		err := bind()
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, errPortBusy):
+		default:
+			var statusErr *statusError
+			if !errors.As(err, &statusErr) ||
+				(statusErr.code != http.StatusUnauthorized && statusErr.code != http.StatusForbidden) {
+				return fmt.Errorf("binding port: %w", err)
+			}
+			bindFailures++
+			if bindFailures >= maxBindFailures {
+				return fmt.Errorf("binding port: %w", err)
+			}
+		}
+		logger.Warn("refreshing port forward data and trying again because " + err.Error())
+		refreshErr := refresh()
+		if refreshErr != nil {
+			return fmt.Errorf("refreshing port forward data: %w", refreshErr)
+		}
+	}
+	return ctx.Err()
 }
 
 func fetchToken(ctx context.Context, client *http.Client,
@@ -502,6 +547,21 @@ func replaceInString(s string, substitutions map[string]string) string {
 	return s
 }
 
+// statusError is a non-OK HTTP status from the PIA port forwarding API. It
+// carries the status code so callers can distinguish a data rejection (401 or
+// 403) from a transient failure.
+type statusError struct {
+	url    string
+	code   int
+	status string
+	body   string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("HTTP status code not OK: %s: %d %s: response received: %s",
+		e.url, e.code, e.status, e.body)
+}
+
 func makeNOKStatusError(response *http.Response, substitutions map[string]string) (err error) {
 	url := response.Request.URL.String()
 	url = replaceInString(url, substitutions)
@@ -514,8 +574,12 @@ func makeNOKStatusError(response *http.Response, substitutions map[string]string
 	}
 	if err := json.Unmarshal(b, &responseData); err == nil {
 		responseData.Message = replaceInString(responseData.Message, substitutions)
-		return fmt.Errorf("HTTP status code not OK: %s: %d %s: response received: status %q and message %q",
-			url, response.StatusCode, response.Status, responseData.Status, responseData.Message)
+		return &statusError{
+			url:    url,
+			code:   response.StatusCode,
+			status: response.Status,
+			body:   fmt.Sprintf("status %q and message %q", responseData.Status, responseData.Message),
+		}
 	}
 
 	// Fallback on non JSON response body
@@ -524,6 +588,10 @@ func makeNOKStatusError(response *http.Response, substitutions map[string]string
 	shortenMessage = strings.ReplaceAll(shortenMessage, "  ", " ")
 	shortenMessage = replaceInString(shortenMessage, substitutions)
 
-	return fmt.Errorf("HTTP status code not OK: %s: %d %s: response received: %s",
-		url, response.StatusCode, response.Status, shortenMessage)
+	return &statusError{
+		url:    url,
+		code:   response.StatusCode,
+		status: response.Status,
+		body:   shortenMessage,
+	}
 }
