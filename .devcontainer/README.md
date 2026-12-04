@@ -46,6 +46,10 @@ It works on Linux, Windows (WSL2) and OSX.
 1. Open the command palette in Visual Studio Code (CTRL+SHIFT+P).
 1. Select `Dev-Containers: Open Folder in Container...` and choose the project directory.
 
+### Agent context
+
+`~/AGENTS.md` is mounted at `/AGENTS.md`, at the root of the container filesystem. AI coding agents look for an `AGENTS.md` file in their working directory and in each of its parent directories, so a single file at `/` applies to every checkout, whatever `localWorkspaceFolder` the dev container was opened with, and to any harness following that convention.
+
 ### SSH keys
 
 Three options as subsections below: ssh agent, ssh bind mount, or no ssh.
