@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	htmlutils "github.com/qdm12/gluetun/internal/updater/html"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,9 +20,7 @@ func Test_parseServerListTable(t *testing.T) {
 	servers, warnings, err := parseServerListTable(rootNode)
 	require.NoError(t, err)
 	assert.Empty(t, warnings)
-
-	// Verify we got a reasonable number of servers (expected 70+)
-	assert.Greater(t, len(servers), 50)
+	assert.Len(t, servers, 83)
 }
 
 func Test_parseServerListTable_hasValidServers(t *testing.T) {
@@ -37,20 +36,40 @@ func Test_parseServerListTable_hasValidServers(t *testing.T) {
 		wantCountry    string
 		wantCity       string
 	}{
+		"united_arab_emirates_dubai": {
+			findByHostname: "ae-dub.pvdata.host",
+			wantCountry:    "United Arab Emirates",
+			wantCity:       "Dubai",
+		},
 		"australia_sydney": {
 			findByHostname: "au-syd.pvdata.host",
 			wantCountry:    "Australia",
 			wantCity:       "Sydney",
 		},
-		"netherlands_amsterdam": {
-			findByHostname: "nl-ams.pvdata.host",
-			wantCountry:    "Netherlands",
-			wantCity:       "Amsterdam",
+		"colombia_bogota": {
+			findByHostname: "co-bog.pvdata.host",
+			wantCountry:    "Colombia",
+			wantCity:       "Bogotá",
 		},
 		"germany_frankfurt": {
 			findByHostname: "de-fra.pvdata.host",
 			wantCountry:    "Germany",
 			wantCity:       "Frankfurt",
+		},
+		"isle_of_man_ballasalla": {
+			findByHostname: "im-bal.pvdata.host",
+			wantCountry:    "Isle of Man",
+			wantCity:       "Ballasalla",
+		},
+		"new_zealand_auckland": {
+			findByHostname: "nz-auc.pvdata.host",
+			wantCountry:    "New Zealand",
+			wantCity:       "Auckland",
+		},
+		"singapore_repeated_city": {
+			findByHostname: "sg-sin.pvdata.host",
+			wantCountry:    "Singapore",
+			wantCity:       "Singapore",
 		},
 		"united_kingdom_london": {
 			findByHostname: "uk-lon.pvdata.host",
@@ -59,38 +78,8 @@ func Test_parseServerListTable_hasValidServers(t *testing.T) {
 		},
 		"us_new_york": {
 			findByHostname: "us-nyc.pvdata.host",
-			wantCountry:    "United States of America",
+			wantCountry:    "United States",
 			wantCity:       "New York",
-		},
-		"france_paris": {
-			findByHostname: "fr-par.pvdata.host",
-			wantCountry:    "France",
-			wantCity:       "Paris",
-		},
-		"italy_milan": {
-			findByHostname: "it-mil.pvdata.host",
-			wantCountry:    "Italy",
-			wantCity:       "Milan",
-		},
-		"poland_torun": {
-			findByHostname: "pl-tor.pvdata.host",
-			wantCountry:    "Poland",
-			wantCity:       "Torun",
-		},
-		"singapore_no_city_format": {
-			findByHostname: "sg-sin.pvdata.host",
-			wantCountry:    "Singapore",
-			wantCity:       "",
-		},
-		"japan_tokyo": {
-			findByHostname: "jp-tok.pvdata.host",
-			wantCountry:    "Japan",
-			wantCity:       "Tokyo",
-		},
-		"united_ae_dubai": {
-			findByHostname: "ae-dub.pvdata.host",
-			wantCountry:    "United Arab Emirates",
-			wantCity:       "Dubai",
 		},
 	}
 
@@ -99,13 +88,16 @@ func Test_parseServerListTable_hasValidServers(t *testing.T) {
 			t.Parallel()
 
 			found := false
-			for _, server := range servers {
-				if server.Hostname == testCase.findByHostname {
-					found = true
-					assert.Equal(t, testCase.wantCountry, server.Country, "country mismatch")
-					assert.Equal(t, testCase.wantCity, server.City, "city mismatch")
-					break
+			for i := range servers {
+				if servers[i].Hostname != testCase.findByHostname {
+					continue
 				}
+				found = true
+				assert.Equal(t, testCase.wantCountry, servers[i].Country, "country mismatch")
+				assert.Equal(t, testCase.wantCity, servers[i].City, "city mismatch")
+				assert.True(t, servers[i].TCP, "tcp support mismatch")
+				assert.True(t, servers[i].UDP, "udp support mismatch")
+				break
 			}
 			assert.True(t, found, "server with hostname %q not found", testCase.findByHostname)
 		})
@@ -146,38 +138,53 @@ func Test_parseServerListTable_noDeadServers(t *testing.T) {
 	}
 }
 
-func Test_parseLocation(t *testing.T) {
+func Test_parseCountry(t *testing.T) {
 	t.Parallel()
 
+	countryCodes := constants.CountryCodes()
+
 	testCases := map[string]struct {
-		location    string
+		htmlInput   string
 		wantCountry string
-		wantCity    string
+		warning     string
 	}{
-		"country_and_city": {
-			location:    "Germany - Frankfurt",
+		"nextjs_optimized_src": {
+			htmlInput: `<td><div class="flex items-center">` +
+				`<img alt="Germany" src="/_next/image/?url=%2Fflags%2Fde.png&amp;w=48&amp;q=75"/>` +
+				`Germany - Berlin</div></td>`,
 			wantCountry: "Germany",
-			wantCity:    "Frankfurt",
 		},
-		"country_only": {
-			location:    "Singapore",
-			wantCountry: "Singapore",
-			wantCity:    "",
+		"plain_src": {
+			htmlInput:   `<td><img src="/flags/de.png"/></td>`,
+			wantCountry: "Germany",
 		},
-		"long_country_name": {
-			location:    "United States of America - New York",
-			wantCountry: "United States of America",
-			wantCity:    "New York",
+		"uppercase_country_code": {
+			htmlInput:   `<td><img src="/flags/DE.png"/></td>`,
+			wantCountry: "Germany",
 		},
-		"city_with_dash": {
-			location:    "United States of America - New York City",
-			wantCountry: "United States of America",
-			wantCity:    "New York City",
+		"no_image": {
+			htmlInput: `<td><div>Germany - Berlin</div></td>`,
+			warning:   "country flag image not found",
 		},
-		"hong_kong": {
-			location:    "Hong Kong",
-			wantCountry: "Hong Kong",
-			wantCity:    "",
+		"no_src_attribute": {
+			htmlInput: `<td><img alt="Germany"/></td>`,
+			warning:   `country flag not found in image src ""`,
+		},
+		"unrelated_src": {
+			htmlInput: `<td><img src="/static/logo.png"/></td>`,
+			warning:   `country flag not found in image src "/static/logo.png"`,
+		},
+		"no_png_extension": {
+			htmlInput: `<td><img src="/flags/de.svg"/></td>`,
+			warning:   `country flag has no .png extension in image src "/flags/de.svg"`,
+		},
+		"bad_country_code_length": {
+			htmlInput: `<td><img src="/flags/deu.png"/></td>`,
+			warning:   `bad country code "deu" in image src "/flags/deu.png"`,
+		},
+		"unknown_country_code": {
+			htmlInput: `<td><img src="/flags/zz.png"/></td>`,
+			warning:   `unknown country code "zz"`,
 		},
 	}
 
@@ -185,9 +192,98 @@ func Test_parseLocation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			country, city := parseLocation(testCase.location)
-			assert.Equal(t, testCase.wantCountry, country)
+			node := parseTestHTMLString(t, "<table><tr>"+testCase.htmlInput+"</tr></table>")
+			tdNode := findTDNode(node)
+			require.NotNil(t, tdNode, "td node not found")
+
+			country, warning := parseCountry(tdNode, countryCodes)
+
+			assert.Equal(t, testCase.warning, warning)
+			if testCase.warning == "" {
+				assert.Equal(t, testCase.wantCountry, country)
+			}
+		})
+	}
+}
+
+func Test_parseCity(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		location string
+		wantCity string
+	}{
+		"country_and_city": {
+			location: "Germany - Frankfurt",
+			wantCity: "Frankfurt",
+		},
+		"country_only": {
+			location: "Singapore",
+			wantCity: "",
+		},
+		"long_country_name": {
+			location: "United States - New York",
+			wantCity: "New York",
+		},
+		"extra_space_after_separator": {
+			location: "South Korea -  Seoul",
+			wantCity: "Seoul",
+		},
+		"accented_city": {
+			location: "Switzerland - Zürich",
+			wantCity: "Zürich",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			city := parseCity(testCase.location)
+
 			assert.Equal(t, testCase.wantCity, city)
+		})
+	}
+}
+
+func Test_parseTunPorts(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		portsText string
+		wantUDP   bool
+		wantTCP   bool
+	}{
+		"udp_and_tcp": {
+			portsText: "1194/443",
+			wantUDP:   true,
+			wantTCP:   true,
+		},
+		"udp_only": {
+			portsText: "1194",
+			wantUDP:   true,
+			wantTCP:   false,
+		},
+		"whitespace": {
+			portsText: " 1194 / 443 ",
+			wantUDP:   true,
+			wantTCP:   true,
+		},
+		"empty": {
+			portsText: "",
+			wantUDP:   false,
+			wantTCP:   false,
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			udp, tcp := parseTunPorts(testCase.portsText)
+
+			assert.Equal(t, testCase.wantUDP, udp, "udp mismatch")
+			assert.Equal(t, testCase.wantTCP, tcp, "tcp mismatch")
 		})
 	}
 }
@@ -220,14 +316,12 @@ func Test_extractTextFromCell(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			node, err := html.Parse(strings.NewReader(testCase.htmlInput))
-			require.NoError(t, err)
-
-			// Find the td node
+			node := parseTestHTMLString(t, testCase.htmlInput)
 			tdNode := findTDNode(node)
 			require.NotNil(t, tdNode, "td node not found")
 
 			text := extractTextFromCell(tdNode)
+
 			assert.Equal(t, testCase.wantText, text)
 		})
 	}
@@ -239,7 +333,13 @@ func parseTestHTML(t *testing.T, filepath string) *html.Node {
 	content, err := os.ReadFile(filepath)
 	require.NoError(t, err)
 
-	rootNode, err := html.Parse(strings.NewReader(string(content)))
+	return parseTestHTMLString(t, string(content))
+}
+
+func parseTestHTMLString(t *testing.T, htmlCode string) *html.Node {
+	t.Helper()
+
+	rootNode, err := html.Parse(strings.NewReader(htmlCode))
 	require.NoError(t, err)
 
 	return rootNode
