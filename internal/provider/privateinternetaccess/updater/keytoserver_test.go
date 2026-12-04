@@ -23,7 +23,7 @@ func Test_keyToServer_add(t *testing.T) {
 		expectedChange bool
 		expectedKTS    keyToServer
 	}{
-		"add new server": {
+		"add_new_server": {
 			initialKTS:     keyToServer{},
 			region:         "Ecuador",
 			name:           "Server-12734-0a",
@@ -42,7 +42,7 @@ func Test_keyToServer_add(t *testing.T) {
 				},
 			},
 		},
-		"merge tcp into existing udp server": {
+		"merge_tcp_into_existing_udp_server": {
 			initialKTS: keyToServer{
 				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
 					VPN:        vpn.OpenVPN,
@@ -74,7 +74,7 @@ func Test_keyToServer_add(t *testing.T) {
 				},
 			},
 		},
-		"same name in distinct regions are distinct servers": {
+		"same_name_in_distinct_regions_are_distinct_servers": {
 			initialKTS: keyToServer{
 				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
 					VPN:        vpn.OpenVPN,
@@ -112,7 +112,7 @@ func Test_keyToServer_add(t *testing.T) {
 				},
 			},
 		},
-		"existing server with same ip is not changed": {
+		"existing_server_with_same_ip_is_not_changed": {
 			initialKTS: keyToServer{
 				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
 					VPN:        vpn.OpenVPN,

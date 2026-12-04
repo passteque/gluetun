@@ -20,7 +20,7 @@ func Test_addData(t *testing.T) {
 		expectedChanges []bool
 		expectedKTS     keyToServer
 	}{
-		"merges tcp and udp records of the same server": {
+		"merges_tcp_and_udp_records_of_the_same_server": {
 			regions: []regionData{testRegion("Ecuador", "ecuador.pvt.site", true,
 				[]serverData{{IP: netip.MustParseAddr("1.2.3.4"), CN: cn}},
 				[]serverData{{IP: netip.MustParseAddr("5.6.7.8"), CN: cn}},
@@ -42,7 +42,7 @@ func Test_addData(t *testing.T) {
 				},
 			},
 		},
-		"keeps distinct regions sharing a server name separate": {
+		"keeps_distinct_regions_sharing_a_server_name_separate": {
 			regions: []regionData{
 				testRegion("Ecuador", "ecuador.pvt.site", true,
 					[]serverData{{IP: netip.MustParseAddr("1.2.3.4"), CN: cn}}, nil),
@@ -70,7 +70,7 @@ func Test_addData(t *testing.T) {
 				},
 			},
 		},
-		"keeps distinct servers of the same region separate": {
+		"keeps_distinct_servers_of_the_same_region_separate": {
 			regions: []regionData{testRegion("Ecuador", "ecuador.pvt.site", true,
 				[]serverData{
 					{IP: netip.MustParseAddr("1.2.3.4"), CN: cn},
@@ -99,7 +99,7 @@ func Test_addData(t *testing.T) {
 				},
 			},
 		},
-		"skips offline regions": {
+		"skips_offline_regions": {
 			regions: []regionData{{
 				Name:    "Algeria",
 				DNS:     "algeria.pvt.site",
