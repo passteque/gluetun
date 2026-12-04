@@ -5,24 +5,25 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
-	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/provider/common"
 	htmlutils "github.com/qdm12/gluetun/internal/updater/html"
 	"golang.org/x/net/html"
 )
 
-func fetchServers(ctx context.Context, client *http.Client,
+func fetchLocations(ctx context.Context, client *http.Client,
 	warner common.Warner,
-) (servers []models.Server, err error) {
-	const url = "https://www.vpnsecure.me/vpn-locations/"
+) (locations []location, err error) {
+	const url = "https://www.vpnsecure.me/locations/"
 	rootNode, err := htmlutils.Fetch(ctx, client, url)
 	if err != nil {
 		return nil, fmt.Errorf("fetching HTML code: %w", err)
 	}
 
-	servers, warnings, err := parseHTML(rootNode)
+	locations, warnings, err := parseHTML(rootNode)
 	for _, warning := range warnings {
 		warner.Warn(warning)
 	}
@@ -30,223 +31,144 @@ func fetchServers(ctx context.Context, client *http.Client,
 		return nil, fmt.Errorf("parsing HTML code: %w", err)
 	}
 
-	return servers, nil
+	return locations, nil
 }
 
-var ErrHTMLServersDivNotFound = errors.New("HTML servers container div not found")
-
-const divString = "div"
-
-func parseHTML(rootNode *html.Node) (servers []models.Server,
-	warnings []string, err error,
-) {
-	// Find div container for all servers, searching with BFS.
-	serversDiv := findServersDiv(rootNode)
-	if serversDiv == nil {
-		return nil, nil, htmlutils.WrapError(ErrHTMLServersDivNotFound, rootNode)
-	}
-
-	for countryNode := serversDiv.FirstChild; countryNode != nil; countryNode = countryNode.NextSibling {
-		if countryNode.Data != divString {
-			// empty line(s) and tab(s)
-			continue
-		}
-
-		country := findCountry(countryNode)
-		if country == "" {
-			warnings = append(warnings, htmlutils.WrapWarning("country not found", countryNode))
-			continue
-		}
-
-		grid := htmlutils.BFS(countryNode, matchGridDiv)
-		if grid == nil {
-			warnings = append(warnings, htmlutils.WrapWarning("grid div not found", countryNode))
-			continue
-		}
-
-		gridItems := htmlutils.DirectChildren(grid, matchGridItem)
-		if len(gridItems) == 0 {
-			warnings = append(warnings, htmlutils.WrapWarning("no grid item found", grid))
-			continue
-		}
-
-		for _, gridItem := range gridItems {
-			server, warning := parseHTMLGridItem(gridItem)
-			if warning != "" {
-				warnings = append(warnings, warning)
-				continue
-			}
-
-			server.Country = country
-			servers = append(servers, server)
-		}
-	}
-
-	return servers, warnings, nil
+// location is a country entry of the locations page.
+// The page states how many servers a country has without naming them,
+// hence the serverCount field instead of a list of hostnames.
+type location struct {
+	country     string
+	code        string
+	serverCount int
+	// cities is empty when the page does not state any city,
+	// and has a single element when all servers of the country
+	// are located in the same city.
+	cities []string
 }
 
-func parseHTMLGridItem(gridItem *html.Node) (
-	server models.Server, warning string,
-) {
-	gridItemDT := htmlutils.DirectChild(gridItem, matchDT)
-	if gridItemDT == nil {
-		return server, htmlutils.WrapWarning("grid item <dt> not found", gridItem)
-	}
-
-	host := findHost(gridItemDT)
-	host = naToEmpty(host)
-	if host == "" {
-		return server, htmlutils.WrapWarning("host not found", gridItemDT)
-	}
-
-	status := findStatus(gridItemDT)
-	if !strings.EqualFold(status, "up") {
-		warning := fmt.Sprintf("skipping server with host %s which has status %q", host, status)
-		warning = htmlutils.WrapWarning(warning, gridItemDT)
-		return server, warning
-	}
-
-	gridItemDD := htmlutils.DirectChild(gridItem, matchDD)
-	if gridItemDD == nil {
-		return server, htmlutils.WrapWarning("grid item dd not found", gridItem)
-	}
-
-	region := findSpanStrong(gridItemDD, "Region:")
-	if region == "" {
-		warning := fmt.Sprintf("region for host %s not found", host)
-		return server, htmlutils.WrapWarning(warning, gridItemDD)
-	}
-	region = naToEmpty(region)
-
-	city := findSpanStrong(gridItemDD, "City:")
-	if city == "" {
-		warning := fmt.Sprintf("region for host %s not found", host)
-		return server, htmlutils.WrapWarning(warning, gridItemDD)
-	}
-	city = naToEmpty(city)
-
-	premiumString := findSpanStrong(gridItemDD, "Premium:")
-	premiumString = naToEmpty(premiumString)
-	if premiumString == "" {
-		warning := fmt.Sprintf("premium for host %s not found", host)
-		return server, htmlutils.WrapWarning(warning, gridItemDD)
-	}
-
-	return models.Server{
-		Region:   region,
-		City:     city,
-		Hostname: host + ".isponeder.com",
-		Premium:  strings.EqualFold(premiumString, "yes"),
-	}, ""
-}
-
-func naToEmpty(current string) (output string) {
-	if current == "N / A" {
+// city returns the city name shared by all the servers of the location, or an
+// empty string when they are spread over multiple cities, since the page does
+// not associate servers with cities.
+func (l location) city() string {
+	if len(l.cities) != 1 {
 		return ""
 	}
-	return current
+	return l.cities[0]
 }
 
-func findCountry(countryNode *html.Node) (country string) {
-	for node := countryNode.FirstChild; node != nil; node = node.NextSibling {
-		if node.Data != "a" {
+// hostname returns the hostname of the server of the location having the given
+// number. Every country is numbered from 1 since the website was redesigned, and
+// the hostnames suffixed with 0 (eg ca0.isponeder.com) are left over from the
+// servers of the previous generation, numbered from 0 and decommissioned since.
+func (l location) hostname(number int) string {
+	return fmt.Sprintf("%s%d.isponeder.com", l.code, number)
+}
+
+func parseHTML(rootNode *html.Node) (locations []location,
+	warnings []string, err error,
+) {
+	// Find the list containing all the countries, searching with BFS.
+	listNode := htmlutils.BFS(rootNode, htmlutils.MatchID("loc-grid"))
+	if listNode == nil {
+		return nil, nil, htmlutils.WrapError(errors.New("HTML locations list not found"), rootNode)
+	}
+
+	for _, locationNode := range htmlutils.DirectChildren(listNode, htmlutils.MatchData("li")) {
+		if !htmlutils.HasClassStrings(locationNode, "loc") {
 			continue
 		}
-		for subNode := node.FirstChild; subNode != nil; subNode = subNode.NextSibling {
-			if subNode.Data != "h4" {
-				continue
-			}
-			return subNode.FirstChild.Data
+
+		loc, warning := parseLocationNode(locationNode)
+		if warning != "" {
+			warnings = append(warnings, warning)
+			continue
 		}
+
+		locations = append(locations, loc)
 	}
-	return ""
+
+	return locations, warnings, nil
 }
 
-func findServersDiv(rootNode *html.Node) (serversDiv *html.Node) {
-	locationsDiv := htmlutils.BFS(rootNode, matchLocationsListDiv)
-	if locationsDiv == nil {
+var (
+	countryCodePattern = regexp.MustCompile(`^[a-z]{2}$`)
+	serverCountPattern = regexp.MustCompile(`^(\d+) server`)
+	citiesLabelPattern = regexp.MustCompile(`(?i)^(?:city|cities)\s*:\s*`)
+)
+
+func parseLocationNode(node *html.Node) (loc location, warning string) {
+	loc.code = strings.ToLower(htmlutils.Attribute(node, "data-cc"))
+	if !countryCodePattern.MatchString(loc.code) {
+		return location{}, htmlutils.WrapWarning("country code not found", node)
+	}
+
+	h3Node := htmlutils.BFS(node, htmlutils.MatchData("h3"))
+	if h3Node == nil {
+		return location{}, htmlutils.WrapWarning("country not found", node)
+	}
+	const minCountryNameBytes = 2 // bytes
+	loc.country = strings.TrimSpace(getTextContent(h3Node))
+	if len(loc.country) < minCountryNameBytes {
+		return location{}, htmlutils.WrapWarning("country not found", node)
+	}
+
+	countNode := htmlutils.BFS(node, func(node *html.Node) bool {
+		return node != nil && node.Data == "span" &&
+			htmlutils.HasClassStrings(node, "n")
+	})
+	if countNode == nil {
+		return location{}, htmlutils.WrapWarning(
+			fmt.Sprintf("server count not found for country %s", loc.country), node)
+	}
+	const minCountSubmatches = 2
+	matches := serverCountPattern.FindStringSubmatch(strings.TrimSpace(getTextContent(countNode)))
+	if len(matches) != minCountSubmatches {
+		return location{}, htmlutils.WrapWarning(
+			fmt.Sprintf("server count not found for country %s", loc.country), node)
+	}
+	const maxServerCount = 100
+	serverCount, err := strconv.Atoi(matches[1])
+	if err != nil || serverCount < 1 || serverCount > maxServerCount {
+		return location{}, htmlutils.WrapWarning(
+			fmt.Sprintf("invalid server count for country %s", loc.country), node)
+	}
+	loc.serverCount = serverCount
+
+	loc.cities = findCities(node)
+
+	return loc, ""
+}
+
+func findCities(node *html.Node) (cities []string) {
+	citiesNode := htmlutils.BFS(node, func(node *html.Node) bool {
+		return node != nil && node.Data == "p" &&
+			htmlutils.HasClassStrings(node, "loc-cities")
+	})
+	if citiesNode == nil {
 		return nil
 	}
 
-	return htmlutils.BFS(locationsDiv, matchServersDiv)
-}
+	// The <b>City:</b> / <b>Cities:</b> label is an element node,
+	// so it is already excluded from the text content.
+	text := citiesLabelPattern.ReplaceAllString(strings.TrimSpace(getTextContent(citiesNode)), "")
 
-func findHost(gridItemDT *html.Node) (host string) {
-	hostNode := htmlutils.DirectChild(gridItemDT, matchText)
-	return strings.TrimSpace(hostNode.Data)
-}
-
-func matchText(node *html.Node) (match bool) {
-	if node.Type != html.TextNode {
-		return false
-	}
-	data := strings.TrimSpace(node.Data)
-	return data != ""
-}
-
-func findStatus(gridItemDT *html.Node) (status string) {
-	statusNode := htmlutils.DirectChild(gridItemDT, matchStatusSpan)
-	return strings.TrimSpace(statusNode.FirstChild.Data)
-}
-
-func matchServersDiv(node *html.Node) (match bool) {
-	return node != nil && node.Data == divString &&
-		htmlutils.HasClassStrings(node, "blk__i")
-}
-
-func matchLocationsListDiv(node *html.Node) (match bool) {
-	return node != nil && node.Data == divString &&
-		htmlutils.HasClassStrings(node, "locations-list")
-}
-
-func matchGridDiv(node *html.Node) (match bool) {
-	return node != nil && node.Data == divString &&
-		htmlutils.HasClassStrings(node, "grid--locations")
-}
-
-func matchGridItem(node *html.Node) (match bool) {
-	return node != nil && node.Data == "dl" &&
-		htmlutils.HasClassStrings(node, "grid__i")
-}
-
-func matchDT(node *html.Node) (match bool) {
-	return node != nil && node.Data == "dt"
-}
-
-func matchDD(node *html.Node) (match bool) {
-	return node != nil && node.Data == "dd"
-}
-
-func matchStatusSpan(node *html.Node) (match bool) {
-	return node.Data == "span" && htmlutils.HasClassStrings(node, "status")
-}
-
-func findSpanStrong(gridItemDD *html.Node, spanData string) (
-	strongValue string,
-) {
-	spanFound := false
-	for child := gridItemDD.FirstChild; child != nil; child = child.NextSibling {
-		if !htmlutils.MatchData("div")(child) {
-			continue
-		}
-
-		for subchild := child.FirstChild; subchild != nil; subchild = subchild.NextSibling {
-			if htmlutils.MatchData("span")(subchild) && subchild.FirstChild.Data == spanData {
-				spanFound = true
-				break
-			}
-		}
-
-		if !spanFound {
-			continue
-		}
-
-		for subchild := child.FirstChild; subchild != nil; subchild = subchild.NextSibling {
-			if htmlutils.MatchData("strong")(subchild) {
-				return subchild.FirstChild.Data
-			}
+	for _, city := range strings.Split(text, ",") {
+		city = strings.TrimSpace(city)
+		if city != "" {
+			cities = append(cities, city)
 		}
 	}
 
-	return ""
+	return cities
+}
+
+func getTextContent(node *html.Node) string {
+	var sb strings.Builder
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == html.TextNode {
+			sb.WriteString(child.Data)
+		}
+	}
+	return sb.String()
 }
