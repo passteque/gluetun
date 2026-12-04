@@ -1,71 +1,115 @@
 package updater
 
 import (
+	"bufio"
+	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
-	"time"
 )
 
-// getMostRecentStableTag finds the most recent proton-account stable tag version,
-// in order to use it in the x-pm-appversion http request header. Because if we do
-// fall behind on versioning, Proton doesn't like it because they like to create
-// complications where there is no need for it. Hence this function.
-func getMostRecentStableTag(ctx context.Context, client *http.Client) (version string, err error) {
-	page := 1
-	regexVersion := regexp.MustCompile(`^proton-account@(\d+\.\d+\.\d+\.\d+)$`)
-	for ctx.Err() == nil {
-		// Define a timeout since the default client has a large timeout and we don't
-		// want to wait too long.
-		const timeout = 5 * time.Second
-		ctx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
+// aptIndexURL is the Debian package index of the stable apt repository of
+// Proton, which publishes the Linux VPN client for Debian based systems.
+// The index lists every published version of each package.
+const aptIndexURL = "https://repo.protonvpn.com/debian/dists/stable/main/binary-amd64/Packages"
 
-		url := "https://api.github.com/repos/ProtonMail/WebClients/tags?per_page=30&page=" + fmt.Sprint(page)
+// clientVersionPackage is the package whose published version the official
+// Linux VPN client sends to the VPN API gateway, in the x-pm-appversion
+// header. The gateway rejects clients older than a given version with error
+// code 5003, which is why the published version is read at runtime rather
+// than hardcoded.
+const clientVersionPackage = "python3-proton-vpn-api-core"
 
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return "", fmt.Errorf("creating request: %w", err)
-		}
-		request.Header.Set("Accept", "application/vnd.github.v3+json")
+// clientVersionPattern matches the semantic version at the beginning of a
+// Debian version string, which can carry an epoch prefix (1:6.2.0) or a
+// revision suffix (6.2.0-1).
+var clientVersionPattern = regexp.MustCompile(`^(?:\d+:)?(\d+)\.(\d+)\.(\d+)`)
 
-		response, err := client.Do(request)
-		if err != nil {
-			return "", err
-		}
-		defer response.Body.Close()
-
-		data, err := io.ReadAll(response.Body)
-		if err != nil {
-			return "", fmt.Errorf("reading response body: %w", err)
-		}
-
-		if response.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("HTTP status code not OK: %s: %s", response.Status, data)
-		}
-
-		var tags []struct {
-			Name string `json:"name"`
-		}
-		err = json.Unmarshal(data, &tags)
-		if err != nil {
-			return "", fmt.Errorf("decoding JSON response: %w", err)
-		}
-
-		for _, tag := range tags {
-			if !regexVersion.MatchString(tag.Name) {
-				continue
-			}
-			version := "web-account@" + strings.TrimPrefix(tag.Name, "proton-account@")
-			return version, nil
-		}
-
-		page++
+// fetchLinuxClientVersion returns the highest published version of
+// [clientVersionPackage] in the apt package index at url, for example 6.2.0.
+func fetchLinuxClientVersion(ctx context.Context, httpClient *http.Client, url string) (
+	version string, err error,
+) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return "", fmt.Errorf("creating http request: %w", err)
 	}
 
-	return "", fmt.Errorf("%w (queried %d pages)", context.Canceled, page)
+	response, err := httpClient.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("doing http request: %w", err)
+	}
+	defer response.Body.Close()
+
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return "", fmt.Errorf("reading apt package index: %w", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("getting apt package index: %w", buildError(response.StatusCode, body))
+	}
+
+	version, err = parseLatestClientVersion(bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("parsing apt package index: %w", err)
+	}
+	if version == "" {
+		return "", fmt.Errorf("no version found for package %s in apt package index",
+			clientVersionPackage)
+	}
+	return version, nil
+}
+
+// parseLatestClientVersion reads a Debian package index and returns the
+// highest version of [clientVersionPackage], or an empty string when the
+// package is not listed.
+func parseLatestClientVersion(index io.Reader) (version string, err error) {
+	var (
+		highestParts [3]int
+		packageName  string
+		scanner      = bufio.NewScanner(index)
+	)
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case strings.HasPrefix(line, "Package: "):
+			packageName = strings.TrimPrefix(line, "Package: ")
+		case strings.HasPrefix(line, "Version: ") && packageName == clientVersionPackage:
+			packageName = ""
+			parts, ok := semverParts(strings.TrimPrefix(line, "Version: "))
+			if !ok {
+				continue
+			}
+			if version == "" || slices.Compare(highestParts[:], parts[:]) < 0 {
+				highestParts = parts
+				version = fmt.Sprintf("%d.%d.%d", parts[0], parts[1], parts[2])
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("scanning index: %w", err)
+	}
+	return version, nil
+}
+
+// semverParts returns the major, minor and patch numbers of a Debian version
+// string, and reports false when it does not start with a semantic version.
+func semverParts(debianVersion string) (parts [3]int, ok bool) {
+	match := clientVersionPattern.FindStringSubmatch(debianVersion)
+	if match == nil {
+		return parts, false
+	}
+	for i := range parts {
+		part, err := strconv.Atoi(match[i+1])
+		if err != nil {
+			return [3]int{}, false
+		}
+		parts[i] = part
+	}
+	return parts, true
 }
