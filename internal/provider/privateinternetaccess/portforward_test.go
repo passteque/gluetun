@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -109,7 +110,19 @@ func Test_replaceInString(t *testing.T) {
 func Test_bindWithRefresh(t *testing.T) {
 	t.Parallel()
 
-	errBadSignature := errors.New("HTTP status code not OK: 401 Unauthorized: bad signature")
+	errBadSignature := &statusError{
+		url:    "https://www.privateinternetaccess.com/gateway/v2/portforward/bindport",
+		code:   http.StatusUnauthorized,
+		status: "401 Unauthorized",
+		body:   `status "ERROR" and message "bad signature"`,
+	}
+	errService := &statusError{
+		url:    errBadSignature.url,
+		code:   http.StatusServiceUnavailable,
+		status: "503 Service Unavailable",
+		body:   `status "ERROR" and message "service unavailable"`,
+	}
+	errTimeout := errors.New("context deadline exceeded")
 
 	tests := map[string]struct {
 		bindErrs        []error
@@ -138,13 +151,25 @@ func Test_bindWithRefresh(t *testing.T) {
 			bindErrs:        []error{errBadSignature, errBadSignature, errBadSignature},
 			expectedBinds:   3,
 			expectedRefresh: 2,
-			expectedErrPart: "binding port: HTTP status code not OK: 401 Unauthorized: bad signature",
+			expectedErrPart: "binding port: HTTP status code not OK",
+		},
+		"timeout_is_returned_for_service_retry": {
+			bindErrs:        []error{errTimeout},
+			expectedBinds:   1,
+			expectedRefresh: 0,
+			expectedErrPart: "binding port: context deadline exceeded",
+		},
+		"server_5xx_is_returned_for_service_retry": {
+			bindErrs:        []error{errService},
+			expectedBinds:   1,
+			expectedRefresh: 0,
+			expectedErrPart: "binding port: HTTP status code not OK",
 		},
 		"busy_port_failures_do_not_count_toward_the_limit": {
 			bindErrs:        []error{errBadSignature, errPortBusy, errBadSignature, errPortBusy, errBadSignature},
 			expectedBinds:   5,
 			expectedRefresh: 4,
-			expectedErrPart: "binding port: HTTP status code not OK: 401",
+			expectedErrPart: "binding port: HTTP status code not OK",
 		},
 		"refresh_error_is_returned": {
 			bindErrs:        []error{errBadSignature},
@@ -167,7 +192,7 @@ func Test_bindWithRefresh(t *testing.T) {
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
+			t.Cleanup(cancel)
 
 			var binds, refreshes int
 			bind := func() error {
