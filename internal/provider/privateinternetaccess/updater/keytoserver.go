@@ -7,12 +7,22 @@ import (
 	"github.com/qdm12/gluetun/internal/models"
 )
 
-type nameToServer map[string]models.Server
+// serverKey identifies a single OpenVPN server. Distinct regions can share the
+// same certificate common name, so the region name is part of the key; only the
+// TCP and UDP records of the same server, in the same region, are merged.
+type serverKey struct {
+	region string
+	name   string
+}
 
-func (nts nameToServer) add(name, hostname, region string,
+type keyToServer map[serverKey]models.Server
+
+func (kts keyToServer) add(region, name, hostname string,
 	tcp, udp, portForward bool, ip netip.Addr,
 ) (change bool) {
-	server, ok := nts[name]
+	key := serverKey{region: region, name: name}
+
+	server, ok := kts[key]
 	if !ok {
 		change = true
 		server.VPN = vpn.OpenVPN
@@ -44,14 +54,14 @@ func (nts nameToServer) add(name, hostname, region string,
 		server.IPs = append(server.IPs, ip)
 	}
 
-	nts[name] = server
+	kts[key] = server
 
 	return change
 }
 
-func (nts nameToServer) toServersSlice() (servers []models.Server) {
-	servers = make([]models.Server, 0, len(nts))
-	for _, server := range nts {
+func (kts keyToServer) toServersSlice() (servers []models.Server) {
+	servers = make([]models.Server, 0, len(kts))
+	for _, server := range kts {
 		servers = append(servers, server)
 	}
 	return servers
