@@ -20,17 +20,14 @@ func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 		return nil, fmt.Errorf("%w: password is empty", common.ErrCredentialsMissing)
 	}
 
-	apiClient, err := newAPIClient(ctx, u.client, u.warner)
-	if err != nil {
-		return nil, fmt.Errorf("creating API client: %w", err)
-	}
+	apiClient := newAPIClient(ctx, u.client, u.warner)
 
-	cookie, err := apiClient.authenticate(ctx, u.email, u.password, u.totpSecret, u.totpCode)
+	vpnSession, err := apiClient.authenticate(ctx, u.email, u.password, u.totpSecret, u.totpCode)
 	if err != nil {
 		return nil, fmt.Errorf("authentifying with Proton: %w", err)
 	}
 
-	data, err := apiClient.fetchServers(ctx, cookie)
+	data, err := apiClient.fetchServers(ctx, vpnSession)
 	if err != nil {
 		return nil, fmt.Errorf("fetching logical servers: %w", err)
 	}
