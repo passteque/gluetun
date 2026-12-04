@@ -10,6 +10,8 @@ import (
 
 type Server struct {
 	address           string
+	listeningAddress  string
+	addressSet        chan struct{}
 	handler           http.Handler
 	logger            infoErrorer
 	internalWG        *sync.WaitGroup
@@ -24,6 +26,7 @@ func New(ctx context.Context, address string, logger Logger,
 	wg := &sync.WaitGroup{}
 	return &Server{
 		address:           address,
+		addressSet:        make(chan struct{}),
 		handler:           newHandler(ctx, wg, logger, stealth, verbose, username, password),
 		logger:            logger,
 		internalWG:        wg,
@@ -32,22 +35,32 @@ func New(ctx context.Context, address string, logger Logger,
 	}
 }
 
+// GetAddress obtains the address the HTTP proxy server is listening on.
+func (s *Server) GetAddress() string {
+	<-s.addressSet
+	return s.listeningAddress
+}
+
 func (s *Server) Run(ctx context.Context, errorCh chan<- error) {
-	server := http.Server{
-		Addr:              s.address,
-		Handler:           s.handler,
-		ReadHeaderTimeout: s.readHeaderTimeout,
-		ReadTimeout:       s.readTimeout,
-	}
 	listenConfig := net.ListenConfig{}
 	listener, err := listenConfig.Listen(ctx, "tcp", s.address)
 	if err != nil {
+		close(s.addressSet)
 		if ctx.Err() == nil {
 			errorCh <- err
 		} else {
 			errorCh <- nil
 		}
 		return
+	}
+	s.listeningAddress = listener.Addr().String()
+	close(s.addressSet)
+
+	server := http.Server{
+		Addr:              s.listeningAddress,
+		Handler:           s.handler,
+		ReadHeaderTimeout: s.readHeaderTimeout,
+		ReadTimeout:       s.readTimeout,
 	}
 	go func() { //nolint:gosec
 		<-ctx.Done()
@@ -58,7 +71,7 @@ func (s *Server) Run(ctx context.Context, errorCh chan<- error) {
 			s.logger.Error("failed shutting down: " + err.Error())
 		}
 	}()
-	s.logger.Info("listening on " + listener.Addr().String())
+	s.logger.Info("listening on " + s.listeningAddress)
 	err = server.Serve(listener)
 	s.internalWG.Wait()
 	if err != nil && ctx.Err() == nil {

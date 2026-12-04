@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
 	"time"
 
@@ -48,10 +47,20 @@ func Test_Server_Run(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		logger := NewMockLogger(ctrl)
-		listeningAddressCh := expectListeningAddress(t, logger)
+		logger.EXPECT().Info(gomock.Regex(`^listening on 127\.0\.0\.1:[1-9][0-9]{0,4}$`))
 
 		runCtx, runCancel := context.WithCancel(ctx)
-		server := New(runCtx, "127.0.0.1:0", logger, false, false, "", "", time.Second, 0)
+		const (
+			address           = "127.0.0.1:0"
+			stealth           = false
+			verbose           = false
+			username          = ""
+			password          = ""
+			readHeaderTimeout = time.Second
+			readTimeout       = 0
+		)
+		server := New(runCtx, address, logger, stealth, verbose,
+			username, password, readHeaderTimeout, readTimeout)
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)
@@ -60,7 +69,8 @@ func Test_Server_Run(t *testing.T) {
 			runErr := <-errorCh
 			assert.NoError(t, runErr)
 		})
-		proxyAddress := receiveListeningAddress(t, listeningAddressCh)
+		proxyAddress := server.GetAddress()
+		require.NotEmpty(t, proxyAddress)
 
 		proxyURL, err := url.Parse("http://" + proxyAddress)
 		require.NoError(t, err)
@@ -68,10 +78,8 @@ func Test_Server_Run(t *testing.T) {
 		transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
 		t.Cleanup(transport.CloseIdleConnections)
 
-		const clientTimeout = 5 * time.Second
 		httpClient := &http.Client{
 			Transport: transport,
-			Timeout:   clientTimeout,
 		}
 
 		getRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL+"/get", nil)
@@ -105,11 +113,20 @@ func Test_Server_Run(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		logger := NewMockLogger(ctrl)
-		listeningAddressCh := expectListeningAddress(t, logger)
+		logger.EXPECT().Info(gomock.Regex(`^listening on 127\.0\.0\.1:[1-9][0-9]{0,4}$`))
 
-		const shortReadHeaderTimeout = 50 * time.Millisecond
 		runCtx, runCancel := context.WithCancel(ctx)
-		server := New(runCtx, "127.0.0.1:0", logger, false, false, "", "", shortReadHeaderTimeout, 0)
+		const (
+			address           = "127.0.0.1:0"
+			stealth           = false
+			verbose           = false
+			username          = ""
+			password          = ""
+			readHeaderTimeout = time.Nanosecond
+			readTimeout       = 0
+		)
+		server := New(runCtx, address, logger, stealth, verbose,
+			username, password, readHeaderTimeout, readTimeout)
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)
@@ -118,53 +135,16 @@ func Test_Server_Run(t *testing.T) {
 			runErr := <-errorCh
 			assert.NoError(t, runErr)
 		})
-		proxyAddress := receiveListeningAddress(t, listeningAddressCh)
+		proxyAddress := server.GetAddress()
+		require.NotEmpty(t, proxyAddress)
 
 		dialer := net.Dialer{}
 		connection, err := dialer.DialContext(ctx, "tcp", proxyAddress)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = connection.Close() })
 
-		deadline, hasDeadline := t.Deadline()
-		if hasDeadline {
-			require.NoError(t, connection.SetDeadline(deadline))
-		}
-
-		// Send incomplete HTTP headers without terminating CRLF so the server hits ReadHeaderTimeout.
-		_, err = connection.Write([]byte("POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\n"))
-		require.NoError(t, err)
-
+		// Send no headers so the server hits ReadHeaderTimeout and closes the connection.
 		_, err = connection.Read(make([]byte, 1))
 		require.ErrorIs(t, err, io.EOF)
 	})
-}
-
-// expectListeningAddress makes the logger mock capture the listening address the server
-// logs, which is only determined once its listener is bound to the zero port. It returns
-// a channel receiving that address.
-func expectListeningAddress(t *testing.T, logger *MockLogger) <-chan string {
-	t.Helper()
-
-	listeningAddressCh := make(chan string, 1)
-	logger.EXPECT().Info(gomock.Any()).Do(func(message string) {
-		const listeningOnPrefix = "listening on "
-		assert.True(t, strings.HasPrefix(message, listeningOnPrefix), "unexpected message %q", message)
-		listeningAddressCh <- strings.TrimPrefix(message, listeningOnPrefix)
-	})
-	return listeningAddressCh
-}
-
-// receiveListeningAddress waits for the address captured by expectListeningAddress. The
-// listener is bound before the server logs it, so no dial retry is needed to use it.
-func receiveListeningAddress(t *testing.T, listeningAddressCh <-chan string) string {
-	t.Helper()
-
-	ctx := t.Context()
-	select {
-	case address := <-listeningAddressCh:
-		return address
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err())
-		return ""
-	}
 }

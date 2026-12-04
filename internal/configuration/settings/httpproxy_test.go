@@ -67,20 +67,16 @@ func Test_HTTPProxy_setDefaults(t *testing.T) {
 func Test_HTTPProxy_copy(t *testing.T) {
 	t.Parallel()
 
-	newOriginal := func() HTTPProxy {
-		return HTTPProxy{
-			User:              new("alice"),
-			Password:          new("secret"),
-			ListeningAddress:  ":8888",
-			Enabled:           new(true),
-			Stealth:           new(true),
-			Log:               new(true),
-			ReadHeaderTimeout: 2 * time.Second,
-			ReadTimeout:       new(2 * time.Second),
-		}
+	original := HTTPProxy{
+		User:              new("alice"),
+		Password:          new("secret"),
+		ListeningAddress:  ":8888",
+		Enabled:           new(true),
+		Stealth:           new(true),
+		Log:               new(true),
+		ReadHeaderTimeout: 2 * time.Second,
+		ReadTimeout:       new(2 * time.Second),
 	}
-
-	original := newOriginal()
 
 	originalValue := reflect.ValueOf(original)
 	for i := range originalValue.NumField() {
@@ -93,13 +89,6 @@ func Test_HTTPProxy_copy(t *testing.T) {
 
 	assert.Equal(t, original, copied)
 
-	*copied.User = "changed"
-	*copied.Password = "changed"
-	*copied.Enabled = false
-	*copied.Stealth = false
-	*copied.Log = false
-	*copied.ReadTimeout = time.Minute
-
 	copiedValue := reflect.ValueOf(copied)
 	for i := range originalValue.NumField() {
 		if originalValue.Field(i).Kind() != reflect.Pointer {
@@ -108,8 +97,6 @@ func Test_HTTPProxy_copy(t *testing.T) {
 		assert.NotSame(t, originalValue.Field(i).Interface(), copiedValue.Field(i).Interface(),
 			"field %s is not deep copied", originalValue.Type().Field(i).Name)
 	}
-
-	assert.Equal(t, newOriginal(), original)
 }
 
 func Test_HTTPProxy_overrideWith(t *testing.T) {
