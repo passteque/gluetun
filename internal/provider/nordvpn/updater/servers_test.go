@@ -35,7 +35,9 @@ func Test_extractServers(t *testing.T) {
 			{"id": 269, "country": {"name": "Canada",
 				"city": {"name": "Toronto"}}},
 			{"id": 4331, "country": {"name": "Canada",
-				"city": {"name": "Calgary"}}}
+				"city": {"name": "Calgary"}}},
+			{"id": 4079, "country": {"name": "Brazil",
+				"city": {"name": "São Paulo"}}}
 		],
 		"technologies": [
 			{"id": 3, "identifier": "openvpn_udp"},
@@ -49,6 +51,7 @@ func Test_extractServers(t *testing.T) {
 	err := json.Unmarshal([]byte(dataJSON), &data)
 	require.NoError(t, err)
 	groups, services, locations, technologies := data.idToData()
+	countryToRegion := map[string]string{"Canada": "The Americas"}
 
 	testCases := map[string]struct {
 		serverJSON string
@@ -159,6 +162,64 @@ func Test_extractServers(t *testing.T) {
 				},
 			},
 		},
+		"server_without_region_group": {
+			serverJSON: `{
+				"name": "Canada #1938",
+				"hostname": "ca1938.nordvpn.com",
+				"status": "online",
+				"location_ids": [4331],
+				"group_ids": [11, 15],
+				"service_ids": [1],
+				"technologies": [
+					{"id": 3, "status": "online"},
+					{"id": 5, "status": "online"}
+				],
+				"ips": [{"type": "entry", "ip": {"ip": "186.247.35.2"}}]
+			}`,
+			servers: []models.Server{
+				{
+					VPN:        vpn.OpenVPN,
+					Country:    "Canada",
+					Region:     "The Americas",
+					City:       "Calgary",
+					Categories: []string{"Standard VPN servers", "P2P"},
+					Number:     1938,
+					Hostname:   "ca1938.nordvpn.com",
+					TCP:        true,
+					UDP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("186.247.35.2")},
+				},
+			},
+		},
+		"server_without_region_group_unknown_region": {
+			serverJSON: `{
+				"name": "Brazil #53",
+				"hostname": "br53.nordvpn.com",
+				"status": "online",
+				"location_ids": [4079],
+				"group_ids": [11, 15],
+				"service_ids": [1],
+				"technologies": [
+					{"id": 3, "status": "online"},
+					{"id": 5, "status": "online"}
+				],
+				"ips": [{"type": "entry", "ip": {"ip": "186.247.35.3"}}]
+			}`,
+			servers: []models.Server{
+				{
+					VPN:        vpn.OpenVPN,
+					Country:    "Brazil",
+					City:       "São Paulo",
+					Categories: []string{"Standard VPN servers", "P2P"},
+					Number:     53,
+					Hostname:   "br53.nordvpn.com",
+					TCP:        true,
+					UDP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("186.247.35.3")},
+				},
+			},
+			warnings: []string{"no region found for server Brazil #53"},
+		},
 		"offline_server": {
 			serverJSON: `{
 				"name": "Canada #1702",
@@ -182,7 +243,7 @@ func Test_extractServers(t *testing.T) {
 			require.NoError(t, err)
 
 			servers, warnings := extractServers(jsonServer,
-				groups, services, locations, technologies)
+				groups, services, locations, technologies, countryToRegion)
 
 			assert.Equal(t, testCase.servers, servers)
 			assert.Equal(t, testCase.warnings, warnings)
