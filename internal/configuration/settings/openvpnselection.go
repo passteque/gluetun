@@ -71,7 +71,6 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 		// no custom port allowed
 		case providers.Expressvpn, providers.Fastestvpn,
 			providers.Giganews, providers.Ipvanish,
-			providers.Nordvpn,
 			providers.Surfshark, providers.VPNSecure,
 			providers.VPNUnlimited, providers.Vyprvpn:
 			return fmt.Errorf("%w: for VPN service provider %s",
@@ -91,6 +90,12 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 			case providers.Mullvad:
 				allowedTCP = []uint16{80, 443, 1401}
 				allowedUDP = []uint16{53, 1194, 1195, 1196, 1197, 1300, 1301, 1302, 1303, 1400}
+			case providers.Nordvpn:
+				// Servers are being converted one at a time, the newest ones serving
+				// tcp 80 and udp 53, the previous generation tcp 443 and udp 1194,
+				// and the legacy server archives also exposing 1231 and 1234.
+				allowedTCP = []uint16{80, 443, 1231, 1234}
+				allowedUDP = []uint16{53, 1194, 1231, 1234}
 			case providers.Perfectprivacy:
 				allowedTCP = []uint16{44, 443, 4433}
 				allowedUDP = []uint16{44, 443, 4433}

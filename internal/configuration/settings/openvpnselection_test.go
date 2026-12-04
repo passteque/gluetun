@@ -39,6 +39,53 @@ func Test_OpenVPNSelection_validate(t *testing.T) {
 			protocol:   constants.TCP,
 			customPort: 8080,
 		},
+		// NordVPN is progressively converting its servers,
+		// both the legacy and new ports are available.
+		"nordvpn_udp_no_custom_port": {
+			provider: providers.Nordvpn,
+		},
+		"nordvpn_tcp_no_custom_port": {
+			provider: providers.Nordvpn,
+			protocol: constants.TCP,
+		},
+		"nordvpn_udp_custom_port_53": {
+			provider:   providers.Nordvpn,
+			customPort: 53,
+		},
+		"nordvpn_udp_custom_port_1194": {
+			provider:   providers.Nordvpn,
+			customPort: 1194,
+		},
+		"nordvpn_udp_custom_port_443": {
+			provider:   providers.Nordvpn,
+			customPort: 443,
+			errMessage: "custom endpoint port is not allowed",
+		},
+		"nordvpn_tcp_custom_port_80": {
+			provider:   providers.Nordvpn,
+			protocol:   constants.TCP,
+			customPort: 80,
+		},
+		"nordvpn_tcp_custom_port_443": {
+			provider:   providers.Nordvpn,
+			protocol:   constants.TCP,
+			customPort: 443,
+		},
+		"nordvpn_udp_custom_port_1231": {
+			provider:   providers.Nordvpn,
+			customPort: 1231,
+		},
+		"nordvpn_tcp_custom_port_1234": {
+			provider:   providers.Nordvpn,
+			protocol:   constants.TCP,
+			customPort: 1234,
+		},
+		"nordvpn_tcp_custom_port_8443": {
+			provider:   providers.Nordvpn,
+			protocol:   constants.TCP,
+			customPort: 8443,
+			errMessage: "custom endpoint port is not allowed",
+		},
 	}
 
 	for name, testCase := range testCases {
