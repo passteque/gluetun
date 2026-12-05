@@ -3,6 +3,7 @@ package privateinternetaccess
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -12,7 +13,7 @@ import (
 	"github.com/qdm12/gluetun/internal/provider/utils"
 )
 
-func newHTTPClient(serverName string) (client *http.Client, err error) {
+func newHTTPClient(serverName, hostname string) (client *http.Client, err error) {
 	rootCAs, err := x509.SystemCertPool()
 	if err != nil {
 		return nil, fmt.Errorf("loading system certificates: %w", err)
@@ -39,12 +40,62 @@ func newHTTPClient(serverName string) (client *http.Client, err error) {
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-			TLSClientConfig: &tls.Config{
-				RootCAs:    rootCAs,
-				MinVersion: tls.VersionTLS12,
-				ServerName: serverName,
-			},
+			TLSClientConfig:       makeTLSConfig(rootCAs, serverName, hostname),
 		},
 		Timeout: 30 * time.Second,
 	}, nil
+}
+
+// makeTLSConfig builds a TLS configuration that validates the server certificate
+// against serverName (e.g. Server-12704-0a, signed by the PIA CA) and, when
+// hostname is set and differs, also accepts certificates valid for the regional
+// hostname (e.g. *.pvt.site, signed by a public CA in rootCAs).
+func makeTLSConfig(rootCAs *x509.CertPool, serverName, hostname string) *tls.Config {
+	tlsConfig := &tls.Config{
+		RootCAs:    rootCAs,
+		MinVersion: tls.VersionTLS12,
+		ServerName: serverName,
+	}
+	if hostname == "" || hostname == serverName {
+		return tlsConfig
+	}
+
+	tlsConfig.InsecureSkipVerify = true
+	tlsConfig.VerifyConnection = func(connectionState tls.ConnectionState) error {
+		if len(connectionState.PeerCertificates) == 0 {
+			return errors.New("no peer certificates presented")
+		}
+
+		intermediates := x509.NewCertPool()
+		for _, certificate := range connectionState.PeerCertificates[1:] {
+			intermediates.AddCert(certificate)
+		}
+
+		verifyOptions := x509.VerifyOptions{
+			DNSName:       serverName,
+			Intermediates: intermediates,
+			Roots:         rootCAs,
+		}
+		_, serverNameErr := connectionState.PeerCertificates[0].Verify(verifyOptions)
+		if serverNameErr == nil {
+			return nil
+		}
+
+		var hostnameMismatch x509.HostnameError
+		if !errors.As(serverNameErr, &hostnameMismatch) {
+			return serverNameErr
+		}
+
+		verifyOptions.DNSName = hostname
+		_, hostnameErr := connectionState.PeerCertificates[0].Verify(verifyOptions)
+		if hostnameErr == nil {
+			return nil
+		}
+		if !errors.As(hostnameErr, &hostnameMismatch) {
+			return hostnameErr
+		}
+
+		return errors.Join(serverNameErr, hostnameErr)
+	}
+	return tlsConfig
 }
