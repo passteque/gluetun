@@ -25,9 +25,6 @@ func (p *Provider) OpenVPNConfig(connection models.Connection,
 		UDPLines: []string{
 			"fast-io",
 		},
-		ExtraLines: []string{
-			"comp-lzo no", // Explicitly disable compression
-		},
 	}
 	if settings.Version == openvpn.Openvpn25 {
 		// Only OpenVPN 2.5 defaults to a TLS version below the 1.2 minimum
