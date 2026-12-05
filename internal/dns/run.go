@@ -2,6 +2,8 @@ package dns
 
 import (
 	"context"
+	"net"
+	"net/netip"
 
 	"github.com/qdm12/dns/v2/pkg/nameserver"
 	"github.com/qdm12/gluetun/internal/constants"
@@ -17,6 +19,15 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		l.logger.Error("getting private DNS servers: " + err.Error())
 		return
 	}
+
+	interfaceAddrs, err := net.InterfaceAddrs()
+	if err != nil {
+		l.logger.Debug("listing network interface addresses: " + err.Error())
+	}
+	// A resolver can be an address of this container, in which case forwarding
+	// single-label questions to it would loop back to the local DNS server.
+	l.localResolvers = dropOwnAddresses(l.localResolvers,
+		containerAddresses(interfaceAddrs), l.logger)
 
 	select {
 	case <-l.start:
@@ -103,4 +114,45 @@ func (l *Loop) stopServerIfAny() {
 	if stopErr != nil {
 		l.logger.Error("stopping server: " + stopErr.Error())
 	}
+}
+
+// containerAddresses returns the addresses of this container's network interfaces.
+func containerAddresses(interfaceAddrs []net.Addr) []netip.Addr {
+	addresses := make([]netip.Addr, 0, len(interfaceAddrs))
+	for _, interfaceAddr := range interfaceAddrs {
+		ipNet, ok := interfaceAddr.(*net.IPNet)
+		if !ok {
+			continue
+		}
+
+		address, ok := netip.AddrFromSlice(ipNet.IP)
+		if !ok {
+			continue
+		}
+
+		addresses = append(addresses, address.Unmap())
+	}
+	return addresses
+}
+
+// dropOwnAddresses removes the resolvers which are addresses of this container,
+// to avoid forwarding single-label questions back to the local DNS server.
+// The result is never nil so that no system resolvers are used as a fallback.
+func dropOwnAddresses(resolvers, ownAddresses []netip.Addr, logger Logger) []netip.Addr {
+	ownAddressSet := make(map[netip.Addr]struct{}, len(ownAddresses))
+	for _, ownAddress := range ownAddresses {
+		ownAddressSet[ownAddress] = struct{}{}
+	}
+
+	kept := make([]netip.Addr, 0, len(resolvers))
+	for _, resolver := range resolvers {
+		_, isOwnAddress := ownAddressSet[resolver.Unmap()]
+		if isOwnAddress {
+			logger.Debug("not using local DNS resolver " + resolver.String() +
+				": it is an address of this container")
+			continue
+		}
+		kept = append(kept, resolver)
+	}
+	return kept
 }
