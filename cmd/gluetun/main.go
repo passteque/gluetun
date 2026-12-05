@@ -539,31 +539,55 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// until the VPN is launched
 	_, _ = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
 
+	stoppers := []serviceStopper{
+		portForwardLooper, publicIPLooper, socks5Loop, metricsServer,
+	}
+	return waitAndShutdown(ctx, portForwardRunError, publicIPRunError,
+		socks5RunError, metricsRunError, stoppers, orderHandler.Shutdown, logger)
+}
+
+type serviceStopper interface {
+	String() string
+	Stop() error
+}
+
+type errorer interface {
+	Error(s string)
+}
+
+func waitAndShutdown(ctx context.Context,
+	portForwardRunError, publicIPRunError, socks5RunError, metricsRunError <-chan error,
+	stoppers []serviceStopper, shutdown func(context.Context) error,
+	logger errorer,
+) error {
+	var runErr error
 	select {
 	case <-ctx.Done():
-		stoppers := []interface {
-			String() string
-			Stop() error
-		}{
-			portForwardLooper, publicIPLooper, socks5Loop, metricsServer,
-		}
-		for _, stopper := range stoppers {
-			err := stopper.Stop()
-			if err != nil {
-				logger.Error(fmt.Sprintf("stopping %s: %s", stopper, err))
-			}
-		}
 	case err := <-portForwardRunError:
-		logger.Errorf("port forwarding loop crashed: %s", err)
+		runErr = fmt.Errorf("port forwarding loop crashed: %w", err)
 	case err := <-publicIPRunError:
-		logger.Errorf("public IP loop crashed: %s", err)
+		runErr = fmt.Errorf("public IP loop crashed: %w", err)
 	case err := <-socks5RunError:
-		logger.Errorf("SOCKS5 server loop crashed: %s", err)
+		runErr = fmt.Errorf("SOCKS5 server loop crashed: %w", err)
 	case err := <-metricsRunError:
-		logger.Errorf("metrics server crashed: %s", err)
+		runErr = fmt.Errorf("metrics server crashed: %w", err)
 	}
 
-	return orderHandler.Shutdown(context.Background())
+	for _, stopper := range stoppers {
+		err := stopper.Stop()
+		if err != nil {
+			logger.Error(fmt.Sprintf("stopping %s: %s", stopper, err))
+		}
+	}
+
+	shutdownErr := shutdown(context.Background())
+	if runErr != nil {
+		if shutdownErr != nil {
+			return errors.Join(runErr, fmt.Errorf("shutting down: %w", shutdownErr))
+		}
+		return runErr
+	}
+	return shutdownErr
 }
 
 type printVersionElement struct {
