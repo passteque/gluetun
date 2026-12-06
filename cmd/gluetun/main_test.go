@@ -5,30 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/qdm12/goservices"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
-
-type stubStopper struct {
-	name    string
-	stopErr error
-	stopped bool
-}
-
-func (s *stubStopper) String() string { return s.name }
-
-func (s *stubStopper) Stop() error {
-	s.stopped = true
-	return s.stopErr
-}
-
-type recordingErrorLogger struct {
-	messages []string
-}
-
-func (l *recordingErrorLogger) Error(message string) {
-	l.messages = append(l.messages, message)
-}
 
 func Test_waitAndShutdown(t *testing.T) {
 	t.Parallel()
@@ -44,7 +25,6 @@ func Test_waitAndShutdown(t *testing.T) {
 		shutdownErr      error
 		expectedErrIs    []error
 		expectedErrParts []string
-		expectedLogs     []string
 	}{
 		"context_canceled_clean_shutdown": {
 			cancelCtx: true,
@@ -80,7 +60,6 @@ func Test_waitAndShutdown(t *testing.T) {
 			shutdownErr:      errShutdown,
 			expectedErrIs:    []error{errCrash, errShutdown},
 			expectedErrParts: []string{"port forwarding loop crashed: boom", "shutting down: shutdown failed"},
-			expectedLogs:     []string{"stopping first service: stop failed"},
 		},
 	}
 
@@ -88,31 +67,45 @@ func Test_waitAndShutdown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
+			ctrl := gomock.NewController(t)
+
 			ctx, cancel := context.WithCancel(t.Context())
 			t.Cleanup(cancel)
 
 			var portForwardCh, publicIPCh, socks5Ch, metricsCh chan error
-			switch testCase.crashChannel {
-			case "portForward":
-				portForwardCh = make(chan error, 1)
-				portForwardCh <- errCrash
-			case "publicIP":
-				publicIPCh = make(chan error, 1)
-				publicIPCh <- errCrash
-			case "socks5":
-				socks5Ch = make(chan error, 1)
-				socks5Ch <- errCrash
-			case "metrics":
-				metricsCh = make(chan error, 1)
-				metricsCh <- errCrash
+			if testCase.crashChannel != "" {
+				crashCh := make(chan error, 1)
+				crashCh <- errCrash
+				switch testCase.crashChannel {
+				case "portForward":
+					portForwardCh = crashCh
+				case "publicIP":
+					publicIPCh = crashCh
+				case "socks5":
+					socks5Ch = crashCh
+				case "metrics":
+					metricsCh = crashCh
+				}
 			}
 			if testCase.cancelCtx {
 				cancel()
 			}
 
-			firstStopper := &stubStopper{name: "first service", stopErr: testCase.stopperErr}
-			secondStopper := &stubStopper{name: "second service"}
-			stoppers := []serviceStopper{firstStopper, secondStopper}
+			firstStopper := NewMockStopper(ctrl)
+			firstStopper.EXPECT().Stop().Return(testCase.stopperErr)
+
+			secondStopper := NewMockStopper(ctrl)
+			secondStopper.EXPECT().Stop().Return(nil)
+
+			var logger errorLogger
+			if testCase.stopperErr != nil {
+				firstStopper.EXPECT().String().Return("first service")
+				mockLogger := NewMockerrorLogger(ctrl)
+				mockLogger.EXPECT().Error("stopping first service: stop failed")
+				logger = mockLogger
+			}
+
+			stoppers := []goservices.Stopper{firstStopper, secondStopper}
 
 			shutdownCalled := false
 			shutdown := func(_ context.Context) error {
@@ -120,15 +113,10 @@ func Test_waitAndShutdown(t *testing.T) {
 				return testCase.shutdownErr
 			}
 
-			logger := &recordingErrorLogger{}
-
 			err := waitAndShutdown(ctx, portForwardCh, publicIPCh, socks5Ch, metricsCh,
 				stoppers, shutdown, logger)
 
-			assert.True(t, firstStopper.stopped)
-			assert.True(t, secondStopper.stopped)
 			assert.True(t, shutdownCalled)
-			assert.Equal(t, testCase.expectedLogs, logger.messages)
 
 			if len(testCase.expectedErrIs) == 0 {
 				require.NoError(t, err)

@@ -50,6 +50,7 @@ import (
 	"github.com/qdm12/gluetun/internal/updater/resolver"
 	"github.com/qdm12/gluetun/internal/updater/unzip"
 	"github.com/qdm12/gluetun/internal/vpn"
+	"github.com/qdm12/goservices"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/qdm12/goshutdown"
@@ -539,26 +540,17 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// until the VPN is launched
 	_, _ = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
 
-	stoppers := []serviceStopper{
+	stoppers := []goservices.Stopper{
 		portForwardLooper, publicIPLooper, socks5Loop, metricsServer,
 	}
 	return waitAndShutdown(ctx, portForwardRunError, publicIPRunError,
 		socks5RunError, metricsRunError, stoppers, orderHandler.Shutdown, logger)
 }
 
-type serviceStopper interface {
-	String() string
-	Stop() error
-}
-
-type errorer interface {
-	Error(s string)
-}
-
 func waitAndShutdown(ctx context.Context,
 	portForwardRunError, publicIPRunError, socks5RunError, metricsRunError <-chan error,
-	stoppers []serviceStopper, shutdown func(context.Context) error,
-	logger errorer,
+	stoppers []goservices.Stopper, shutdown func(context.Context) error,
+	logger errorLogger,
 ) error {
 	var runErr error
 	select {
