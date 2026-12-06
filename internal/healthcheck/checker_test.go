@@ -2,10 +2,13 @@ package healthcheck
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/healthcheck/icmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -97,4 +100,62 @@ func Test_makeAddressToDial(t *testing.T) {
 			}
 		})
 	}
+}
+
+type fakeEchoer struct{ err error }
+
+func (f *fakeEchoer) Reset()                                 {}
+func (f *fakeEchoer) Echo(context.Context, netip.Addr) error { return f.err }
+
+type fakeDNS struct{ calls int }
+
+func (f *fakeDNS) Check(context.Context) error { f.calls++; return nil }
+
+type fakeLogger struct{}
+
+func (fakeLogger) Debugf(string, ...any) {}
+func (fakeLogger) Info(string)           {}
+func (fakeLogger) Infof(string, ...any)  {}
+func (fakeLogger) Warnf(string, ...any)  {}
+func (fakeLogger) Error(string)          {}
+
+func Test_Checker_smallPeriodicCheck_icmpNotPermitted(t *testing.T) {
+	t.Parallel()
+	targets := []netip.Addr{netip.MustParseAddr("1.1.1.1")}
+
+	t.Run("sendto not permitted is not persistent", func(t *testing.T) {
+		t.Parallel()
+		dnsClient := &fakeDNS{}
+		c := &Checker{
+			echoer:    &fakeEchoer{err: fmt.Errorf("x: %w", icmp.ErrSendNotPermitted)},
+			dnsClient: dnsClient, logger: fakeLogger{},
+		}
+		c.SetConfig([]string{"a:443"}, targets, smallCheckICMP, false)
+
+		require.NoError(t, c.smallPeriodicCheck(context.Background()))
+		assert.Equal(t, 1, dnsClient.calls)
+		assert.Equal(t, smallCheckDNS, c.smallCheckType)
+		assert.Nil(t, c.icmpNotPermitted)
+
+		// Stop + SetConfig + Start path restores the configured check type.
+		c.SetConfig([]string{"a:443"}, targets, smallCheckICMP, false)
+		c.restoreForcedCheckType()
+		assert.Equal(t, smallCheckICMP, c.smallCheckType)
+	})
+
+	t.Run("socket not permitted is persistent", func(t *testing.T) {
+		t.Parallel()
+		dnsClient := &fakeDNS{}
+		c := &Checker{
+			echoer:    &fakeEchoer{err: fmt.Errorf("x: %w", icmp.ErrNotPermitted)},
+			dnsClient: dnsClient, logger: fakeLogger{},
+		}
+		c.SetConfig([]string{"a:443"}, targets, smallCheckICMP, false)
+
+		require.NoError(t, c.smallPeriodicCheck(context.Background()))
+		require.NotNil(t, c.icmpNotPermitted)
+		c.SetConfig([]string{"a:443"}, targets, smallCheckICMP, false)
+		c.restoreForcedCheckType()
+		assert.Equal(t, smallCheckDNS, c.smallCheckType)
+	})
 }

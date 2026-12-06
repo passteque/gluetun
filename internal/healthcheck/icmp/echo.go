@@ -55,7 +55,14 @@ func (e *Echoer) Reset() {
 	e.seqStart = time.Now()
 }
 
+// ErrNotPermitted is returned when the ICMP socket cannot be opened.
+// This is permanent until the container is restarted with more privileges.
 var ErrNotPermitted = errors.New("not permitted")
+
+// ErrSendNotPermitted is returned when sending an ICMP message is not
+// permitted. Contrary to [ErrNotPermitted], this can be transient
+// (for example while the VPN tunnel or firewall rules are being reloaded).
+var ErrSendNotPermitted = errors.New("sending not permitted")
 
 func (e *Echoer) Echo(ctx context.Context, ip netip.Addr) (err error) {
 	var ipVersion string
@@ -95,7 +102,7 @@ func (e *Echoer) Echo(ctx context.Context, ip netip.Addr) (err error) {
 	_, err = conn.WriteTo(encodedMessage, &net.IPAddr{IP: ip.AsSlice()})
 	if err != nil {
 		if strings.HasSuffix(err.Error(), "sendto: operation not permitted") {
-			err = fmt.Errorf("%w", ErrNotPermitted)
+			err = fmt.Errorf("%w", ErrSendNotPermitted)
 		}
 		return fmt.Errorf("writing ICMP message to %s: %w", ip, err)
 	}
