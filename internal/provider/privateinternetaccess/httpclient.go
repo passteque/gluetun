@@ -1,19 +1,25 @@
 package privateinternetaccess
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/provider/utils"
 )
 
-func newHTTPClient(serverName, hostname string) (client *http.Client, err error) {
+func newHTTPClient(serverName, hostname string, aiaClient *http.Client) (client *http.Client, err error) {
 	rootCAs, err := x509.SystemCertPool()
 	if err != nil {
 		return nil, fmt.Errorf("loading system certificates: %w", err)
@@ -40,7 +46,7 @@ func newHTTPClient(serverName, hostname string) (client *http.Client, err error)
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ExpectContinueTimeout: 1 * time.Second,
-			TLSClientConfig:       makeTLSConfig(rootCAs, serverName, hostname),
+			TLSClientConfig:       makeTLSConfig(rootCAs, serverName, hostname, aiaClient),
 		},
 		Timeout: 30 * time.Second,
 	}, nil
@@ -49,15 +55,23 @@ func newHTTPClient(serverName, hostname string) (client *http.Client, err error)
 // makeTLSConfig builds a TLS configuration that validates the server certificate
 // against serverName (e.g. Server-12704-0a, signed by the PIA CA) and, when
 // hostname is set and differs, also accepts certificates valid for the regional
-// hostname (e.g. *.pvt.site, signed by a public CA in rootCAs).
-func makeTLSConfig(rootCAs *x509.CertPool, serverName, hostname string) *tls.Config {
+// hostname (e.g. *.pvt.site, signed by a public CA in rootCAs). When aiaClient
+// is provided and a peer presents an incomplete certificate chain, missing
+// intermediate CA certificates are fetched from the certificate's AIA CA Issuers
+// URLs and added only to the intermediates pool (never rootCAs).
+func makeTLSConfig(rootCAs *x509.CertPool, serverName, hostname string, aiaClient *http.Client) *tls.Config {
 	tlsConfig := &tls.Config{
 		RootCAs:    rootCAs,
 		MinVersion: tls.VersionTLS12,
 		ServerName: serverName,
 	}
-	if hostname == "" || hostname == serverName {
+	if (hostname == "" || hostname == serverName) && aiaClient == nil {
 		return tlsConfig
+	}
+
+	var fetcher *aiaCertificateFetcher
+	if aiaClient != nil {
+		fetcher = newAIACertificateFetcher(aiaClient)
 	}
 
 	tlsConfig.InsecureSkipVerify = true
@@ -66,36 +80,268 @@ func makeTLSConfig(rootCAs *x509.CertPool, serverName, hostname string) *tls.Con
 			return errors.New("no peer certificates presented")
 		}
 
+		leaf := connectionState.PeerCertificates[0]
 		intermediates := x509.NewCertPool()
 		for _, certificate := range connectionState.PeerCertificates[1:] {
 			intermediates.AddCert(certificate)
 		}
 
-		verifyOptions := x509.VerifyOptions{
-			DNSName:       serverName,
-			Intermediates: intermediates,
-			Roots:         rootCAs,
-		}
-		_, serverNameErr := connectionState.PeerCertificates[0].Verify(verifyOptions)
-		if serverNameErr == nil {
-			return nil
+		err := verifyCertificateForNames(leaf, intermediates, rootCAs, serverName, hostname)
+		if err == nil || fetcher == nil {
+			return err
 		}
 
-		var hostnameMismatch x509.HostnameError
-		if !errors.As(serverNameErr, &hostnameMismatch) {
-			return serverNameErr
+		var unknownAuthority x509.UnknownAuthorityError
+		if !errors.As(err, &unknownAuthority) {
+			return err
 		}
 
-		verifyOptions.DNSName = hostname
-		_, hostnameErr := connectionState.PeerCertificates[0].Verify(verifyOptions)
-		if hostnameErr == nil {
-			return nil
-		}
-		if !errors.As(hostnameErr, &hostnameMismatch) {
-			return hostnameErr
-		}
-
-		return errors.Join(serverNameErr, hostnameErr)
+		return fetcher.verifyWithAIA(connectionState.PeerCertificates, intermediates, rootCAs, serverName, hostname, err)
 	}
 	return tlsConfig
+}
+
+func verifyCertificateForNames(leaf *x509.Certificate, intermediates, rootCAs *x509.CertPool,
+	serverName, hostname string,
+) error {
+	verifyOptions := x509.VerifyOptions{
+		DNSName:       serverName,
+		Intermediates: intermediates,
+		Roots:         rootCAs,
+	}
+	_, serverNameErr := leaf.Verify(verifyOptions)
+	if serverNameErr == nil {
+		return nil
+	}
+
+	if hostname == "" || hostname == serverName {
+		return serverNameErr
+	}
+
+	var hostnameMismatch x509.HostnameError
+	if !errors.As(serverNameErr, &hostnameMismatch) {
+		return serverNameErr
+	}
+
+	verifyOptions.DNSName = hostname
+	_, hostnameErr := leaf.Verify(verifyOptions)
+	if hostnameErr == nil {
+		return nil
+	}
+	if !errors.As(hostnameErr, &hostnameMismatch) {
+		return hostnameErr
+	}
+
+	return errors.Join(serverNameErr, hostnameErr)
+}
+
+type aiaCertificateFetcher struct {
+	client *http.Client
+	mutex  sync.Mutex
+	cache  map[string][]*x509.Certificate
+}
+
+func newAIACertificateFetcher(client *http.Client) *aiaCertificateFetcher {
+	return &aiaCertificateFetcher{
+		client: client,
+		cache:  make(map[string][]*x509.Certificate),
+	}
+}
+
+func (f *aiaCertificateFetcher) verifyWithAIA(peerCertificates []*x509.Certificate,
+	intermediates, rootCAs *x509.CertPool, serverName, hostname string, initialErr error,
+) error {
+	leaf := peerCertificates[0]
+	if !certificateMatchesExpectedName(leaf, serverName, hostname) {
+		return initialErr
+	}
+
+	const aiaTimeout = 3 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), aiaTimeout)
+	defer cancel()
+
+	frontier := peerCertificates
+	visitedURLs := make(map[string]struct{})
+	const maxAIADepth = 3
+	const maxAIAFetches = 4
+	fetchesUsed := 0
+	var fetchErrs []error
+
+	for range maxAIADepth {
+		issuerURLs := collectIssuerURLs(frontier, visitedURLs)
+		if len(issuerURLs) == 0 {
+			break
+		}
+
+		var nextFrontier []*x509.Certificate
+		for _, issuerURL := range issuerURLs {
+			fetchedCerts, ok := f.cached(issuerURL)
+			if !ok {
+				if fetchesUsed >= maxAIAFetches {
+					break
+				}
+				fetchesUsed++
+				var fetchErr error
+				fetchedCerts, fetchErr = f.fetchAndCache(ctx, issuerURL)
+				if fetchErr != nil {
+					fetchErrs = append(fetchErrs, fetchErr)
+					continue
+				}
+			}
+
+			for _, fetchedCert := range fetchedCerts {
+				intermediates.AddCert(fetchedCert)
+				nextFrontier = append(nextFrontier, fetchedCert)
+			}
+
+			verifyErr := verifyCertificateForNames(leaf, intermediates, rootCAs, serverName, hostname)
+			if verifyErr == nil {
+				return nil
+			}
+			var unknownAuthority x509.UnknownAuthorityError
+			if !errors.As(verifyErr, &unknownAuthority) {
+				return verifyErr
+			}
+		}
+
+		frontier = nextFrontier
+	}
+
+	if len(fetchErrs) > 0 {
+		return fmt.Errorf("%w (fetching AIA intermediate: %w)", initialErr, errors.Join(fetchErrs...))
+	}
+	return initialErr
+}
+
+func (f *aiaCertificateFetcher) cached(rawURL string) (certificates []*x509.Certificate, ok bool) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	certificates, ok = f.cache[rawURL]
+	return certificates, ok
+}
+
+func (f *aiaCertificateFetcher) fetchAndCache(ctx context.Context, rawURL string) (
+	certificates []*x509.Certificate, err error,
+) {
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("parsing AIA URL: %w", err)
+	}
+	if (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+		return nil, fmt.Errorf("unsupported AIA URL scheme %q", parsedURL.Scheme)
+	}
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating AIA request: %w", err)
+	}
+
+	response, err := f.client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("requesting AIA certificate: %w", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected HTTP status %d", response.StatusCode)
+	}
+
+	const maxCertificateBytes = 64 * 1024
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxCertificateBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading AIA response: %w", err)
+	}
+	if len(body) > maxCertificateBytes {
+		return nil, fmt.Errorf("AIA certificate response exceeds %d bytes", maxCertificateBytes)
+	}
+
+	certificates, err = parseAIACertificates(body)
+	if err != nil {
+		return nil, fmt.Errorf("parsing AIA certificate: %w", err)
+	}
+
+	const maxCachedURLs = 16
+	f.mutex.Lock()
+	if len(f.cache) < maxCachedURLs {
+		f.cache[rawURL] = certificates
+	}
+	f.mutex.Unlock()
+
+	return certificates, nil
+}
+
+func collectIssuerURLs(certificates []*x509.Certificate, visitedURLs map[string]struct{}) []string {
+	var issuerURLs []string
+	for _, certificate := range certificates {
+		if isSelfSigned(certificate) {
+			continue
+		}
+		for _, issuerURL := range certificate.IssuingCertificateURL {
+			if _, visited := visitedURLs[issuerURL]; visited {
+				continue
+			}
+			visitedURLs[issuerURL] = struct{}{}
+			issuerURLs = append(issuerURLs, issuerURL)
+		}
+	}
+	return issuerURLs
+}
+
+func certificateMatchesExpectedName(certificate *x509.Certificate, serverName, hostname string) bool {
+	if certificate.VerifyHostname(serverName) == nil {
+		return true
+	}
+	if hostname != "" && hostname != serverName && certificate.VerifyHostname(hostname) == nil {
+		return true
+	}
+	return false
+}
+
+func isSelfSigned(certificate *x509.Certificate) bool {
+	return bytes.Equal(certificate.RawIssuer, certificate.RawSubject)
+}
+
+func parseAIACertificates(data []byte) (certificates []*x509.Certificate, err error) {
+	parsed, derErr := x509.ParseCertificates(data)
+	if derErr == nil && len(parsed) > 0 {
+		return filterCACertificates(parsed)
+	}
+
+	remaining := data
+	for len(remaining) > 0 {
+		var block *pem.Block
+		block, remaining = pem.Decode(remaining)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		certificate, parseErr := x509.ParseCertificate(block.Bytes)
+		if parseErr != nil {
+			return nil, fmt.Errorf("parsing PEM certificate: %w", parseErr)
+		}
+		parsed = append(parsed, certificate)
+	}
+	if len(parsed) == 0 {
+		if derErr != nil {
+			return nil, derErr
+		}
+		return nil, errors.New("no certificates found in response")
+	}
+
+	return filterCACertificates(parsed)
+}
+
+func filterCACertificates(certificates []*x509.Certificate) ([]*x509.Certificate, error) {
+	caCertificates := make([]*x509.Certificate, 0, len(certificates))
+	for _, certificate := range certificates {
+		if certificate.IsCA {
+			caCertificates = append(caCertificates, certificate)
+		}
+	}
+	if len(caCertificates) == 0 {
+		return nil, errors.New("no CA certificate found in response")
+	}
+	return caCertificates, nil
 }
