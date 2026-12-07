@@ -85,6 +85,8 @@ func (s *Settings) Validate(forStartup bool) (err error) {
 		switch {
 		case s.ServerName == "":
 			return errors.New("server name not set")
+		case s.Hostname == "":
+			return errors.New("hostname not set")
 		case s.Username == "":
 			return errors.New("username not set")
 		case s.Password == "":
