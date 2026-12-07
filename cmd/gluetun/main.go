@@ -568,7 +568,7 @@ func waitAndShutdown(ctx context.Context,
 	for _, stopper := range stoppers {
 		err := stopper.Stop()
 		if err != nil {
-			logger.Error(fmt.Sprintf("stopping %s: %s", stopper, err))
+			logger.Error("stopping " + stopper.String() + ": " + err.Error())
 		}
 	}
 
