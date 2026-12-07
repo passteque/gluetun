@@ -107,8 +107,8 @@ func buildServerSettings(userSettings settings.DNS,
 		PublicNamesAsLocal: userSettings.PublicNamesAsLocal,
 		// The middleware detects the system nameservers itself when it is
 		// given none, so it needs the same exclusions.
-		ExcludeOwnIPv4Addresses: excludeOwnIPv4Addresses,
-		ExcludeOwnIPv6Addresses: excludeOwnIPv6Addresses,
+		ExcludeOwnIPv4Addresses: true,
+		ExcludeOwnIPv6Addresses: true,
 		Logger:                  logger,
 	})
 	if err != nil {

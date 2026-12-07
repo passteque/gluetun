@@ -7,14 +7,6 @@ import (
 	"github.com/qdm12/gluetun/internal/constants"
 )
 
-// Gluetun's DNS server listens on the wildcard port 53, so it answers on
-// every address of the container. A system nameserver matching one of them
-// would have its question forwarded back to the server which received it.
-const (
-	excludeOwnIPv4Addresses = true
-	excludeOwnIPv6Addresses = true
-)
-
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
@@ -22,8 +14,8 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	settings := l.GetSettings()
 	l.localResolvers, err = nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
 		PublicCIDRsAsLocal:      settings.PublicNameserverCIDRsAsLocal,
-		ExcludeOwnIPv4Addresses: excludeOwnIPv4Addresses,
-		ExcludeOwnIPv6Addresses: excludeOwnIPv6Addresses,
+		ExcludeOwnIPv4Addresses: true,
+		ExcludeOwnIPv6Addresses: true,
 	})
 	if err != nil {
 		l.logger.Error("getting private DNS servers: " + err.Error())
