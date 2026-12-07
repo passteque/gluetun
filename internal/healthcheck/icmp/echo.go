@@ -11,7 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/netip"
-	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/icmp"
@@ -55,13 +55,8 @@ func (e *Echoer) Reset() {
 	e.seqStart = time.Now()
 }
 
-// ErrNotPermitted is returned when the ICMP socket cannot be opened.
-// This is permanent until the container is restarted with more privileges.
-var ErrNotPermitted = errors.New("not permitted")
+var ErrOpenNotPermitted = errors.New("socket open not permitted")
 
-// ErrSendNotPermitted is returned when sending an ICMP message is not
-// permitted. Contrary to [ErrNotPermitted], this can be transient
-// (for example while the VPN tunnel or firewall rules are being reloaded).
 var ErrSendNotPermitted = errors.New("sending not permitted")
 
 func (e *Echoer) Echo(ctx context.Context, ip netip.Addr) (err error) {
@@ -75,8 +70,9 @@ func (e *Echoer) Echo(ctx context.Context, ip netip.Addr) (err error) {
 		conn, err = listenICMPv6(ctx)
 	}
 	if err != nil {
-		if strings.HasSuffix(err.Error(), "socket: operation not permitted") {
-			err = fmt.Errorf("%w: you can try adding NET_RAW capability to resolve this", ErrNotPermitted)
+		if errors.Is(err, syscall.EPERM) {
+			err = fmt.Errorf("%w: you can try adding NET_RAW capability to resolve this",
+				ErrOpenNotPermitted)
 		}
 		return fmt.Errorf("listening for ICMP packets: %w", err)
 	}
@@ -101,7 +97,7 @@ func (e *Echoer) Echo(ctx context.Context, ip netip.Addr) (err error) {
 
 	_, err = conn.WriteTo(encodedMessage, &net.IPAddr{IP: ip.AsSlice()})
 	if err != nil {
-		if strings.HasSuffix(err.Error(), "sendto: operation not permitted") {
+		if errors.Is(err, syscall.EPERM) {
 			err = fmt.Errorf("%w", ErrSendNotPermitted)
 		}
 		return fmt.Errorf("writing ICMP message to %s: %w", ip, err)

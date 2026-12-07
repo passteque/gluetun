@@ -31,15 +31,6 @@ type Checker struct {
 	done <-chan struct{}
 }
 
-type echoer interface {
-	Reset()
-	Echo(ctx context.Context, ip netip.Addr) error
-}
-
-type dnsChecker interface {
-	Check(ctx context.Context) error
-}
-
 func NewChecker(logger Logger) *Checker {
 	return &Checker{
 		dialer: &net.Dialer{
@@ -93,7 +84,10 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 		panic("call Checker.SetConfig with non empty values before Checker.Start")
 	}
 
-	c.restoreForcedCheckType()
+	if c.icmpNotPermitted != nil && *c.icmpNotPermitted {
+		// restore forced check type to dns if icmp was found to be not permitted
+		c.smallCheckType = smallCheckDNS
+	}
 	c.echoer.Reset()
 
 	// runErrorCh MUST be buffered in the case startupOnFail is true, and
@@ -158,14 +152,6 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 	return runError, nil
 }
 
-// restoreForcedCheckType forces the dns small check if icmp was found to be
-// not permitted (socket cannot be opened).
-func (c *Checker) restoreForcedCheckType() {
-	if c.icmpNotPermitted != nil && *c.icmpNotPermitted {
-		c.smallCheckType = smallCheckDNS
-	}
-}
-
 func (c *Checker) Stop() error {
 	c.stop()
 	<-c.done
@@ -196,17 +182,16 @@ func (c *Checker) smallPeriodicCheck(ctx context.Context) error {
 		}
 		ip := icmpTargetIPs[try%len(icmpTargetIPs)]
 		err := c.echoer.Echo(ctx, ip)
-		if c.icmpNotPermitted == nil && errors.Is(err, icmp.ErrNotPermitted) {
+		if c.icmpNotPermitted == nil && errors.Is(err, icmp.ErrOpenNotPermitted) {
 			c.icmpNotPermitted = new(bool)
 			*c.icmpNotPermitted = true
 			c.smallCheckType = smallCheckDNS
 			c.logger.Infof("%s; permanently falling back to %s checks",
 				err, smallCheckTypeToString(c.smallCheckType))
 			return c.dnsClient.Check(ctx)
-		}
-		if errors.Is(err, icmp.ErrSendNotPermitted) {
-			// Not persisted in icmpNotPermitted: the next Start (after a VPN
-			// reconnection) goes back to the configured ICMP check.
+		} else if errors.Is(err, icmp.ErrSendNotPermitted) {
+			// Not persisted in [Checker.icmpNotPermitted]: the next [Checker.Start],
+			// which happens on every VPN reconnection, tries the ICMP echo check again.
 			c.smallCheckType = smallCheckDNS
 			c.logger.Infof("%s; falling back to %s checks until the next restart of the checker",
 				err, smallCheckTypeToString(c.smallCheckType))
