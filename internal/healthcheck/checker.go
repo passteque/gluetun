@@ -17,8 +17,8 @@ import (
 type Checker struct {
 	tlsDialAddrs   []string
 	dialer         *net.Dialer
-	echoer         *icmp.Echoer
-	dnsClient      *dns.Client
+	echoer         echoer
+	dnsClient      dnsChecker
 	logger         Logger
 	icmpTargetIPs  []netip.Addr
 	smallCheckType string
@@ -182,11 +182,18 @@ func (c *Checker) smallPeriodicCheck(ctx context.Context) error {
 		}
 		ip := icmpTargetIPs[try%len(icmpTargetIPs)]
 		err := c.echoer.Echo(ctx, ip)
-		if c.icmpNotPermitted == nil && errors.Is(err, icmp.ErrNotPermitted) {
+		if c.icmpNotPermitted == nil && errors.Is(err, icmp.ErrOpenNotPermitted) {
 			c.icmpNotPermitted = new(bool)
 			*c.icmpNotPermitted = true
 			c.smallCheckType = smallCheckDNS
 			c.logger.Infof("%s; permanently falling back to %s checks",
+				err, smallCheckTypeToString(c.smallCheckType))
+			return c.dnsClient.Check(ctx)
+		} else if errors.Is(err, icmp.ErrSendNotPermitted) {
+			// Not persisted in [Checker.icmpNotPermitted]: the next [Checker.Start],
+			// which happens on every VPN reconnection, tries the ICMP echo check again.
+			c.smallCheckType = smallCheckDNS
+			c.logger.Infof("%s; falling back to %s checks until the next restart of the checker",
 				err, smallCheckTypeToString(c.smallCheckType))
 			return c.dnsClient.Check(ctx)
 		}
