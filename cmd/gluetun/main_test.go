@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/qdm12/goservices"
+	"github.com/qdm12/log"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -19,12 +19,12 @@ func Test_waitAndShutdown(t *testing.T) {
 	errShutdown := errors.New("shutdown failed")
 
 	testCases := map[string]struct {
-		cancelCtx        bool
-		crashChannel     string
-		stopperErr       error
-		shutdownErr      error
-		expectedErrIs    []error
-		expectedErrParts []string
+		cancelCtx       bool
+		crashChannel    string
+		stopperErr      error
+		shutdownErr     error
+		expectedErrIs   error
+		expectedErrPart string
 	}{
 		"context_canceled_clean_shutdown": {
 			cancelCtx: true,
@@ -32,34 +32,34 @@ func Test_waitAndShutdown(t *testing.T) {
 		"context_canceled_shutdown_error": {
 			cancelCtx:     true,
 			shutdownErr:   errShutdown,
-			expectedErrIs: []error{errShutdown},
+			expectedErrIs: errShutdown,
 		},
 		"port_forward_crash_returns_error": {
-			crashChannel:     "portForward",
-			expectedErrIs:    []error{errCrash},
-			expectedErrParts: []string{"port forwarding loop crashed: boom"},
+			crashChannel:    "portForward",
+			expectedErrIs:   errCrash,
+			expectedErrPart: "port forwarding loop crashed: boom",
 		},
 		"public_ip_crash_returns_error": {
-			crashChannel:     "publicIP",
-			expectedErrIs:    []error{errCrash},
-			expectedErrParts: []string{"public IP loop crashed: boom"},
+			crashChannel:    "publicIP",
+			expectedErrIs:   errCrash,
+			expectedErrPart: "public IP loop crashed: boom",
 		},
 		"socks5_crash_returns_error": {
-			crashChannel:     "socks5",
-			expectedErrIs:    []error{errCrash},
-			expectedErrParts: []string{"SOCKS5 server loop crashed: boom"},
+			crashChannel:    "socks5",
+			expectedErrIs:   errCrash,
+			expectedErrPart: "SOCKS5 server loop crashed: boom",
 		},
 		"metrics_crash_returns_error": {
-			crashChannel:     "metrics",
-			expectedErrIs:    []error{errCrash},
-			expectedErrParts: []string{"metrics server crashed: boom"},
+			crashChannel:    "metrics",
+			expectedErrIs:   errCrash,
+			expectedErrPart: "metrics server crashed: boom",
 		},
-		"crash_logs_stopper_error_and_joins_shutdown_error": {
-			crashChannel:     "portForward",
-			stopperErr:       errStop,
-			shutdownErr:      errShutdown,
-			expectedErrIs:    []error{errCrash, errShutdown},
-			expectedErrParts: []string{"port forwarding loop crashed: boom", "shutting down: shutdown failed"},
+		"crash_logs_stopper_and_shutdown_errors": {
+			crashChannel:    "portForward",
+			stopperErr:      errStop,
+			shutdownErr:     errShutdown,
+			expectedErrIs:   errCrash,
+			expectedErrPart: "port forwarding loop crashed: boom",
 		},
 	}
 
@@ -97,11 +97,16 @@ func Test_waitAndShutdown(t *testing.T) {
 			secondStopper := NewMockStopper(ctrl)
 			secondStopper.EXPECT().Stop().Return(nil)
 
-			var logger errorLogger
-			if testCase.stopperErr != nil {
-				firstStopper.EXPECT().String().Return("first service")
-				mockLogger := NewMockerrorLogger(ctrl)
-				mockLogger.EXPECT().Error("stopping first service: stop failed")
+			var logger log.LoggerInterface
+			if testCase.stopperErr != nil || (testCase.crashChannel != "" && testCase.shutdownErr != nil) {
+				mockLogger := NewMockLoggerInterface(ctrl)
+				if testCase.stopperErr != nil {
+					firstStopper.EXPECT().String().Return("first service")
+					mockLogger.EXPECT().Error("stopping first service: stop failed")
+				}
+				if testCase.crashChannel != "" && testCase.shutdownErr != nil {
+					mockLogger.EXPECT().Warn("shutting down: shutdown failed")
+				}
 				logger = mockLogger
 			}
 
@@ -117,17 +122,9 @@ func Test_waitAndShutdown(t *testing.T) {
 				stoppers, shutdown, logger)
 
 			assert.True(t, shutdownCalled)
-
-			if len(testCase.expectedErrIs) == 0 {
-				require.NoError(t, err)
-				return
-			}
-
-			for _, targetErr := range testCase.expectedErrIs {
-				assert.ErrorIs(t, err, targetErr)
-			}
-			for _, part := range testCase.expectedErrParts {
-				assert.ErrorContains(t, err, part)
+			assert.ErrorIs(t, err, testCase.expectedErrIs)
+			if testCase.expectedErrPart != "" {
+				assert.ErrorContains(t, err, testCase.expectedErrPart)
 			}
 		})
 	}

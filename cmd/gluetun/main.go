@@ -550,7 +550,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 func waitAndShutdown(ctx context.Context,
 	portForwardRunError, publicIPRunError, socks5RunError, metricsRunError <-chan error,
 	stoppers []goservices.Stopper, shutdown func(context.Context) error,
-	logger errorLogger,
+	logger log.LoggerInterface,
 ) error {
 	var runErr error
 	select {
@@ -575,7 +575,7 @@ func waitAndShutdown(ctx context.Context,
 	shutdownErr := shutdown(context.Background())
 	if runErr != nil {
 		if shutdownErr != nil {
-			return errors.Join(runErr, fmt.Errorf("shutting down: %w", shutdownErr))
+			logger.Warn("shutting down: " + shutdownErr.Error())
 		}
 		return runErr
 	}
