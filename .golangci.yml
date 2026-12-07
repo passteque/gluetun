@@ -27,6 +27,16 @@ linters:
         - "^(tcp|udp)$"
         # Server route strings
         - "^/status$"
+        # OpenVPN configuration lines
+        - "^<key>$"
+        - "^</key>$"
+        # Kernel module configuration option
+        - "^CONFIG_NF_REJECT_IPV4$"
+        # Continent name in updater location data
+        - "^North America$"
+        - "^United States$"
+        # Scheme string used in URL construction
+        - "^https$"
 
   exclusions:
     generated: lax

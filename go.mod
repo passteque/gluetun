@@ -1,6 +1,6 @@
 module github.com/qdm12/gluetun
 
-go 1.26
+go 1.27
 
 require (
 	github.com/ProtonMail/go-srp v0.0.7
@@ -11,7 +11,7 @@ require (
 	github.com/klauspost/pgzip v1.2.6
 	github.com/pelletier/go-toml/v2 v2.2.4
 	github.com/pquerna/otp v1.5.0
-	github.com/qdm12/dns/v2 v2.0.0-rc9.0.20261120153408-1227ca907b25
+	github.com/qdm12/dns/v2 v2.0.0-rc9.0.20261204032636-68c7c3c59cdd
 	github.com/qdm12/goservices v0.1.1-0.20251104135713-6bee97bd4978
 	github.com/qdm12/gosettings v0.4.4
 	github.com/qdm12/goshutdown v0.3.0
@@ -23,7 +23,6 @@ require (
 	github.com/ulikunitz/xz v0.5.15
 	github.com/vishvananda/netlink v1.3.1
 	github.com/youmark/pkcs8 v0.0.0-20201027041543-1326539a0a0a
-	go.uber.org/mock v0.6.0
 	golang.org/x/exp v0.0.0-20241009180824-f66d83c29e7c
 	golang.org/x/net v0.47.0
 	golang.org/x/sys v0.38.0

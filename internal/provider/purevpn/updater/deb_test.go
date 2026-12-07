@@ -360,7 +360,7 @@ func newRawASARArchive(headerContent, payload []byte) (content []byte) {
 	padding := (alignment - len(headerContent)%alignment) % alignment
 	//nolint:gosec // the JSON header of a test archive cannot exceed 4 GiB
 	headerLength := uint32(len(headerContent))
-	content = newASARPrefix(8+headerLength+uint32(padding), headerLength) //nolint:gosec
+	content = newASARPrefix(8+headerLength+uint32(padding), headerLength)
 	content = append(content, headerContent...)
 	content = append(content, make([]byte, padding)...)
 	return append(content, payload...)

@@ -86,9 +86,9 @@ func Test_Provider_GetConnection(t *testing.T) {
 				Return(testCase.filteredServers, testCase.storageErr)
 			randSource := rand.NewSource(0)
 
-			unzipper := (common.Unzipper)(nil)
-			warner := (common.Warner)(nil)
-			parallelResolver := (common.ParallelResolver)(nil)
+			unzipper := common.Unzipper(nil)
+			warner := common.Warner(nil)
+			parallelResolver := common.ParallelResolver(nil)
 			provider := New(storage, randSource, unzipper, warner, parallelResolver)
 
 			if testCase.panicMessage != "" {

@@ -344,7 +344,7 @@ func (c *apiClient) authInfo(ctx context.Context, email string) (
 		return "", "", "", "", "", 0, errors.New("username is empty in response")
 	}
 
-	version = int(*info.Version) //nolint:gosec // the auth version is a small protocol number
+	version = int(*info.Version)
 	return info.Username, info.Modulus, info.ServerEphemeral, info.Salt,
 		info.SRPSession, version, nil
 }

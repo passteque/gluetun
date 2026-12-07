@@ -1,8 +1,8 @@
 ARG ALPINE_VERSION=3.22
-ARG GO_ALPINE_VERSION=3.22
-ARG GO_VERSION=1.26
+ARG GO_ALPINE_VERSION=3.23
+ARG GO_VERSION=1.27
 ARG XCPUTRANSLATE_VERSION=v0.9.0
-ARG GOLANGCI_LINT_VERSION=v2.4.0
+ARG GOLANGCI_LINT_VERSION=v2.14.0
 ARG MOCKGEN_VERSION=v1.6.0
 
 FROM --platform=${BUILDPLATFORM} ghcr.io/qdm12/xcputranslate:${XCPUTRANSLATE_VERSION} AS xcputranslate
@@ -10,7 +10,7 @@ FROM --platform=${BUILDPLATFORM} ghcr.io/qdm12/xcputranslate:${XCPUTRANSLATE_VER
 # the prebuilt image is compiled with go1.25, and a linter built with an older Go
 # than the module targets refuses to run at all - "can't load config: the Go
 # language version (go1.25) used to build golangci-lint is lower than the targeted
-# Go version (1.26)". Building it with $GO_VERSION keeps the version pinned.
+# Go version (1.27)". Building it with $GO_VERSION keeps the version pinned.
 FROM --platform=${BUILDPLATFORM} golang:${GO_VERSION}-alpine${GO_ALPINE_VERSION} AS golangci-lint
 ARG GOLANGCI_LINT_VERSION
 ENV CGO_ENABLED=0

@@ -143,7 +143,7 @@ func (o OpenVPN) validate(vpnProvider string) (err error) {
 
 	if *o.Verbosity < 0 || *o.Verbosity > 6 {
 		return fmt.Errorf("%w: %d can only be between 0 and 5",
-			ErrOpenVPNVerbosityIsOutOfBounds, o.Verbosity)
+			ErrOpenVPNVerbosityIsOutOfBounds, *o.Verbosity)
 	}
 
 	return nil

@@ -98,8 +98,8 @@ func Test_Provider_GetConnection(t *testing.T) {
 			randSource := rand.NewSource(0)
 
 			client := (*http.Client)(nil)
-			warner := (common.Warner)(nil)
-			parallelResolver := (common.ParallelResolver)(nil)
+			warner := common.Warner(nil)
+			parallelResolver := common.ParallelResolver(nil)
 			provider := New(storage, randSource, client, warner, parallelResolver)
 
 			connection, err := provider.GetConnection(testCase.selection, testCase.ipv6Supported)

@@ -30,7 +30,8 @@ func start(ctx context.Context, starter CmdStarter, version string, flags []stri
 		return nil, nil, nil, fmt.Errorf("%w: %s", ErrVersionUnknown, version)
 	}
 
-	args := []string{"--config", configPath}
+	args := make([]string, 0, 2+len(flags)) //nolint:mnd
+	args = append(args, "--config", configPath)
 	args = append(args, flags...)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
