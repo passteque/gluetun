@@ -45,6 +45,7 @@ import (
 	"github.com/qdm12/gluetun/internal/updater/resolver"
 	"github.com/qdm12/gluetun/internal/updater/unzip"
 	"github.com/qdm12/gluetun/internal/vpn"
+	"github.com/qdm12/goservices"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/qdm12/goshutdown"
@@ -487,27 +488,42 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// until the VPN is launched
 	_, _ = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
 
+	stoppers := []goservices.Stopper{
+		portForwardLooper, publicIPLooper,
+	}
+	return waitAndShutdown(ctx, portForwardRunError, publicIPRunError,
+		stoppers, orderHandler.Shutdown, logger)
+}
+
+func waitAndShutdown(ctx context.Context,
+	portForwardRunError, publicIPRunError <-chan error,
+	stoppers []goservices.Stopper, shutdown func(context.Context) error,
+	logger log.LoggerInterface,
+) error {
+	var runErr error
 	select {
 	case <-ctx.Done():
-		stoppers := []interface {
-			String() string
-			Stop() error
-		}{
-			portForwardLooper, publicIPLooper,
-		}
-		for _, stopper := range stoppers {
-			err := stopper.Stop()
-			if err != nil {
-				logger.Error(fmt.Sprintf("stopping %s: %s", stopper, err))
-			}
-		}
 	case err := <-portForwardRunError:
-		logger.Errorf("port forwarding loop crashed: %s", err)
+		runErr = fmt.Errorf("port forwarding loop crashed: %w", err)
 	case err := <-publicIPRunError:
-		logger.Errorf("public IP loop crashed: %s", err)
+		runErr = fmt.Errorf("public IP loop crashed: %w", err)
 	}
 
-	return orderHandler.Shutdown(context.Background())
+	for _, stopper := range stoppers {
+		err := stopper.Stop()
+		if err != nil {
+			logger.Error("stopping " + stopper.String() + ": " + err.Error())
+		}
+	}
+
+	shutdownErr := shutdown(context.Background())
+	if runErr != nil {
+		if shutdownErr != nil {
+			logger.Warn("shutting down: " + shutdownErr.Error())
+		}
+		return runErr
+	}
+	return shutdownErr
 }
 
 type printVersionElement struct {
