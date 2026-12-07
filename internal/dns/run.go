@@ -12,7 +12,11 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 
 	var err error
 	settings := l.GetSettings()
-	l.localResolvers, err = nameserver.GetPrivateDNSServersWithPublicCIDRsAsLocal(settings.PublicNameserverCIDRsAsLocal)
+	l.localResolvers, err = nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
+		PublicCIDRsAsLocal:      settings.PublicNameserverCIDRsAsLocal,
+		ExcludeOwnIPv4Addresses: true,
+		ExcludeOwnIPv6Addresses: true,
+	})
 	if err != nil {
 		l.logger.Error("getting private DNS servers: " + err.Error())
 		return
