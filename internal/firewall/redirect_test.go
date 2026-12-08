@@ -1,24 +1,66 @@
 package firewall
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 )
 
 func Test_Config_RedirectPort(t *testing.T) {
 	t.Parallel()
 
+	errTest := errors.New("test error")
+
 	testCases := map[string]struct {
-		existing portRedirections
+		makeFirewall    func(ctx context.Context, ctrl *gomock.Controller) *MockfirewallImpl
+		redirections    portRedirections
+		interfaceName   string
+		sourcePort      uint16
+		destinationPort uint16
+		expectedConfig  *Config
+		expectedErr     error
 	}{
-		"zero_destination_port_without_existing_redirection": {},
+		"zero_destination_port_without_existing_redirection": {
+			makeFirewall: func(_ context.Context, ctrl *gomock.Controller) *MockfirewallImpl {
+				return NewMockfirewallImpl(ctrl)
+			},
+			interfaceName:  "tun0",
+			sourcePort:     1234,
+			expectedConfig: &Config{enabled: true},
+		},
 		"zero_destination_port_with_existing_redirection": {
-			existing: portRedirections{
+			makeFirewall: func(ctx context.Context, ctrl *gomock.Controller) *MockfirewallImpl {
+				firewall := NewMockfirewallImpl(ctrl)
+				const remove = true
+				firewall.EXPECT().RedirectPort(ctx, "tun0", uint16(1234), uint16(8000), remove).Return(nil)
+				return firewall
+			},
+			redirections: portRedirections{
 				{interfaceName: "tun0", sourcePort: 1234, destinationPort: 8000},
 			},
+			interfaceName:  "tun0",
+			sourcePort:     1234,
+			expectedConfig: &Config{enabled: true, portRedirections: portRedirections{}},
+		},
+		"removal_error": {
+			makeFirewall: func(ctx context.Context, ctrl *gomock.Controller) *MockfirewallImpl {
+				firewall := NewMockfirewallImpl(ctrl)
+				const remove = true
+				firewall.EXPECT().RedirectPort(ctx, "tun0", uint16(1234), uint16(8000), remove).Return(errTest)
+				return firewall
+			},
+			redirections: portRedirections{
+				{interfaceName: "tun0", sourcePort: 1234, destinationPort: 8000},
+			},
+			interfaceName: "tun0",
+			sourcePort:    1234,
+			expectedConfig: &Config{enabled: true, portRedirections: portRedirections{
+				{interfaceName: "tun0", sourcePort: 1234, destinationPort: 8000},
+			}},
+			expectedErr: errTest,
 		},
 	}
 
@@ -28,22 +70,19 @@ func Test_Config_RedirectPort(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			ctx := t.Context()
 
-			impl := NewMockfirewallImpl(ctrl)
-			for _, redirection := range testCase.existing {
-				const remove = true
-				impl.EXPECT().RedirectPort(ctx, redirection.interfaceName,
-					redirection.sourcePort, redirection.destinationPort, remove).Return(nil)
-			}
+			firewall := testCase.makeFirewall(ctx, ctrl)
 			config := &Config{
 				enabled:          true,
-				impl:             impl,
-				portRedirections: testCase.existing,
+				impl:             firewall,
+				portRedirections: testCase.redirections,
 			}
+			testCase.expectedConfig.impl = firewall
 
-			err := config.RedirectPort(ctx, "tun0", 1234, 0)
+			err := config.RedirectPort(ctx, testCase.interfaceName,
+				testCase.sourcePort, testCase.destinationPort)
 
-			require.NoError(t, err)
-			assert.Empty(t, config.portRedirections)
+			assert.ErrorIs(t, err, testCase.expectedErr)
+			assert.Equal(t, testCase.expectedConfig, config)
 		})
 	}
 }

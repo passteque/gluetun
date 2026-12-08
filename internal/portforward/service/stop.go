@@ -12,7 +12,7 @@ func (s *Service) Stop() (err error) {
 	defer s.startStopMutex.Unlock()
 
 	s.portMutex.RLock()
-	portsEmpty := len(s.ports) == 0
+	portsEmpty := len(s.internalToExternalPorts) == 0
 	s.portMutex.RUnlock()
 
 	keepPortRunning := s.keepPortCancel != nil
@@ -64,7 +64,8 @@ func (s *Service) cleanup() (err error) {
 			prefix: "down command: ",
 			logger: s.logger,
 		}
-		err = runCommand(ctx, s.cmder, logger, s.settings.DownCommand, s.ports, s.settings.Interface)
+		err = runCommand(ctx, s.cmder, logger, s.settings.DownCommand,
+			sortedExternalPorts(s.internalToExternalPorts), s.settings.Interface)
 		if err != nil {
 			err = fmt.Errorf("running down command: %w", err)
 			s.logger.Error(err.Error())
@@ -89,7 +90,6 @@ func (s *Service) cleanup() (err error) {
 		}
 	}
 
-	s.ports = nil
 	s.internalToExternalPorts = nil
 
 	err = s.writePortForwardedFile(nil)
