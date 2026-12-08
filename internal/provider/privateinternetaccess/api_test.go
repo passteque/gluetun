@@ -113,7 +113,7 @@ func Test_Provider_apiConnectionDefaults(t *testing.T) {
 	const groupsBothServed = `{"groups":{"ovpnudp":[{"name":"openvpn_udp","ports":[8080,853,123,53]}],` +
 		`"ovpntcp":[{"name":"openvpn_tcp","ports":[80,443,853,8443]}]}}`
 
-	preferred := utils.NewConnectionDefaults(8443, 8080, 0)
+	preferred := utils.NewConnectionDefaults(8443, 8080, wireguardRegistrationPort)
 
 	testCases := map[string]struct {
 		statusCode         int
@@ -128,13 +128,13 @@ func Test_Provider_apiConnectionDefaults(t *testing.T) {
 		"builtin_ports_served": {
 			statusCode:       http.StatusOK,
 			body:             groupsBothServed + "\n-----BEGIN PUBLIC KEY-----\nsignature\n",
-			expectedDefaults: utils.NewConnectionDefaults(8443, 8080, 0),
+			expectedDefaults: utils.NewConnectionDefaults(8443, 8080, wireguardRegistrationPort),
 		},
 		"builtin_ports_retired": {
 			statusCode: http.StatusOK,
 			body: `{"groups":{"ovpnudp":[{"name":"openvpn_udp","ports":[853,123,53]}],` +
 				`"ovpntcp":[{"name":"openvpn_tcp","ports":[80,443]}]}}`,
-			expectedDefaults: utils.NewConnectionDefaults(443, 853, 0),
+			expectedDefaults: utils.NewConnectionDefaults(443, 853, wireguardRegistrationPort),
 		},
 		"error_status_code": {
 			statusCode:         http.StatusForbidden,
@@ -167,7 +167,7 @@ func Test_Provider_apiConnectionDefaults(t *testing.T) {
 			statusCode:       http.StatusOK,
 			body:             groupsBothServed,
 			errCleanup:       errors.New("some cleanup error"),
-			expectedDefaults: utils.NewConnectionDefaults(8443, 8080, 0),
+			expectedDefaults: utils.NewConnectionDefaults(8443, 8080, wireguardRegistrationPort),
 			expectedWarning:  "failed to clean up restricted https connection: some cleanup error",
 		},
 	}
@@ -229,34 +229,34 @@ func Test_Provider_getConnectionDefaults(t *testing.T) {
 			allowAPIWithoutVPN: false,
 			calls:              2,
 			apiCalls:           0,
-			expectedDefaults:   utils.NewConnectionDefaults(8443, 8080, 0),
+			expectedDefaults:   utils.NewConnectionDefaults(8443, 8080, wireguardRegistrationPort),
 		},
 		"api_allowed": {
 			allowAPIWithoutVPN: true,
 			calls:              1,
 			apiCalls:           1,
-			expectedDefaults:   utils.NewConnectionDefaults(8443, 853, 0),
+			expectedDefaults:   utils.NewConnectionDefaults(8443, 853, wireguardRegistrationPort),
 		},
 		"api_allowed_and_cached": {
 			allowAPIWithoutVPN: true,
 			calls:              2,
 			advance:            time.Hour,
 			apiCalls:           1,
-			expectedDefaults:   utils.NewConnectionDefaults(8443, 853, 0),
+			expectedDefaults:   utils.NewConnectionDefaults(8443, 853, wireguardRegistrationPort),
 		},
 		"api_allowed_and_cache_expired": {
 			allowAPIWithoutVPN: true,
 			calls:              2,
 			advance:            apiDefaultsTTL + time.Nanosecond,
 			apiCalls:           2,
-			expectedDefaults:   utils.NewConnectionDefaults(8443, 853, 0),
+			expectedDefaults:   utils.NewConnectionDefaults(8443, 853, wireguardRegistrationPort),
 		},
 		"api_allowed_and_failing": {
 			allowAPIWithoutVPN: true,
 			apiFails:           true,
 			calls:              1,
 			apiCalls:           1,
-			expectedDefaults:   utils.NewConnectionDefaults(8443, 8080, 0),
+			expectedDefaults:   utils.NewConnectionDefaults(8443, 8080, wireguardRegistrationPort),
 			expectedWarning: "getting default ports from the private internet access api: " +
 				`Get "https://serverlist.piaservers.net/vpninfo/servers/v7": ` +
 				"some transport error, falling back on the built-in ports (tcp 8443 udp 8080)",

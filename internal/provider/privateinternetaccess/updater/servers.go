@@ -6,6 +6,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/provider/common"
 )
@@ -82,14 +83,24 @@ func addData(regions []regionData, kts keyToServer) (change bool) {
 		}
 		for _, server := range region.Servers.UDP {
 			const tcp, udp = false, true
-			if kts.add(region.Name, server.CN, region.DNS, tcp, udp, region.PortForward, server.IP) {
+			if kts.add(vpn.OpenVPN, region.Name, server.CN, region.DNS,
+				tcp, udp, region.PortForward, server.IP) {
 				change = true
 			}
 		}
 
 		for _, server := range region.Servers.TCP {
 			const tcp, udp = true, false
-			if kts.add(region.Name, server.CN, region.DNS, tcp, udp, region.PortForward, server.IP) {
+			if kts.add(vpn.OpenVPN, region.Name, server.CN, region.DNS,
+				tcp, udp, region.PortForward, server.IP) {
+				change = true
+			}
+		}
+
+		for _, server := range region.Servers.WG {
+			const tcp, udp = false, false
+			if kts.add(vpn.Wireguard, region.Name, server.CN, region.DNS,
+				tcp, udp, region.PortForward, server.IP) {
 				change = true
 			}
 		}

@@ -14,16 +14,20 @@ func commaJoin(slice []string) string {
 	return strings.Join(slice, ", ")
 }
 
-func noServerFoundError(selection settings.ServerSelection) (err error) {
+// The cyclomatic complexity threshold is exceeded by the VPN-type guards
+// kept inline per review comments on formatting.go:22,112,146.
+func noServerFoundError(selection settings.ServerSelection) (err error) { //nolint:gocyclo
 	var messageParts []string
 
 	messageParts = append(messageParts, "VPN "+selection.VPN)
 
-	protocol := constants.UDP
-	if selection.OpenVPN.Protocol == constants.TCP {
-		protocol = constants.TCP
+	if selection.VPN == vpn.OpenVPN {
+		protocol := constants.UDP
+		if selection.OpenVPN.Protocol == constants.TCP {
+			protocol = constants.TCP
+		}
+		messageParts = append(messageParts, "protocol "+protocol)
 	}
-	messageParts = append(messageParts, "protocol "+protocol)
 
 	switch len(selection.Countries) {
 	case 0:
@@ -145,7 +149,8 @@ func noServerFoundError(selection settings.ServerSelection) (err error) {
 	if selection.VPN == vpn.Wireguard {
 		targetIP = selection.Wireguard.EndpointIP
 	}
-	if targetIP.IsValid() {
+	if targetIP.IsValid() && (selection.VPN != vpn.Wireguard ||
+		!targetIP.IsUnspecified()) {
 		messageParts = append(messageParts,
 			"target ip address "+targetIP.String())
 	}

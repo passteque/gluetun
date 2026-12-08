@@ -74,8 +74,7 @@ func (p *Provider) apiConnectionDefaults(ctx context.Context, preferred utils.Co
 		return defaults, fmt.Errorf("selecting default tcp port from api: %w", err)
 	}
 
-	const wireguardPort = 0 // PIA does not support WireGuard for now
-	defaults = utils.NewConnectionDefaults(tcpPort, udpPort, wireguardPort)
+	defaults = utils.NewConnectionDefaults(tcpPort, udpPort, preferred.WireguardPort)
 	p.setAPIDefaults(defaults)
 
 	return defaults, nil

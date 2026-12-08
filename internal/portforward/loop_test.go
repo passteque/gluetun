@@ -209,6 +209,7 @@ func Test_Loop_failedPortForwardRetry(t *testing.T) {
 					Interface:     vpnInterface,
 				},
 			}
+			portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 			err = loop.UpdateWith(vpnUp)
 			require.ErrorContains(t, err, "TCP and UDP external ports differ")
 			assert.ErrorContains(t, err, "retrying in "+retryDelay.String())
@@ -221,7 +222,6 @@ func Test_Loop_failedPortForwardRetry(t *testing.T) {
 				// update) and restarts the service right away, disabled since the
 				// tunnel is down: a disabled service forwards no port and does not
 				// call the provider at all, which no expectation covers.
-				portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 				downUpdate := Settings{
 					VPNIsUp: new(false),
 					Service: service.Settings{
@@ -232,9 +232,10 @@ func Test_Loop_failedPortForwardRetry(t *testing.T) {
 				err = loop.UpdateWith(downUpdate)
 				require.NoError(t, err)
 				// Back up, the service starts for real this time, and the
-				// disabled service in between is stopped on its way out. The VPN
-				// was down, so this update is validated as if the program was
-				// starting, and the port forwarder name is not asked for.
+				// disabled service in between is stopped on its way out. The
+				// update is validated against the VPN state it brings, up, so the
+				// port forwarder name is asked for.
+				portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 				err = loop.UpdateWith(vpnUp)
 				require.NoError(t, err)
 			case testCase.updateRejected:
@@ -374,6 +375,7 @@ func Test_Loop_failedPortForwardRetryBackoff(t *testing.T) {
 			Interface:     vpnInterface,
 		},
 	}
+	portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 	err = loop.UpdateWith(vpnUp)
 	require.ErrorContains(t, err, retryError(retryDelays[0]))
 
@@ -482,6 +484,7 @@ func Test_Loop_failedPortForwardRetryGivesUp(t *testing.T) {
 			Interface:     vpnInterface,
 		},
 	}
+	portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 	err = loop.UpdateWith(vpnUp)
 	require.ErrorContains(t, err, attemptError(1))
 
@@ -574,6 +577,7 @@ func Test_Loop_failedPortForwardGiveUpWithoutReader(t *testing.T) {
 	runErrorCh, err := loop.Start(t.Context())
 	require.NoError(t, err)
 
+	portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 	err = loop.UpdateWith(Settings{
 		VPNIsUp: new(true),
 		Service: service.Settings{
@@ -777,6 +781,7 @@ func Test_Loop_failedPortForwardRetryDelayReset(t *testing.T) {
 					Interface:     vpnInterface,
 				},
 			}
+			portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 			err = loop.UpdateWith(vpnUp)
 			require.ErrorContains(t, err, retryError(errPortForward, testCase.delays[0]))
 
@@ -1097,6 +1102,7 @@ func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
 					Interface:     vpnInterface,
 				},
 			}
+			portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 			err = loop.UpdateWith(vpnUp)
 			require.NoError(t, err)
 			expectWait(t, keepPortStarted, "the port forwarded to be kept")
@@ -1139,7 +1145,6 @@ func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
 			}
 
 			if testCase.vpnDownThenUp {
-				portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 				err = loop.UpdateWith(Settings{
 					VPNIsUp: new(false),
 					Service: service.Settings{
@@ -1150,8 +1155,9 @@ func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
 				require.NoError(t, err)
 				// Back up. The service is the first of a new tunnel session, which the VPN
 				// loop takes care of the public IP information for, so the loop asks for
-				// none. The update is validated as if the program was starting, and the
-				// port forwarder name is not asked for.
+				// none. The update is validated against the VPN state it brings, up, so
+				// the port forwarder name is asked for.
+				portForwarder.EXPECT().Name().Return(providers.Protonvpn) // settings validation
 				err = loop.UpdateWith(vpnUp)
 				require.NoError(t, err)
 				expectWait(t, keepPortStarted, "the port forwarded to be kept")

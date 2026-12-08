@@ -27,6 +27,8 @@ import (
 	"github.com/qdm12/gluetun/internal/configuration/sources/secrets"
 	"github.com/qdm12/gluetun/internal/constants"
 	copenvpn "github.com/qdm12/gluetun/internal/constants/openvpn"
+	cproviders "github.com/qdm12/gluetun/internal/constants/providers"
+	cvpn "github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/dns"
 	"github.com/qdm12/gluetun/internal/firewall"
 	"github.com/qdm12/gluetun/internal/healthcheck"
@@ -459,12 +461,22 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		httpClient, unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater,
 		restrictedNetClient, *allSettings.VPN.Provider.AllowAPIWithoutVPN)
 
+	var restrictedClient provider.RestrictedClient
+	if allSettings.VPN.Type == cvpn.Wireguard &&
+		allSettings.VPN.Provider.Name == cproviders.PrivateInternetAccess {
+		restrictedClient, err = restrictednet.Setup(defaultRoutes,
+			allSettings.DNS.Providers, firewallConf, false)
+		if err != nil {
+			return fmt.Errorf("creating restricted network client: %w", err)
+		}
+	}
+
 	boringPollLogger := logger.New(log.SetComponent("boring poll"))
 	boringPoll := boringpoll.New(httpClient, boringPollLogger, allSettings.BoringPoll)
 
 	vpnLogger := logger.New(log.SetComponent("vpn"))
 	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel, allSettings.Firewall.VPNInputPorts,
-		providers, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
+		providers, restrictedClient, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
 		ovpnConf, netLinker, firewallConf, routingConf, portForwardLooper, cmder, publicIPLooper,
 		dnsLooper, vpnLogger, httpClient, buildInfo, *allSettings.Version.Enabled)
 	vpnHandler, vpnCtx, vpnDone := goshutdown.NewGoRoutineHandler(
