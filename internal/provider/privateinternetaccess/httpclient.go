@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,8 +20,8 @@ import (
 	"github.com/qdm12/gluetun/internal/provider/utils"
 )
 
-// newHTTPClient builds an HTTP client for the PIA in-tunnel port forwarding API.
-// See [newPIATransport] on what the aiaClient argument is.
+// newHTTPClient builds an [http.Client] for the PIA in-tunnel port forwarding API.
+// See [newTransport] on what the aiaClient argument is.
 func newHTTPClient(serverName, hostname string, aiaClient *http.Client) (client *http.Client, err error) {
 	rootCAs, err := x509.SystemCertPool()
 	if err != nil {
@@ -34,48 +35,47 @@ func newHTTPClient(serverName, hostname string, aiaClient *http.Client) (client 
 		panic("cannot load custom PIA certificate")
 	}
 
-	const clientTimeout = 30 * time.Second
+	const timeout = 30 * time.Second
 	return &http.Client{
-		Transport: newPIATransport(rootCAs, serverName, hostname, aiaClient),
-		Timeout:   clientTimeout,
+		Transport: newTransport(rootCAs, serverName, hostname, aiaClient),
+		Timeout:   timeout,
 	}, nil
 }
 
-type piaTransport struct {
+type transport struct {
 	rootCAs    *x509.CertPool
 	serverName string
 	hostname   string
 	aiaClient  *http.Client
 
-	mutex            sync.Mutex
-	active           *http.Transport
-	activeServerName string
+	mutex  sync.Mutex
+	active *http.Transport
 }
 
-// newPIATransport builds an http.RoundTripper that uses Go's default TLS
-// verification (without InsecureSkipVerify or a custom VerifyConnection). It
-// first tries serverName (e.g. Server-12704-0a, signed by the PIA CA) and
-// falls back on x509.HostnameError to hostname (e.g. *.pvt.site, signed by a
-// public CA in rootCAs). If a gateway omits an intermediate CA certificate
-// (x509.UnknownAuthorityError), aiaClient is used to fetch the missing
+// newTransport builds an [http.RoundTripper] that uses Go's default TLS
+// verification (without [tls.Config.InsecureSkipVerify] or a custom
+// [tls.Config.VerifyConnection]). It first tries serverName (e.g.
+// Server-12704-0a, signed by the PIA CA) and falls back on
+// [x509.HostnameError] to hostname (e.g. *.pvt.site, signed by a public CA
+// in rootCAs). If a gateway omits an intermediate CA certificate
+// ([x509.UnknownAuthorityError]), aiaClient is used to fetch the missing
 // intermediate(s) from the certificate's AIA CA Issuers URLs, verify the full
-// chain against rootCAs, and retry with a standard transport whose cloned root
-// pool includes only the verified intermediate(s).
-func newPIATransport(rootCAs *x509.CertPool, serverName, hostname string, aiaClient *http.Client) *piaTransport {
-	return &piaTransport{
-		rootCAs:          rootCAs,
-		serverName:       serverName,
-		hostname:         hostname,
-		aiaClient:        aiaClient,
-		active:           newBaseTransport(rootCAs, serverName),
-		activeServerName: serverName,
+// chain against rootCAs, and retry with a standard [http.Transport] whose
+// cloned root pool includes only the verified intermediate(s).
+func newTransport(rootCAs *x509.CertPool, serverName, hostname string, aiaClient *http.Client) *transport {
+	return &transport{
+		rootCAs:    rootCAs,
+		serverName: serverName,
+		hostname:   hostname,
+		aiaClient:  aiaClient,
+		active:     newBaseTransport(rootCAs, serverName),
 	}
 }
 
 func newBaseTransport(rootCAs *x509.CertPool, serverName string) *http.Transport {
 	//nolint:mnd
 	return &http.Transport{
-		// Settings taken from http.DefaultTransport
+		// Settings taken from [http.DefaultTransport]
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
@@ -94,96 +94,83 @@ func newBaseTransport(rootCAs *x509.CertPool, serverName string) *http.Transport
 	}
 }
 
-func (t *piaTransport) CloseIdleConnections() {
-	transport, _ := t.getActive()
-	transport.CloseIdleConnections()
+func (t *transport) CloseIdleConnections() {
+	t.getActive().CloseIdleConnections()
 }
 
-func (t *piaTransport) getActive() (transport *http.Transport, serverName string) {
+func (t *transport) getActive() *http.Transport {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
-	return t.active, t.activeServerName
+	return t.active
 }
 
-func (t *piaTransport) setActive(newTransport *http.Transport, serverName string) {
+func (t *transport) setActive(transport *http.Transport) {
 	t.mutex.Lock()
 	previous := t.active
-	t.active = newTransport
-	t.activeServerName = serverName
+	t.active = transport
 	t.mutex.Unlock()
 	previous.CloseIdleConnections()
 }
 
-func (t *piaTransport) alternateServerName(current string) string {
-	if current == t.serverName {
-		return t.hostname
-	}
-	return t.serverName
-}
-
-func (t *piaTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	transport, currentServerName := t.getActive()
-	response, err := transport.RoundTrip(request)
+func (t *transport) RoundTrip(request *http.Request) (*http.Response, error) {
+	activeTransport := t.getActive()
+	response, err := activeTransport.RoundTrip(request)
 	if err == nil {
 		return response, nil
 	}
 
 	var hostnameErr x509.HostnameError
-	if errors.As(err, &hostnameErr) {
-		alternateName := t.alternateServerName(currentServerName)
-		altTransport := newBaseTransport(t.rootCAs, alternateName)
-		altResponse, altErr := altTransport.RoundTrip(request)
-		if altErr == nil {
-			t.setActive(altTransport, alternateName)
-			return altResponse, nil
+	if errors.As(err, &hostnameErr) && activeTransport.TLSClientConfig.ServerName != t.hostname {
+		hostnameTransport := newBaseTransport(t.rootCAs, t.hostname)
+		var retryErr error
+		response, retryErr = hostnameTransport.RoundTrip(request)
+		if retryErr == nil {
+			t.setActive(hostnameTransport)
+			return response, nil
 		}
-		altTransport.CloseIdleConnections()
-		if errors.As(altErr, &hostnameErr) {
-			return nil, errors.Join(err, altErr)
+		hostnameTransport.CloseIdleConnections()
+		err = errors.Join(err, retryErr)
+		if errors.As(retryErr, &hostnameErr) {
+			return nil, err
 		}
-		err = altErr
 	}
 
-	var certVerifyErr *tls.CertificateVerificationError
+	var certificateVerifyErr *tls.CertificateVerificationError
 	var unknownAuthority x509.UnknownAuthorityError
-	if !errors.As(err, &certVerifyErr) || !errors.As(certVerifyErr.Err, &unknownAuthority) {
+	if !errors.As(err, &certificateVerifyErr) || !errors.As(err, &unknownAuthority) {
 		return nil, err
 	}
 
-	aiaTransport, matchedName, aiaErr := t.buildAIATransport(
-		request.Context(), certVerifyErr.UnverifiedCertificates)
+	aiaTransport, ok, aiaErr := t.buildAIATransport(
+		request.Context(), certificateVerifyErr.UnverifiedCertificates)
 	if aiaErr != nil {
 		return nil, fmt.Errorf("%w (fetching AIA intermediate: %w)", err, aiaErr)
-	}
-	if aiaTransport == nil {
+	} else if !ok {
+		// No usable AIA intermediate chain was found for the peer certificate.
 		return nil, err
 	}
 
-	aiaResponse, aiaRetryErr := aiaTransport.RoundTrip(request)
-	if aiaRetryErr != nil {
+	response, retryErr := aiaTransport.RoundTrip(request)
+	if retryErr != nil {
 		aiaTransport.CloseIdleConnections()
-		return nil, aiaRetryErr
+		return nil, errors.Join(err, retryErr)
 	}
-	t.setActive(aiaTransport, matchedName)
-	return aiaResponse, nil
+	t.setActive(aiaTransport)
+	return response, nil
 }
 
-func (t *piaTransport) buildAIATransport(ctx context.Context, peerCertificates []*x509.Certificate) (
-	transport *http.Transport, matchedName string, err error,
+func (t *transport) buildAIATransport(ctx context.Context, peerCertificates []*x509.Certificate) (
+	httpTransport *http.Transport, ok bool, err error,
 ) {
 	if len(peerCertificates) == 0 {
-		return nil, "", nil
+		return nil, false, nil
 	}
 
 	leaf := peerCertificates[0]
-	matchedName = matchExpectedName(leaf, t.serverName, t.hostname)
+	matchedName := matchExpectedName(leaf, t.serverName, t.hostname)
 	if matchedName == "" {
-		return nil, "", nil
+		return nil, false, nil
 	}
-
-	const aiaTimeout = 3 * time.Second
-	aiaCtx, cancel := context.WithTimeout(ctx, aiaTimeout)
-	defer cancel()
 
 	intermediates := x509.NewCertPool()
 	for _, certificate := range peerCertificates[1:] {
@@ -193,8 +180,6 @@ func (t *piaTransport) buildAIATransport(ctx context.Context, peerCertificates [
 	frontier := peerCertificates
 	visitedURLs := make(map[string]struct{})
 	const maxAIADepth = 3
-	const maxAIAFetches = 4
-	fetchesUsed := 0
 	var fetchErrs []error
 
 	for range maxAIADepth {
@@ -205,20 +190,15 @@ func (t *piaTransport) buildAIATransport(ctx context.Context, peerCertificates [
 
 		var nextFrontier []*x509.Certificate
 		for _, issuerURL := range issuerURLs {
-			if fetchesUsed >= maxAIAFetches {
-				break
-			}
-			fetchesUsed++
-
-			fetchedCerts, fetchErr := fetchAIACertificates(aiaCtx, t.aiaClient, issuerURL)
+			fetchedCertificates, fetchErr := fetchAIACertificates(ctx, t.aiaClient, issuerURL)
 			if fetchErr != nil {
 				fetchErrs = append(fetchErrs, fetchErr)
 				continue
 			}
 
-			for _, fetchedCert := range fetchedCerts {
-				intermediates.AddCert(fetchedCert)
-				nextFrontier = append(nextFrontier, fetchedCert)
+			for _, fetchedCertificate := range fetchedCertificates {
+				intermediates.AddCert(fetchedCertificate)
+				nextFrontier = append(nextFrontier, fetchedCertificate)
 			}
 
 			chains, verifyErr := leaf.Verify(x509.VerifyOptions{
@@ -231,11 +211,11 @@ func (t *piaTransport) buildAIATransport(ctx context.Context, peerCertificates [
 				for _, intermediate := range chains[0][1 : len(chains[0])-1] {
 					augmentedRoots.AddCert(intermediate)
 				}
-				return newBaseTransport(augmentedRoots, matchedName), matchedName, nil
+				return newBaseTransport(augmentedRoots, matchedName), true, nil
 			}
 			var unknownAuthority x509.UnknownAuthorityError
 			if verifyErr != nil && !errors.As(verifyErr, &unknownAuthority) {
-				return nil, "", verifyErr
+				return nil, false, fmt.Errorf("verifying certificate chain: %w", verifyErr)
 			}
 		}
 
@@ -243,9 +223,9 @@ func (t *piaTransport) buildAIATransport(ctx context.Context, peerCertificates [
 	}
 
 	if len(fetchErrs) > 0 {
-		return nil, "", errors.Join(fetchErrs...)
+		return nil, false, errors.Join(fetchErrs...)
 	}
-	return nil, "", nil
+	return nil, false, nil
 }
 
 func fetchAIACertificates(ctx context.Context, client *http.Client, rawURL string) (
@@ -278,8 +258,7 @@ func fetchAIACertificates(ctx context.Context, client *http.Client, rawURL strin
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxCertificateBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading AIA response: %w", err)
-	}
-	if len(body) > maxCertificateBytes {
+	} else if len(body) > maxCertificateBytes {
 		return nil, fmt.Errorf("AIA certificate response exceeds %d bytes", maxCertificateBytes)
 	}
 
@@ -294,7 +273,7 @@ func fetchAIACertificates(ctx context.Context, client *http.Client, rawURL strin
 func collectIssuerURLs(certificates []*x509.Certificate, visitedURLs map[string]struct{}) []string {
 	var issuerURLs []string
 	for _, certificate := range certificates {
-		if isSelfSigned(certificate) {
+		if bytes.Equal(certificate.RawIssuer, certificate.RawSubject) { // self signed
 			continue
 		}
 		for _, issuerURL := range certificate.IssuingCertificateURL {
@@ -318,51 +297,44 @@ func matchExpectedName(certificate *x509.Certificate, serverName, hostname strin
 	return ""
 }
 
-func isSelfSigned(certificate *x509.Certificate) bool {
-	return bytes.Equal(certificate.RawIssuer, certificate.RawSubject)
-}
-
 func parseAIACertificates(data []byte) (certificates []*x509.Certificate, err error) {
 	parsed, derErr := x509.ParseCertificates(data)
-	if derErr == nil && len(parsed) > 0 {
-		return filterCACertificates(parsed)
+	if derErr != nil || len(parsed) == 0 {
+		parsed, err = parsePEMCertificates(data)
+		if err != nil {
+			return nil, err
+		} else if len(parsed) == 0 {
+			if derErr != nil {
+				return nil, fmt.Errorf("parsing DER certificate: %w", derErr)
+			}
+			return nil, errors.New("no certificates found in response")
+		}
 	}
 
+	caCertificates := slices.DeleteFunc(parsed, func(certificate *x509.Certificate) bool {
+		return !certificate.IsCA
+	})
+	if len(caCertificates) == 0 {
+		return nil, errors.New("no CA certificate found in response")
+	}
+	return caCertificates, nil
+}
+
+func parsePEMCertificates(data []byte) (certificates []*x509.Certificate, err error) {
 	remaining := data
 	for len(remaining) > 0 {
 		var block *pem.Block
 		block, remaining = pem.Decode(remaining)
 		if block == nil {
 			break
-		}
-		if block.Type != "CERTIFICATE" {
+		} else if block.Type != "CERTIFICATE" {
 			continue
 		}
-		certificate, parseErr := x509.ParseCertificate(block.Bytes)
-		if parseErr != nil {
-			return nil, fmt.Errorf("parsing PEM certificate: %w", parseErr)
+		certificate, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing PEM certificate: %w", err)
 		}
-		parsed = append(parsed, certificate)
+		certificates = append(certificates, certificate)
 	}
-	if len(parsed) == 0 {
-		if derErr != nil {
-			return nil, derErr
-		}
-		return nil, errors.New("no certificates found in response")
-	}
-
-	return filterCACertificates(parsed)
-}
-
-func filterCACertificates(certificates []*x509.Certificate) ([]*x509.Certificate, error) {
-	caCertificates := make([]*x509.Certificate, 0, len(certificates))
-	for _, certificate := range certificates {
-		if certificate.IsCA {
-			caCertificates = append(caCertificates, certificate)
-		}
-	}
-	if len(caCertificates) == 0 {
-		return nil, errors.New("no CA certificate found in response")
-	}
-	return caCertificates, nil
+	return certificates, nil
 }
