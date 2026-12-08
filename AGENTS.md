@@ -28,7 +28,7 @@ Guidance for coding agents working in this repository.
 
 ## Markdown coding conventions
 
-If a Markdown file is modified and `markdownlint-cli2` is available, run `markdownlint-cli2 "**/*.md"`
+If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to check the validity of the file
 
 ## Dockerfile coding conventions
 
@@ -150,7 +150,7 @@ Mocking works with the `go.uber.org/mock` library, and the `mockgen` tool.
   - Avoid using a mock if a function takes an interface argument, but does not actually use the injected argument. This is especially true for constructors for which a method is being tested, not all injected arguments are always used.
   - If an injected interface is injected but not used in a test, inject `nil` instead of a mock.
 
-### main.go
+### `main.go`
 
 - Make the program OS signal aware, so it attempts a graceful shutdown when interruped. Force quit the program on a second interrupt signal.
 
