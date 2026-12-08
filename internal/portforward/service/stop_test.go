@@ -27,7 +27,7 @@ func Test_Service_Stop(t *testing.T) {
 		expectedFileContent string
 		// makePortAllower returns the port allower expecting the calls
 		// from onNewPorts, using ctx, and from Stop.
-		makePortAllower func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower
+		makePortAllower func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower
 	}{
 		"already stopped": {
 			expectedFileContent: "1234",
@@ -40,7 +40,7 @@ func Test_Service_Stop(t *testing.T) {
 		"ports set without keep port goroutine": {
 			internalToExternalPorts: map[uint16]uint16{5914: 5914},
 			expectedFileContent:     "",
-			makePortAllower: func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower {
+			makePortAllower: func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
 				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
@@ -50,7 +50,7 @@ func Test_Service_Stop(t *testing.T) {
 		"multiple ports set without keep port goroutine": {
 			internalToExternalPorts: map[uint16]uint16{5914: 5914, 5915: 5915},
 			expectedFileContent:     "",
-			makePortAllower: func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower {
+			makePortAllower: func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
 				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
@@ -63,7 +63,7 @@ func Test_Service_Stop(t *testing.T) {
 			internalToExternalPorts: map[uint16]uint16{5914: 5914},
 			listeningPorts:          []uint16{6000},
 			expectedFileContent:     "",
-			makePortAllower: func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower {
+			makePortAllower: func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(5914), uint16(6000)).Return(nil)
@@ -75,7 +75,7 @@ func Test_Service_Stop(t *testing.T) {
 		"internal port differs from forwarded port": {
 			internalToExternalPorts: map[uint16]uint16{56789: 40000},
 			expectedFileContent:     "",
-			makePortAllower: func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower {
+			makePortAllower: func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(56789), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(56789), uint16(40000)).Return(nil)
@@ -109,7 +109,7 @@ func Test_Service_Stop(t *testing.T) {
 			ctx := t.Context()
 			var portAllower PortAllower
 			if testCase.makePortAllower != nil {
-				portAllower = testCase.makePortAllower(ctx, ctrl)
+				portAllower = testCase.makePortAllower(ctrl, ctx)
 			}
 			logger := NewMockLogger(ctrl)
 

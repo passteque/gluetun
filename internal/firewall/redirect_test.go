@@ -15,7 +15,7 @@ func Test_Config_RedirectPort(t *testing.T) {
 	errTest := errors.New("test error")
 
 	testCases := map[string]struct {
-		makeFirewall    func(ctx context.Context, ctrl *gomock.Controller) *MockfirewallImpl
+		makeFirewall    func(ctrl *gomock.Controller, ctx context.Context) *MockfirewallImpl
 		redirections    portRedirections
 		interfaceName   string
 		sourcePort      uint16
@@ -24,15 +24,15 @@ func Test_Config_RedirectPort(t *testing.T) {
 		expectedErr     error
 	}{
 		"zero_destination_port_without_existing_redirection": {
-			makeFirewall: func(_ context.Context, ctrl *gomock.Controller) *MockfirewallImpl {
-				return NewMockfirewallImpl(ctrl)
+			makeFirewall: func(_ *gomock.Controller, _ context.Context) *MockfirewallImpl {
+				return nil
 			},
 			interfaceName:  "tun0",
 			sourcePort:     1234,
 			expectedConfig: &Config{enabled: true},
 		},
 		"zero_destination_port_with_existing_redirection": {
-			makeFirewall: func(ctx context.Context, ctrl *gomock.Controller) *MockfirewallImpl {
+			makeFirewall: func(ctrl *gomock.Controller, ctx context.Context) *MockfirewallImpl {
 				firewall := NewMockfirewallImpl(ctrl)
 				const remove = true
 				firewall.EXPECT().RedirectPort(ctx, "tun0", uint16(1234), uint16(8000), remove).Return(nil)
@@ -46,7 +46,7 @@ func Test_Config_RedirectPort(t *testing.T) {
 			expectedConfig: &Config{enabled: true, portRedirections: portRedirections{}},
 		},
 		"removal_error": {
-			makeFirewall: func(ctx context.Context, ctrl *gomock.Controller) *MockfirewallImpl {
+			makeFirewall: func(ctrl *gomock.Controller, ctx context.Context) *MockfirewallImpl {
 				firewall := NewMockfirewallImpl(ctrl)
 				const remove = true
 				firewall.EXPECT().RedirectPort(ctx, "tun0", uint16(1234), uint16(8000), remove).Return(errTest)
@@ -70,7 +70,7 @@ func Test_Config_RedirectPort(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			ctx := t.Context()
 
-			firewall := testCase.makeFirewall(ctx, ctrl)
+			firewall := testCase.makeFirewall(ctrl, ctx)
 			config := &Config{
 				enabled:          true,
 				impl:             firewall,
