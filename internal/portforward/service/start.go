@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/qdm12/gluetun/internal/netlink"
@@ -116,12 +115,11 @@ func (s *Service) Start(ctx context.Context) (runError <-chan error, err error) 
 func (s *Service) onNewPorts(ctx context.Context, internalToExternalPorts map[uint16]uint16) (err error) {
 	s.logger.Info(portPairsToString(internalToExternalPorts))
 
-	externalPorts := slices.Collect(maps.Values(internalToExternalPorts))
+	externalPorts := sortedExternalPorts(internalToExternalPorts)
 	externalToInternalPorts := make(map[uint16]uint16, len(internalToExternalPorts))
 	for internal, external := range internalToExternalPorts {
 		externalToInternalPorts[external] = internal
 	}
-	slices.Sort(externalPorts)
 	userRedirectionEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
 	for i, port := range externalPorts {
 		internalPort := externalToInternalPorts[port]
@@ -154,8 +152,7 @@ func (s *Service) onNewPorts(ctx context.Context, internalToExternalPorts map[ui
 		return fmt.Errorf("writing port file: %w", err)
 	}
 
-	s.ports = make([]uint16, len(internalToExternalPorts))
-	copy(s.ports, externalPorts)
+	s.internalToExternalPorts = internalToExternalPorts
 
 	if s.settings.UpCommand != "" {
 		logger := &loggerWithPrefix{

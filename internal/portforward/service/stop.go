@@ -12,7 +12,7 @@ func (s *Service) Stop() (err error) {
 	defer s.startStopMutex.Unlock()
 
 	s.portMutex.RLock()
-	portsEmpty := len(s.ports) == 0
+	portsEmpty := len(s.internalToExternalPorts) == 0
 	s.portMutex.RUnlock()
 
 	keepPortRunning := s.keepPortCancel != nil
@@ -64,7 +64,8 @@ func (s *Service) cleanup() (err error) {
 			prefix: "down command: ",
 			logger: s.logger,
 		}
-		err = runCommand(ctx, s.cmder, logger, s.settings.DownCommand, s.ports, s.settings.Interface)
+		err = runCommand(ctx, s.cmder, logger, s.settings.DownCommand,
+			sortedExternalPorts(s.internalToExternalPorts), s.settings.Interface)
 		if err != nil {
 			err = fmt.Errorf("running down command: %w", err)
 			s.logger.Error(err.Error())
@@ -72,23 +73,24 @@ func (s *Service) cleanup() (err error) {
 	}
 
 	redirectionWasEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
-	for _, port := range s.ports {
-		err = s.portAllower.RemoveAllowedPort(context.Background(), port)
+	for internalPort, port := range s.internalToExternalPorts {
+		err = s.portAllower.RemoveAllowedPort(context.Background(), internalPort)
 		if err != nil {
 			return fmt.Errorf("blocking previous port in firewall: %w", err)
 		}
 
-		if redirectionWasEnabled {
+		// A redirection is also set automatically if the internal and external ports differ.
+		if redirectionWasEnabled || internalPort != port {
 			ctx := context.Background()
 			const listeningPort = 0 // 0 to clear the redirection
-			err = s.portAllower.RedirectPort(ctx, s.settings.Interface, port, listeningPort)
+			err = s.portAllower.RedirectPort(ctx, s.settings.Interface, internalPort, listeningPort)
 			if err != nil {
 				return fmt.Errorf("removing previous port redirection in firewall: %w", err)
 			}
 		}
 	}
 
-	s.ports = nil
+	s.internalToExternalPorts = nil
 
 	err = s.writePortForwardedFile(nil)
 	if err != nil {
