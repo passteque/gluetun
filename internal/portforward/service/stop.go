@@ -72,16 +72,18 @@ func (s *Service) cleanup() (err error) {
 	}
 
 	redirectionWasEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
-	for _, port := range s.ports {
-		err = s.portAllower.RemoveAllowedPort(context.Background(), port)
+	for i, port := range s.ports {
+		internalPort := s.internalPorts[i]
+		err = s.portAllower.RemoveAllowedPort(context.Background(), internalPort)
 		if err != nil {
 			return fmt.Errorf("blocking previous port in firewall: %w", err)
 		}
 
-		if redirectionWasEnabled {
+		// A redirection is also set automatically if the internal and external ports differ.
+		if redirectionWasEnabled || internalPort != port {
 			ctx := context.Background()
 			const listeningPort = 0 // 0 to clear the redirection
-			err = s.portAllower.RedirectPort(ctx, s.settings.Interface, port, listeningPort)
+			err = s.portAllower.RedirectPort(ctx, s.settings.Interface, internalPort, listeningPort)
 			if err != nil {
 				return fmt.Errorf("removing previous port redirection in firewall: %w", err)
 			}
@@ -89,6 +91,7 @@ func (s *Service) cleanup() (err error) {
 	}
 
 	s.ports = nil
+	s.internalPorts = nil
 
 	err = s.writePortForwardedFile(nil)
 	if err != nil {

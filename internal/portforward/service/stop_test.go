@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -85,6 +86,7 @@ func Test_Service_Stop(t *testing.T) {
 			srv := New(settings, nil, nil, portAllower, logger, nil,
 				os.Getuid(), os.Getgid())
 			srv.ports = testCase.ports
+			srv.internalPorts = testCase.ports // symmetric port mappings
 			keepPortDoneCh := simulateKeepPortGoroutine(srv,
 				testCase.keepPortRunning, testCase.keepPortCrashed)
 
@@ -145,4 +147,42 @@ func simulateKeepPortGoroutine(srv *Service, running, crashed bool) (doneCh chan
 		<-keepPortCtx.Done()
 	}()
 	return doneCh
+}
+
+// Test_Service_Stop_nonSymmetricPorts checks Stop removes the firewall rules
+// set on the internal ports, which differ from the external ports for the
+// extra ports ProtonVPN forwards.
+func Test_Service_Stop_nonSymmetricPorts(t *testing.T) {
+	t.Parallel()
+
+	ctrl := gomock.NewController(t)
+	ctx := t.Context()
+	portFilePath := filepath.Join(t.TempDir(), "forwarded_port")
+
+	logger := NewMockLogger(ctrl)
+	logger.EXPECT().Info(gomock.Any()).AnyTimes()
+
+	portAllower := NewMockPortAllower(ctrl)
+	gomock.InOrder(
+		portAllower.EXPECT().SetAllowedPort(ctx, uint16(56789), "tun0").Return(nil),
+		portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(56789), uint16(40000)).Return(nil),
+		portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(56789)).Return(nil),
+		portAllower.EXPECT().RedirectPort(context.Background(), "tun0", uint16(56789), uint16(0)).Return(nil),
+	)
+
+	settings := Settings{
+		Enabled:        new(true),
+		Filepath:       portFilePath,
+		Interface:      "tun0",
+		ListeningPorts: []uint16{0}, // user redirection disabled
+	}
+	srv := New(settings, nil, nil, portAllower, logger, nil,
+		os.Getuid(), os.Getgid())
+
+	err := srv.onNewPorts(ctx, map[uint16]uint16{56789: 40000})
+	require.NoError(t, err)
+
+	err = srv.Stop()
+
+	assert.NoError(t, err)
 }

@@ -121,9 +121,11 @@ func (s *Service) onNewPorts(ctx context.Context, internalToExternalPorts map[ui
 		externalToInternalPorts[external] = internal
 	}
 	slices.Sort(externalPorts)
+	internalPorts := make([]uint16, len(externalPorts))
 	userRedirectionEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
 	for i, port := range externalPorts {
 		internalPort := externalToInternalPorts[port]
+		internalPorts[i] = internalPort
 		err = s.portAllower.SetAllowedPort(ctx, internalPort, s.settings.Interface)
 		if err != nil {
 			return fmt.Errorf("allowing port in firewall: %w", err)
@@ -155,6 +157,7 @@ func (s *Service) onNewPorts(ctx context.Context, internalToExternalPorts map[ui
 
 	s.ports = make([]uint16, len(internalToExternalPorts))
 	copy(s.ports, externalPorts)
+	s.internalPorts = internalPorts
 
 	if s.settings.UpCommand != "" {
 		logger := &loggerWithPrefix{
