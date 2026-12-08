@@ -16,6 +16,7 @@ type Settings struct {
 	DownCommand    string
 	Interface      string // needed for PIA, PrivateVPN and ProtonVPN, tun0 for example
 	ServerName     string // needed for PIA
+	Hostname       string // needed for PIA
 	CanPortForward bool   // needed for PIA
 	ListeningPort  uint16
 	Username       string // needed for PIA
@@ -30,6 +31,7 @@ func (s Settings) Copy() (copied Settings) {
 	copied.DownCommand = s.DownCommand
 	copied.Interface = s.Interface
 	copied.ServerName = s.ServerName
+	copied.Hostname = s.Hostname
 	copied.CanPortForward = s.CanPortForward
 	copied.ListeningPort = s.ListeningPort
 	copied.Username = s.Username
@@ -45,6 +47,7 @@ func (s *Settings) OverrideWith(update Settings) {
 	s.DownCommand = gosettings.OverrideWithComparable(s.DownCommand, update.DownCommand)
 	s.Interface = gosettings.OverrideWithComparable(s.Interface, update.Interface)
 	s.ServerName = gosettings.OverrideWithComparable(s.ServerName, update.ServerName)
+	s.Hostname = gosettings.OverrideWithComparable(s.Hostname, update.Hostname)
 	s.CanPortForward = gosettings.OverrideWithComparable(s.CanPortForward, update.CanPortForward)
 	s.ListeningPort = gosettings.OverrideWithComparable(s.ListeningPort, update.ListeningPort)
 	s.Username = gosettings.OverrideWithComparable(s.Username, update.Username)
@@ -54,6 +57,7 @@ func (s *Settings) OverrideWith(update Settings) {
 var (
 	ErrPortForwarderNotSet = errors.New("port forwarder not set")
 	ErrServerNameNotSet    = errors.New("server name not set")
+	ErrHostnameNotSet      = errors.New("hostname not set")
 	ErrUsernameNotSet      = errors.New("username not set")
 	ErrPasswordNotSet      = errors.New("password not set")
 	ErrFilepathNotSet      = errors.New("file path not set")
@@ -82,6 +86,8 @@ func (s *Settings) Validate(forStartup bool) (err error) {
 		switch {
 		case s.ServerName == "":
 			return fmt.Errorf("%w", ErrServerNameNotSet)
+		case s.Hostname == "":
+			return fmt.Errorf("%w", ErrHostnameNotSet)
 		case s.Username == "":
 			return fmt.Errorf("%w", ErrUsernameNotSet)
 		case s.Password == "":

@@ -31,6 +31,8 @@ func (p *Provider) PortForward(ctx context.Context,
 	switch {
 	case objects.ServerName == "":
 		panic("server name cannot be empty")
+	case objects.Hostname == "":
+		panic("hostname cannot be empty")
 	case !objects.Gateway.IsValid():
 		panic("gateway is not set")
 	case objects.Username == "":
@@ -40,13 +42,14 @@ func (p *Provider) PortForward(ctx context.Context,
 	}
 
 	serverName := objects.ServerName
+	hostname := objects.Hostname
 	logger := objects.Logger
 
 	if !objects.CanPortForward {
 		return nil, fmt.Errorf("%w: for server %s", ErrServerNameNotFound, serverName)
 	}
 
-	privateIPClient, err := newHTTPClient(serverName)
+	privateIPClient, err := newHTTPClient(serverName, hostname, objects.Client)
 	if err != nil {
 		return nil, fmt.Errorf("creating custom HTTP client: %w", err)
 	}
@@ -115,11 +118,15 @@ func (p *Provider) KeepPortForward(ctx context.Context,
 	switch {
 	case objects.ServerName == "":
 		panic("server name cannot be empty")
+	case objects.Hostname == "":
+		panic("hostname cannot be empty")
 	case !objects.Gateway.IsValid():
 		panic("gateway is not set")
 	}
 
-	privateIPClient, err := newHTTPClient(objects.ServerName)
+	serverName := objects.ServerName
+	hostname := objects.Hostname
+	privateIPClient, err := newHTTPClient(serverName, hostname, objects.Client)
 	if err != nil {
 		return fmt.Errorf("creating custom HTTP client: %w", err)
 	}

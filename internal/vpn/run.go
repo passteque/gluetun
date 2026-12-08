@@ -49,6 +49,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		tunnelUpData := tunnelUpData{
 			serverIP:       connection.IP,
 			serverName:     connection.ServerName,
+			hostname:       connection.Hostname,
 			canPortForward: connection.PortForward,
 			portForwarder:  portForwarder,
 			vpnIntf:        vpnInterface,

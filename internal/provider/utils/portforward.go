@@ -19,6 +19,8 @@ type PortForwardObjects struct {
 	Client *http.Client
 	// ServerName is used by Private Internet Access for port forwarding.
 	ServerName string
+	// Hostname is used by Private Internet Access for port forwarding TLS verification.
+	Hostname string
 	// CanPortForward is used by Private Internet Access for port forwarding.
 	CanPortForward bool
 	// Username is used by Private Internet Access for port forwarding.
