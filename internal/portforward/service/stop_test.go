@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -16,8 +15,8 @@ func Test_Service_Stop(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		ports          []uint16
-		listeningPorts []uint16
+		internalToExternalPorts map[uint16]uint16
+		listeningPorts          []uint16
 		// keepPortRunning is true if the keep port goroutine is expected
 		// to be running, i.e. keepPortCancel and keepPortDoneCh are set.
 		keepPortRunning bool
@@ -26,6 +25,9 @@ func Test_Service_Stop(t *testing.T) {
 		keepPortCrashed bool
 		// expectedFileContent is the port file content expected after Stop.
 		expectedFileContent string
+		// expectPortCalls sets the port allower calls expected
+		// from onNewPorts, using ctx, and from Stop.
+		expectPortCalls func(ctx context.Context, portAllower *MockPortAllower)
 	}{
 		"already stopped": {
 			expectedFileContent: "1234",
@@ -36,17 +38,43 @@ func Test_Service_Stop(t *testing.T) {
 		// without internal port forwarding code support, then Stop
 		// panicked on the nil keep port cancel function.
 		"ports set without keep port goroutine": {
-			ports:               []uint16{5914},
-			expectedFileContent: "",
+			internalToExternalPorts: map[uint16]uint16{5914: 5914},
+			expectedFileContent:     "",
+			expectPortCalls: func(ctx context.Context, portAllower *MockPortAllower) {
+				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
+			},
 		},
 		"multiple ports set without keep port goroutine": {
-			ports:               []uint16{5914, 5915},
-			expectedFileContent: "",
+			internalToExternalPorts: map[uint16]uint16{5914: 5914, 5915: 5915},
+			expectedFileContent:     "",
+			expectPortCalls: func(ctx context.Context, portAllower *MockPortAllower) {
+				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
+				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5915), "tun0").Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5915)).Return(nil)
+			},
 		},
 		"ports set with redirection and without keep port goroutine": {
-			ports:               []uint16{5914},
-			listeningPorts:      []uint16{6000},
-			expectedFileContent: "",
+			internalToExternalPorts: map[uint16]uint16{5914: 5914},
+			listeningPorts:          []uint16{6000},
+			expectedFileContent:     "",
+			expectPortCalls: func(ctx context.Context, portAllower *MockPortAllower) {
+				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
+				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(5914), uint16(6000)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
+				portAllower.EXPECT().RedirectPort(context.Background(), "tun0", uint16(5914), uint16(0)).Return(nil)
+			},
+		},
+		"internal port differs from forwarded port": {
+			internalToExternalPorts: map[uint16]uint16{56789: 40000},
+			expectedFileContent:     "",
+			expectPortCalls: func(ctx context.Context, portAllower *MockPortAllower) {
+				portAllower.EXPECT().SetAllowedPort(ctx, uint16(56789), "tun0").Return(nil)
+				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(56789), uint16(40000)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(56789)).Return(nil)
+				portAllower.EXPECT().RedirectPort(context.Background(), "tun0", uint16(56789), uint16(0)).Return(nil)
+			},
 		},
 		"keep port goroutine running": {
 			keepPortRunning:     true,
@@ -85,28 +113,23 @@ func Test_Service_Stop(t *testing.T) {
 			}
 			srv := New(settings, nil, nil, portAllower, logger, nil,
 				os.Getuid(), os.Getgid())
-			srv.ports = testCase.ports
-			srv.internalPorts = testCase.ports // symmetric port mappings
+			if testCase.expectPortCalls != nil {
+				testCase.expectPortCalls(t.Context(), portAllower)
+			}
+			if len(testCase.internalToExternalPorts) > 0 {
+				logger.EXPECT().Info(portPairsToString(testCase.internalToExternalPorts))
+				logger.EXPECT().Info("writing port file " + portFilePath)
+				err := srv.onNewPorts(t.Context(), testCase.internalToExternalPorts)
+				require.NoError(t, err)
+			}
 			keepPortDoneCh := simulateKeepPortGoroutine(srv,
 				testCase.keepPortRunning, testCase.keepPortCrashed)
 
-			cleanupExpected := len(testCase.ports) > 0 ||
+			cleanupExpected := len(testCase.internalToExternalPorts) > 0 ||
 				(testCase.keepPortRunning && !testCase.keepPortCrashed)
 			if cleanupExpected {
 				logger.EXPECT().Info("stopping").Times(1)
 				logger.EXPECT().Info("clearing port file " + portFilePath).Times(1)
-				for _, port := range testCase.ports {
-					portAllower.EXPECT().
-						RemoveAllowedPort(context.Background(), port).
-						Return(nil).Times(1)
-					redirectionExpected := !slices.Equal(listeningPorts, []uint16{0})
-					if redirectionExpected {
-						const destinationPort = uint16(0) // 0 to clear the redirection
-						portAllower.EXPECT().
-							RedirectPort(context.Background(), "tun0", port, destinationPort).
-							Return(nil).Times(1)
-					}
-				}
 			}
 
 			err := srv.Stop()
@@ -147,42 +170,4 @@ func simulateKeepPortGoroutine(srv *Service, running, crashed bool) (doneCh chan
 		<-keepPortCtx.Done()
 	}()
 	return doneCh
-}
-
-// Test_Service_Stop_nonSymmetricPorts checks Stop removes the firewall rules
-// set on the internal ports, which differ from the external ports for the
-// extra ports ProtonVPN forwards.
-func Test_Service_Stop_nonSymmetricPorts(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	ctx := t.Context()
-	portFilePath := filepath.Join(t.TempDir(), "forwarded_port")
-
-	logger := NewMockLogger(ctrl)
-	logger.EXPECT().Info(gomock.Any()).AnyTimes()
-
-	portAllower := NewMockPortAllower(ctrl)
-	gomock.InOrder(
-		portAllower.EXPECT().SetAllowedPort(ctx, uint16(56789), "tun0").Return(nil),
-		portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(56789), uint16(40000)).Return(nil),
-		portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(56789)).Return(nil),
-		portAllower.EXPECT().RedirectPort(context.Background(), "tun0", uint16(56789), uint16(0)).Return(nil),
-	)
-
-	settings := Settings{
-		Enabled:        new(true),
-		Filepath:       portFilePath,
-		Interface:      "tun0",
-		ListeningPorts: []uint16{0}, // user redirection disabled
-	}
-	srv := New(settings, nil, nil, portAllower, logger, nil,
-		os.Getuid(), os.Getgid())
-
-	err := srv.onNewPorts(ctx, map[uint16]uint16{56789: 40000})
-	require.NoError(t, err)
-
-	err = srv.Stop()
-
-	assert.NoError(t, err)
 }

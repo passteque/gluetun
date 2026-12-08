@@ -14,9 +14,9 @@ type Service struct {
 	// State
 	portMutex sync.RWMutex
 	ports     []uint16
-	// internalPorts are the ports the firewall rules are set on,
-	// where internalPorts[i] is mapped to the external port ports[i].
-	internalPorts []uint16
+	// internalToExternalPorts maps the ports the firewall rules are
+	// set on to the forwarded ports.
+	internalToExternalPorts map[uint16]uint16
 	// Fixed parameters
 	settings Settings
 	puid     int
