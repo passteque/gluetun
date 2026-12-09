@@ -15,7 +15,9 @@ import (
 // It first tries to get the next hop MTU using ICMP messages.
 // If that fails, it falls back to sending echo requests with
 // different packet sizes to find the maximum MTU.
-// The function returns [ErrMTUNotFound] if the MTU could not be determined.
+// The function returns [ErrMTUNotFound] if the MTU could not be determined,
+// [ErrOpenNotPermitted] if the raw socket cannot be opened, and
+// [ErrSendNotPermitted] if the kernel refused to send an ICMP message.
 func PathMTUDiscover(ctx context.Context, ip netip.Addr,
 	physicalLinkMTU uint32, timeout time.Duration, logger Logger,
 ) (mtu uint32, err error) {
