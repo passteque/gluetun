@@ -20,7 +20,7 @@ require (
 	github.com/qdm12/dns/v2 v2.0.0-rc9.0.20261204032636-68c7c3c59cdd
 	github.com/qdm12/gluetun-servers v0.5.0
 	github.com/qdm12/goservices v0.1.1-0.20251104135713-6bee97bd4978
-	github.com/qdm12/gosettings v0.4.4
+	github.com/qdm12/gosettings v0.5.0
 	github.com/qdm12/goshutdown v0.3.0
 	github.com/qdm12/gosplash v0.2.1-0.20260305164749-b713de4fee6c
 	github.com/qdm12/gotree v0.3.0
