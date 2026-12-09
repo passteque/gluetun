@@ -57,7 +57,8 @@ type transport struct {
 // [tls.Config.VerifyConnection]). It first tries serverName (e.g.
 // Server-12704-0a, signed by the PIA CA) and falls back on
 // [x509.HostnameError] to hostname (e.g. *.pvt.site, signed by a public CA
-// in rootCAs). If a gateway omits an intermediate CA certificate
+// in rootCAs). The hostname is empty with the custom provider, in which case
+// there is no fallback. If a gateway omits an intermediate CA certificate
 // ([x509.UnknownAuthorityError]), aiaClient is used to fetch the missing
 // intermediate(s) from the certificate's AIA CA Issuers URLs, verify the full
 // chain against rootCAs, and retry with a standard [http.Transport] whose
@@ -120,7 +121,8 @@ func (t *transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 
 	var hostnameErr x509.HostnameError
-	if errors.As(err, &hostnameErr) && activeTransport.TLSClientConfig.ServerName != t.hostname {
+	if errors.As(err, &hostnameErr) && t.hostname != "" &&
+		activeTransport.TLSClientConfig.ServerName != t.hostname {
 		hostnameTransport := newBaseTransport(t.rootCAs, t.hostname)
 		var retryErr error
 		response, retryErr = hostnameTransport.RoundTrip(request)
