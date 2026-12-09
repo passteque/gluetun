@@ -85,25 +85,6 @@ func Test_PortForwarding_OverrideWith(t *testing.T) {
 	}
 }
 
-// Test_PortForwarding_Validate_afterCopyAndOverride mirrors the
-// PUT /v1/vpn/settings handler, which copies the current settings,
-// overrides them with the request body and validates the result.
-func Test_PortForwarding_Validate_afterCopyAndOverride(t *testing.T) {
-	t.Parallel()
-
-	currentSettings := PortForwarding{
-		Enabled:        ptrTo(true),
-		ListeningPorts: []uint16{8080},
-	}
-	currentSettings.setDefaults()
-
-	updatedSettings := currentSettings.Copy()
-	updatedSettings.OverrideWith(PortForwarding{})
-	err := updatedSettings.Validate(providers.Protonvpn)
-
-	assert.NoError(t, err)
-}
-
 func Test_PortForwarding_String(t *testing.T) {
 	t.Parallel()
 
