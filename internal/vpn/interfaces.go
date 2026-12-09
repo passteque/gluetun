@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"os/exec"
 
@@ -25,6 +26,10 @@ type Firewall interface {
 type Routing interface {
 	VPNLocalGatewayIP(vpnInterface string) (gateway netip.Addr, err error)
 	VPNRoutes(vpnIntf string) (route []netlink.Route, err error)
+}
+
+type Dialer interface {
+	DialContext(ctx context.Context, network, address string) (conn net.Conn, err error)
 }
 
 type PortForward interface {

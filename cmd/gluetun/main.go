@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -445,7 +446,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// without the VPN tunnel, which is off by default.
 	restrictedNetClient := restrictednet.New(restrictednet.Settings{
 		DefaultInterface: defaultRoutes[0].NetInterface,
-		IPv6Supported:    new(ipv6Supported),
+		IPv6Supported:    new(ipv6SupportLevel == netlink.IPv6Internet),
 		Firewall:         firewallConf,
 		UpstreamResolvers: []dnsprovider.Provider{
 			dnsprovider.Cloudflare(), dnsprovider.Google(),
@@ -463,10 +464,11 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	boringPoll := boringpoll.New(httpClient, boringPollLogger, allSettings.BoringPoll)
 
 	vpnLogger := logger.New(log.SetComponent("vpn"))
-	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel, allSettings.Firewall.VPNInputPorts,
+	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel, allSettings.IPv6.CheckAddresses,
+		allSettings.Firewall.VPNInputPorts,
 		providers, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
 		ovpnConf, netLinker, firewallConf, routingConf, portForwardLooper, cmder, publicIPLooper,
-		dnsLooper, vpnLogger, httpClient, buildInfo, *allSettings.Version.Enabled)
+		dnsLooper, vpnLogger, httpClient, new(net.Dialer), buildInfo, *allSettings.Version.Enabled)
 	vpnHandler, vpnCtx, vpnDone := goshutdown.NewGoRoutineHandler(
 		"vpn", goroutine.OptionTimeout(time.Second),
 	)

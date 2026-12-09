@@ -2,6 +2,7 @@ package vpn
 
 import (
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -22,10 +23,11 @@ type Loop struct {
 	healthChecker  HealthChecker
 	healthServer   HealthServer
 	// Fixed parameters
-	buildInfo        models.BuildInformation
-	versionInfo      bool
-	ipv6SupportLevel netlink.IPv6SupportLevel
-	vpnInputPorts    []uint16 // TODO make changeable through stateful firewall
+	buildInfo          models.BuildInformation
+	versionInfo        bool
+	ipv6SupportLevel   netlink.IPv6SupportLevel
+	ipv6CheckAddresses []netip.AddrPort
+	vpnInputPorts      []uint16 // TODO make changeable through stateful firewall
 	// Configurators
 	openvpnConf OpenVPN
 	netLinker   NetLinker
@@ -39,6 +41,7 @@ type Loop struct {
 	cmder  Cmder // for OpenVPN and up/down commands
 	logger log.LoggerInterface
 	client *http.Client
+	dialer Dialer
 	// Internal channels and values
 	stop        <-chan struct{}
 	stopped     chan<- struct{}
@@ -54,13 +57,14 @@ const (
 	defaultBackoffTime = 15 * time.Second
 )
 
-func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel, vpnInputPorts []uint16,
+func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel,
+	ipv6CheckAddresses []netip.AddrPort, vpnInputPorts []uint16,
 	providers Providers, storage Storage, boringPoll Service,
 	healthSettings settings.Health, healthChecker HealthChecker, healthServer HealthServer,
 	openvpnConf OpenVPN, netLinker NetLinker, fw Firewall, routing Routing,
 	portForward PortForward, cmder Cmder,
 	publicip PublicIPLoop, dnsLooper DNSLoop,
-	logger log.LoggerInterface, client *http.Client,
+	logger log.LoggerInterface, client *http.Client, dialer Dialer,
 	buildInfo models.BuildInformation, versionInfo bool,
 ) *Loop {
 	start := make(chan struct{})
@@ -77,34 +81,36 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 	close(healthDone)
 
 	return &Loop{
-		statusManager:    statusManager,
-		state:            state,
-		providers:        providers,
-		storage:          storage,
-		healthSettings:   healthSettings,
-		healthChecker:    healthChecker,
-		healthServer:     healthServer,
-		buildInfo:        buildInfo,
-		versionInfo:      versionInfo,
-		ipv6SupportLevel: ipv6SupportLevel,
-		vpnInputPorts:    vpnInputPorts,
-		boringPoll:       boringPoll,
-		openvpnConf:      openvpnConf,
-		netLinker:        netLinker,
-		fw:               fw,
-		routing:          routing,
-		portForward:      portForward,
-		publicip:         publicip,
-		dnsLooper:        dnsLooper,
-		cmder:            cmder,
-		logger:           logger,
-		client:           client,
-		start:            start,
-		running:          running,
-		stop:             stop,
-		stopped:          stopped,
-		userTrigger:      true,
-		healthDone:       healthDone,
-		backoffTime:      defaultBackoffTime,
+		statusManager:      statusManager,
+		state:              state,
+		providers:          providers,
+		storage:            storage,
+		healthSettings:     healthSettings,
+		healthChecker:      healthChecker,
+		healthServer:       healthServer,
+		buildInfo:          buildInfo,
+		versionInfo:        versionInfo,
+		ipv6SupportLevel:   ipv6SupportLevel,
+		ipv6CheckAddresses: ipv6CheckAddresses,
+		vpnInputPorts:      vpnInputPorts,
+		boringPoll:         boringPoll,
+		openvpnConf:        openvpnConf,
+		netLinker:          netLinker,
+		fw:                 fw,
+		routing:            routing,
+		portForward:        portForward,
+		publicip:           publicip,
+		dnsLooper:          dnsLooper,
+		cmder:              cmder,
+		logger:             logger,
+		client:             client,
+		dialer:             dialer,
+		start:              start,
+		running:            running,
+		stop:               stop,
+		stopped:            stopped,
+		userTrigger:        true,
+		healthDone:         healthDone,
+		backoffTime:        defaultBackoffTime,
 	}
 }
