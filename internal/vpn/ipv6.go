@@ -111,30 +111,21 @@ func (l *Loop) tunnelRoutesIPv6(ctx context.Context) (routed bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// There is one answer per check address and all answers are collected,
+	// so a send on the unbuffered channel never blocks.
 	routables := make(chan bool)
 	for _, checkAddress := range l.ipv6CheckAddresses {
 		go func() {
-			routable := l.dialIPv6Target(ctx, checkAddress)
-			select {
-			case routables <- routable:
-			case <-ctx.Done():
-				// The reader stopped waiting, on a routable answer or on the
-				// timeout, so the answer is not wanted anymore.
-			}
+			routables <- l.dialIPv6Target(ctx, checkAddress)
 		}()
 	}
 
-	// The tunnel is only black holed when a dial proves it does not route IPv6,
-	// which cannot happen without any IPv6 check address set.
-	routed = len(l.ipv6CheckAddresses) == 0
 	for range l.ipv6CheckAddresses {
-		select {
-		case routable := <-routables:
-			if routable {
-				return true
-			}
-		case <-ctx.Done():
-			return routed
+		if routable := <-routables; routable {
+			routed = true
+			// Stop the other dial operations, their answers being collected
+			// and discarded.
+			cancel()
 		}
 	}
 	return routed
@@ -157,19 +148,6 @@ func (l *Loop) dialIPv6Target(ctx context.Context, target netip.AddrPort) (routa
 			target.String() + ": " + err.Error())
 	}
 	return true
-}
-
-// onlyIPv6Addresses returns the addresses having an IPv6 address,
-// which are the only usable ones to verify IPv6 is routed.
-func onlyIPv6Addresses(addresses []netip.AddrPort) (ipv6Addresses []netip.AddrPort) {
-	ipv6Addresses = make([]netip.AddrPort, 0, len(addresses))
-	for _, address := range addresses {
-		if !address.Addr().Is6() {
-			continue
-		}
-		ipv6Addresses = append(ipv6Addresses, address)
-	}
-	return ipv6Addresses
 }
 
 // isIPv6DefaultRoute reports whether the route matches every IPv6 address,

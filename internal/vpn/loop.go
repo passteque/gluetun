@@ -92,7 +92,7 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 		buildInfo:          buildInfo,
 		versionInfo:        versionInfo,
 		ipv6SupportLevel:   ipv6SupportLevel,
-		ipv6CheckAddresses: onlyIPv6Addresses(ipv6CheckAddresses),
+		ipv6CheckAddresses: ipv6CheckAddresses,
 		vpnInputPorts:      vpnInputPorts,
 		boringPoll:         boringPoll,
 		openvpnConf:        openvpnConf,
