@@ -11,7 +11,7 @@ import (
 type IPv6SupportLevel uint8
 
 const (
-	IPv6Unsupported = iota
+	IPv6Unsupported IPv6SupportLevel = iota
 	// IPv6Supported indicates the host supports IPv6 but has no access to the
 	// Internet via IPv6. It is true if one IPv6 route is found and no default
 	// IPv6 route is found.
