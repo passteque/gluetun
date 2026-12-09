@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"syscall"
 	"time"
@@ -11,10 +12,6 @@ import (
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/netlink"
 )
-
-// ipv6ProbeTimeout is how long a TCP connection to an IPv6 check address
-// through the tunnel has to succeed or fail.
-const ipv6ProbeTimeout = 3 * time.Second
 
 // verifyIPv6ThroughTunnel reports whether IPv6 is used and usable on the tunnel.
 //
@@ -37,8 +34,7 @@ func (l *Loop) verifyIPv6ThroughTunnel(ctx context.Context, tunnelInterface stri
 	ipv6Used = l.isIPv6Used(vpnSettings)
 	if !ipv6Used {
 		return false
-	}
-	if l.ipv6SupportLevel != netlink.IPv6Supported {
+	} else if l.ipv6SupportLevel != netlink.IPv6Supported {
 		// Either IPv6 internet was verified before the tunnel started, or the
 		// routes of the tunnel are not managed by gluetun.
 		return true
@@ -47,61 +43,61 @@ func (l *Loop) verifyIPv6ThroughTunnel(ctx context.Context, tunnelInterface stri
 	case vpn.Wireguard, vpn.AmneziaWg:
 	default:
 		// OpenVPN takes its IPv6 address and routes from the configuration pushed
-		// by the server, in the main routing table.
+		// by the server, in the main routing table: there is no default IPv6
+		// route of the tunnel to verify, and [isIPv6Used] checked the address
+		// of the link.
 		return true
 	}
 
 	link, err := l.netLinker.LinkByName(tunnelInterface)
 	if err != nil {
 		l.logger.Debug("cannot get tunnel link by name " + tunnelInterface + ": " + err.Error())
-		return true
+		return false
 	}
-	tunnelRoute, found := l.tunnelIPv6DefaultRoute(link.Index)
+	tunnelRoute, found, err := l.tunnelIPv6DefaultRoute(link.Index)
+	if err != nil {
+		l.logger.Warn("getting the default IPv6 route of tunnel " +
+			tunnelInterface + ": " + err.Error())
+		return false
+	}
 	if !found {
 		// The tunnel does not route IPv6 traffic, which cannot hang because of it.
-		return true
+		return false
 	}
 
 	if l.tunnelRoutesIPv6(ctx) {
 		return true
 	}
 
-	err = l.blackholeIPv6Route(tunnelRoute)
+	err = l.blackholeRoute(tunnelRoute)
 	if err != nil {
 		l.logger.Warn("blackholing the default IPv6 route of tunnel " +
 			tunnelInterface + ": " + err.Error())
-		return true
 	}
 	l.logger.Warnf("no IPv6 check address could be reached through tunnel %s: "+
 		"assuming the VPN provider does not route IPv6 and making IPv6 connections "+
-		"fail fast instead of hanging. If this is wrong, set IPV6_CHECK_ADDRESSES to "+
-		"an IPv6 address reachable through the tunnel.", tunnelInterface)
+		"fail fast instead of hanging.", tunnelInterface)
 	return false
 }
 
-// tunnelIPv6DefaultRoute returns the default IPv6 route of the tunnel having
-// the given link index, if there is one.
-func (l *Loop) tunnelIPv6DefaultRoute(tunnelIndex uint32) (tunnelRoute netlink.Route, found bool) {
+func (l *Loop) tunnelIPv6DefaultRoute(tunnelIndex uint32) (
+	tunnelRoute netlink.Route, found bool, err error,
+) {
 	routes, err := l.netLinker.RouteList(netlink.FamilyV6)
 	if err != nil {
-		l.logger.Debug("cannot list IPv6 routes: " + err.Error())
-		return netlink.Route{}, false
+		return netlink.Route{}, false, fmt.Errorf("listing IPv6 routes: %w", err)
 	}
 	for _, route := range routes {
-		if route.LinkIndex != tunnelIndex {
-			continue
+		if route.LinkIndex == tunnelIndex && isIPv6DefaultRoute(route) {
+			return route, true, nil
 		}
-		if !isIPv6DefaultRoute(route) {
-			continue
-		}
-		return route, true
 	}
-	return netlink.Route{}, false
+	return netlink.Route{}, false, nil
 }
 
-// blackholeIPv6Route replaces a route with an unreachable one, so connections
+// blackholeRoute replaces a route with an unreachable one, so connections
 // matching it fail with a host unreachable error instead of hanging.
-func (l *Loop) blackholeIPv6Route(route netlink.Route) error {
+func (l *Loop) blackholeRoute(route netlink.Route) error {
 	route.Type = netlink.RouteTypeUnreachable
 	route.Scope = netlink.ScopeNowhere
 	route.Gw = netip.Addr{}
@@ -109,42 +105,43 @@ func (l *Loop) blackholeIPv6Route(route netlink.Route) error {
 }
 
 // tunnelRoutesIPv6 dials the IPv6 check addresses and reports whether any of
-// them answers, meaning IPv6 traffic is routed. Note a provider can intercept
-// DNS queries, so the plain HTTPS port of each check address is dialed too.
+// them answers, meaning IPv6 traffic is routed through the tunnel.
 func (l *Loop) tunnelRoutesIPv6(ctx context.Context) (routed bool) {
-	targets := ipv6ProbeAddresses(l.ipv6CheckAddresses)
-	if len(targets) == 0 {
-		l.logger.Debug("cannot verify IPv6 through the tunnel: no IPv6 check address is set")
-		return true
-	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, ipv6ProbeTimeout)
+	const timeout = 3 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// Buffered with the number of senders so a send never blocks: the reader
-	// returns as soon as a target answers, before the other dials finish.
-	routables := make(chan bool, len(targets))
-	for _, target := range targets {
+	routables := make(chan bool)
+	for _, checkAddress := range l.ipv6CheckAddresses {
 		go func() {
-			routables <- l.dialIPv6Target(probeCtx, target)
+			routable := l.dialIPv6Target(ctx, checkAddress)
+			select {
+			case routables <- routable:
+			case <-ctx.Done():
+				// The reader stopped waiting, on a routable answer or on the
+				// timeout, so the answer is not wanted anymore.
+			}
 		}()
 	}
 
-	for range targets {
+	// The tunnel is only black holed when a dial proves it does not route IPv6,
+	// which cannot happen without any IPv6 check address set.
+	routed = len(l.ipv6CheckAddresses) == 0
+	for range l.ipv6CheckAddresses {
 		select {
 		case routable := <-routables:
 			if routable {
 				return true
 			}
-		case <-probeCtx.Done():
-			return false
+		case <-ctx.Done():
+			return routed
 		}
 	}
-	return false
+	return routed
 }
 
-// dialIPv6Target reports whether a TCP connection to the target can be stablished,
-// or refused by the target, both proving the target is routed.
+// dialIPv6Target reports whether a TCP connection to the target can be
+// established, or refused by the target, both proving the target is routed.
 func (l *Loop) dialIPv6Target(ctx context.Context, target netip.AddrPort) (routable bool) {
 	conn, err := l.dialer.DialContext(ctx, "tcp", target.String())
 	if err != nil {
@@ -154,33 +151,25 @@ func (l *Loop) dialIPv6Target(ctx context.Context, target netip.AddrPort) (routa
 		l.logger.Debug("dialing IPv6 check address " + target.String() + ": " + err.Error())
 		return false
 	}
-	closeErr := conn.Close()
-	if closeErr != nil {
+	err = conn.Close()
+	if err != nil {
 		l.logger.Debug("closing connection to IPv6 check address " +
-			target.String() + ": " + closeErr.Error())
+			target.String() + ": " + err.Error())
 	}
 	return true
 }
 
-// ipv6ProbeAddresses returns the addresses to dial to verify IPv6 is routed,
-// which is each IPv6 check address and the HTTPS port of it.
-func ipv6ProbeAddresses(checkAddresses []netip.AddrPort) (targets []netip.AddrPort) {
-	const (
-		httpsPort = 443
-		// A check address can be dialed twice, on its port and the HTTPS port.
-		maxTargetsPerCheckAddress = 2
-	)
-	targets = make([]netip.AddrPort, 0, maxTargetsPerCheckAddress*len(checkAddresses))
-	for _, checkAddress := range checkAddresses {
-		if !checkAddress.Addr().Is6() {
+// onlyIPv6Addresses returns the addresses having an IPv6 address,
+// which are the only usable ones to verify IPv6 is routed.
+func onlyIPv6Addresses(addresses []netip.AddrPort) (ipv6Addresses []netip.AddrPort) {
+	ipv6Addresses = make([]netip.AddrPort, 0, len(addresses))
+	for _, address := range addresses {
+		if !address.Addr().Is6() {
 			continue
 		}
-		targets = append(targets, checkAddress)
-		if checkAddress.Port() != httpsPort {
-			targets = append(targets, netip.AddrPortFrom(checkAddress.Addr(), httpsPort))
-		}
+		ipv6Addresses = append(ipv6Addresses, address)
 	}
-	return targets
+	return ipv6Addresses
 }
 
 // isIPv6DefaultRoute reports whether the route matches every IPv6 address,
@@ -189,7 +178,7 @@ func isIPv6DefaultRoute(route netlink.Route) bool {
 	if !route.Dst.IsValid() {
 		return true
 	}
-	return route.Dst.Bits() == 0 && !route.Dst.Addr().Is4()
+	return route.Dst.Bits() == 0
 }
 
 func (l *Loop) isIPv6Used(settings settings.VPN) bool {

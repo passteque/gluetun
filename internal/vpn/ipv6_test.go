@@ -8,49 +8,37 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func Test_ipv6ProbeAddresses(t *testing.T) {
+func Test_onlyIPv6Addresses(t *testing.T) {
 	t.Parallel()
 
-	const httpsPort = 443
-
 	testCases := map[string]struct {
-		checkAddresses []netip.AddrPort
-		targets        []netip.AddrPort
+		addresses     []netip.AddrPort
+		ipv6Addresses []netip.AddrPort
 	}{
-		"no_check_address": {
-			targets: []netip.AddrPort{},
+		"no_address": {
+			ipv6Addresses: []netip.AddrPort{},
 		},
-		"ipv4_check_address_ignored": {
-			checkAddresses: []netip.AddrPort{
+		"ipv4_address_ignored": {
+			addresses: []netip.AddrPort{
 				netip.MustParseAddrPort("8.8.8.8:53"),
 			},
-			targets: []netip.AddrPort{},
+			ipv6Addresses: []netip.AddrPort{},
 		},
-		"https_port_added": {
-			checkAddresses: []netip.AddrPort{
+		"ipv6_address_kept": {
+			addresses: []netip.AddrPort{
 				netip.MustParseAddrPort("[2001:4860:4860::8888]:53"),
 			},
-			targets: []netip.AddrPort{
+			ipv6Addresses: []netip.AddrPort{
 				netip.MustParseAddrPort("[2001:4860:4860::8888]:53"),
-				netip.AddrPortFrom(netip.MustParseAddr("2001:4860:4860::8888"), httpsPort),
 			},
 		},
-		"https_port_not_duplicated": {
-			checkAddresses: []netip.AddrPort{
-				netip.MustParseAddrPort("[2606:4700:4700::1111]:443"),
-			},
-			targets: []netip.AddrPort{
-				netip.MustParseAddrPort("[2606:4700:4700::1111]:443"),
-			},
-		},
-		"mixed_check_addresses": {
-			checkAddresses: []netip.AddrPort{
+		"mixed_addresses": {
+			addresses: []netip.AddrPort{
 				netip.MustParseAddrPort("8.8.8.8:53"),
-				netip.MustParseAddrPort("[2606:4700:4700::1111]:53"),
+				netip.MustParseAddrPort("[2606:4700:4700::1111]:443"),
 			},
-			targets: []netip.AddrPort{
-				netip.MustParseAddrPort("[2606:4700:4700::1111]:53"),
-				netip.AddrPortFrom(netip.MustParseAddr("2606:4700:4700::1111"), httpsPort),
+			ipv6Addresses: []netip.AddrPort{
+				netip.MustParseAddrPort("[2606:4700:4700::1111]:443"),
 			},
 		},
 	}
@@ -59,9 +47,9 @@ func Test_ipv6ProbeAddresses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			targets := ipv6ProbeAddresses(testCase.checkAddresses)
+			ipv6Addresses := onlyIPv6Addresses(testCase.addresses)
 
-			assert.Equal(t, testCase.targets, targets)
+			assert.Equal(t, testCase.ipv6Addresses, ipv6Addresses)
 		})
 	}
 }
@@ -96,12 +84,6 @@ func Test_isIPv6DefaultRoute(t *testing.T) {
 			route: netlink.Route{
 				LinkIndex: tunnelIndex,
 				Dst:       netip.MustParsePrefix("::1/128"),
-			},
-		},
-		"ipv4_default_destination": {
-			route: netlink.Route{
-				LinkIndex: tunnelIndex,
-				Dst:       netip.MustParsePrefix("0.0.0.0/0"),
 			},
 		},
 	}

@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"net"
 	"net/http"
 	"net/netip"
 	"time"
@@ -64,7 +65,7 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 	openvpnConf OpenVPN, netLinker NetLinker, fw Firewall, routing Routing,
 	portForward PortForward, cmder Cmder,
 	publicip PublicIPLoop, dnsLooper DNSLoop,
-	logger log.LoggerInterface, client *http.Client, dialer Dialer,
+	logger log.LoggerInterface, client *http.Client,
 	buildInfo models.BuildInformation, versionInfo bool,
 ) *Loop {
 	start := make(chan struct{})
@@ -91,7 +92,7 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 		buildInfo:          buildInfo,
 		versionInfo:        versionInfo,
 		ipv6SupportLevel:   ipv6SupportLevel,
-		ipv6CheckAddresses: ipv6CheckAddresses,
+		ipv6CheckAddresses: onlyIPv6Addresses(ipv6CheckAddresses),
 		vpnInputPorts:      vpnInputPorts,
 		boringPoll:         boringPoll,
 		openvpnConf:        openvpnConf,
@@ -104,7 +105,7 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 		cmder:              cmder,
 		logger:             logger,
 		client:             client,
-		dialer:             dialer,
+		dialer:             new(net.Dialer),
 		start:              start,
 		running:            running,
 		stop:               stop,

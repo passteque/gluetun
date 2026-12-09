@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newTestLink creates a bridge interface, used as a stand for a tunnel, and
-// deletes it when the test ends.
+// newTestLink creates a bridge interface, used as a stand for a tunnel,
+// and deletes it when the test ends.
 func newTestLink(t *testing.T, netlinker *netlink.NetLink, suffix string) (linkIndex uint32) {
 	t.Helper()
 
@@ -30,8 +30,8 @@ func newTestLink(t *testing.T, netlinker *netlink.NetLink, suffix string) (linkI
 	linkIndex, err := netlinker.LinkAdd(link)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		err := netlinker.LinkDel(linkIndex)
-		assert.NoError(t, err)
+		// The link can have been deleted by the test itself.
+		_ = netlinker.LinkDel(linkIndex)
 	})
 	// A route cannot be added through a link that is down.
 	err = netlinker.LinkSetUp(linkIndex)
@@ -64,7 +64,8 @@ func Test_tunnelIPv6DefaultRoute_Integration(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	route, found := loop.tunnelIPv6DefaultRoute(linkIndex)
+	route, found, err := loop.tunnelIPv6DefaultRoute(linkIndex)
+	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, linkIndex, route.LinkIndex)
 	assert.Equal(t, uint32(routeTable), route.Table)
@@ -72,12 +73,13 @@ func Test_tunnelIPv6DefaultRoute_Integration(t *testing.T) {
 
 	// Note the index of another link cannot be used here: the tests run in
 	// parallel and another one may have a default IPv6 route on it.
-	route, found = loop.tunnelIPv6DefaultRoute(math.MaxUint32)
+	route, found, err = loop.tunnelIPv6DefaultRoute(math.MaxUint32)
+	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Equal(t, netlink.Route{}, route)
 }
 
-func Test_blackholeIPv6Route_Integration(t *testing.T) {
+func Test_blackholeRoute_Integration(t *testing.T) {
 	t.Parallel()
 
 	testcapabilities.SkipWithoutNetAdmin(t)
@@ -92,15 +94,12 @@ func Test_blackholeIPv6Route_Integration(t *testing.T) {
 	tunnelRoute := defaultRoute(linkIndex, routeTable)
 	err := netlinker.RouteReplace(tunnelRoute)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		err := netlinker.RouteDel(tunnelRoute)
-		assert.NoError(t, err)
-	})
 
-	route, found := loop.tunnelIPv6DefaultRoute(linkIndex)
+	route, found, err := loop.tunnelIPv6DefaultRoute(linkIndex)
+	require.NoError(t, err)
 	require.True(t, found)
 
-	err = loop.blackholeIPv6Route(route)
+	err = loop.blackholeRoute(route)
 	require.NoError(t, err)
 
 	routes, err := netlinker.RouteList(netlink.FamilyV6)
@@ -109,13 +108,51 @@ func Test_blackholeIPv6Route_Integration(t *testing.T) {
 	require.True(t, found, "the black holed route must still be listed")
 	assert.Equal(t, uint8(netlink.RouteTypeUnreachable), blackholed.Type)
 
-	// The routes of a tunnel are added with a replace by [wireguard.AddRoutes]:
-	// an unreachable route is not removed when the link of the tunnel is deleted,
-	// and adding the route of a new tunnel would fail with a file exists error.
-	err = netlinker.RouteAdd(tunnelRoute)
-	require.Error(t, err)
+	// Note the black holed route cannot be deleted with the original route value,
+	// the kernel matching the type and scope of the route to delete.
+	// Here the route is replaced to restore it, and it is removed with the link.
 	err = netlinker.RouteReplace(tunnelRoute)
 	require.NoError(t, err)
+}
+
+// Test_blackholeRoute_linkDeletion_Integration tests the interaction between
+// [blackholeRoute] and [wireguard.AddRoutes], which has to replace the routes
+// of a tunnel instead of adding them.
+func Test_blackholeRoute_linkDeletion_Integration(t *testing.T) {
+	t.Parallel()
+
+	testcapabilities.SkipWithoutNetAdmin(t)
+
+	logger := log.New(log.SetWriters(io.Discard))
+	netlinker := netlink.New(logger)
+	loop := &Loop{netLinker: netlinker, logger: logger}
+
+	const routeTable = 12347
+	linkIndex := newTestLink(t, netlinker, "c")
+
+	tunnelRoute := defaultRoute(linkIndex, routeTable)
+	err := netlinker.RouteReplace(tunnelRoute)
+	require.NoError(t, err)
+	route, found, err := loop.tunnelIPv6DefaultRoute(linkIndex)
+	require.NoError(t, err)
+	require.True(t, found)
+	err = loop.blackholeRoute(route)
+	require.NoError(t, err)
+
+	// Note the black holed route is not removed with the link of the tunnel.
+	err = netlinker.LinkDel(linkIndex)
+	require.NoError(t, err)
+
+	newLinkIndex := newTestLink(t, netlinker, "d")
+	newTunnelRoute := defaultRoute(newLinkIndex, routeTable)
+	err = netlinker.RouteAdd(newTunnelRoute)
+	require.Error(t, err, "the black holed route of the previous tunnel must collide")
+
+	err = netlinker.RouteReplace(newTunnelRoute)
+	require.NoError(t, err)
+	_, found, err = loop.tunnelIPv6DefaultRoute(newLinkIndex)
+	require.NoError(t, err)
+	assert.True(t, found, "the new tunnel must route IPv6 traffic again")
 }
 
 func defaultRoute(linkIndex, table uint32) netlink.Route {
