@@ -42,7 +42,8 @@ type Providers interface {
 }
 
 type Provider interface {
-	GetConnection(selection settings.ServerSelection, ipv6Supported bool) (connection models.Connection, err error)
+	GetConnection(ctx context.Context, selection settings.ServerSelection,
+		ipv6Supported bool) (connection models.Connection, err error)
 	OpenVPNConfig(connection models.Connection, settings settings.OpenVPN, ipv6Supported bool) (lines []string)
 	Name() string
 }

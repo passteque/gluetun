@@ -6,6 +6,7 @@ import (
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/qdm12/gluetun/internal/constants"
+	"github.com/qdm12/gluetun/internal/constants/openvpn"
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -51,6 +52,8 @@ func Test_modifyConfig(t *testing.T) {
 				Protocol: constants.UDP,
 			},
 			ipv6Supported: false,
+			// OpenVPN 2.7 always persists keys and warns --persist-key is ignored,
+			// so it is not added to the configuration (see the openvpn_2.5 case).
 			modified: []string{
 				"up bla",
 				"keep me here",
@@ -71,6 +74,35 @@ func Test_modifyConfig(t *testing.T) {
 				"mssfix 1000",
 				"pull-filter ignore \"route-ipv6\"",
 				"pull-filter ignore \"ifconfig-ipv6\"",
+				"user procuser",
+				"persist-tun",
+				"",
+			},
+		},
+		"openvpn_2.5": {
+			lines: []string{"keep me here"},
+			settings: settings.OpenVPN{
+				Version:     openvpn.Openvpn25,
+				ProcessUser: "procuser",
+			}.WithDefaults(providers.Custom),
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1194,
+				Protocol: constants.UDP,
+			},
+			ipv6Supported: true,
+			modified: []string{
+				"keep me here",
+				"proto udp",
+				"remote 1.2.3.4 1194",
+				"dev tun0",
+				"mute-replay-warnings",
+				"auth-nocache",
+				"pull-filter ignore \"auth-token\"",
+				"auth-retry nointeract",
+				"suppress-timestamps",
+				"hand-window 20",
+				"verb 1",
 				"user procuser",
 				"persist-tun",
 				"persist-key",

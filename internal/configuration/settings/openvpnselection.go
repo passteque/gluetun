@@ -8,7 +8,6 @@ import (
 	"github.com/qdm12/gluetun/internal/configuration/settings/helpers"
 	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/providers"
-	"github.com/qdm12/gluetun/internal/provider/privateinternetaccess/presets"
 	"github.com/qdm12/gosettings"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/validate"
@@ -35,10 +34,6 @@ type OpenVPNSelection struct {
 	// It can be set to 0 to indicate no custom port should
 	// be used. It cannot be nil in the internal state.
 	CustomPort *uint16 `json:"custom_port"`
-	// PIAEncPreset is the encryption preset for
-	// Private Internet Access. It can be set to an
-	// empty string for other providers.
-	PIAEncPreset *string `json:"pia_encryption_preset"`
 }
 
 func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
@@ -56,7 +51,8 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 	}
 
 	// Validate TCP
-	if o.Protocol == constants.TCP && helpers.IsOneOf(vpnProvider,
+	if o.Protocol == constants.TCP && helpers.IsOneOf(
+		vpnProvider,
 		providers.Giganews,
 		providers.Ipvanish,
 		providers.Vyprvpn,
@@ -69,11 +65,10 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 		switch vpnProvider {
 		// no restriction on port
 		case providers.Custom, providers.Cyberghost, providers.HideMyAss,
-			providers.Privatevpn, providers.Torguard:
+			providers.Privatevpn, providers.Purevpn, providers.Torguard:
 		// no custom port allowed
 		case providers.Expressvpn, providers.Fastestvpn,
 			providers.Giganews, providers.Ipvanish,
-			providers.Nordvpn, providers.Purevpn,
 			providers.Surfshark, providers.VPNSecure,
 			providers.VPNUnlimited, providers.Vyprvpn:
 			return fmt.Errorf("custom endpoint port is not allowed: for VPN service provider %s", vpnProvider)
@@ -92,12 +87,20 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 			case providers.Mullvad:
 				allowedTCP = []uint16{80, 443, 1401}
 				allowedUDP = []uint16{53, 1194, 1195, 1196, 1197, 1300, 1301, 1302, 1303, 1400}
+			case providers.Nordvpn:
+				// Servers are being converted one at a time, the newest ones serving
+				// tcp 80 and udp 53, the previous generation tcp 443 and udp 1194,
+				// and the legacy server archives also exposing 1231 and 1234.
+				allowedTCP = []uint16{80, 443, 1231, 1234}
+				allowedUDP = []uint16{53, 1194, 1231, 1234}
 			case providers.Privado:
 				allowedTCP = []uint16{443, 1194, 8080, 8443}
 				allowedUDP = []uint16{443, 1194, 8080, 8443}
 			case providers.PrivateInternetAccess:
-				allowedTCP = []uint16{80, 110, 443, 501, 502, 8443}
-				allowedUDP = []uint16{53, 1194, 1197, 1198, 8080, 9201}
+				// Ports of the groups served by their API, plus legacy ports of the
+				// retired *.privacy.network estate, for servers data not updated yet.
+				allowedTCP = []uint16{80, 110, 443, 501, 502, 853, 8443}
+				allowedUDP = []uint16{53, 123, 853, 1194, 1197, 1198, 8080, 9201}
 			case providers.Protonvpn:
 				allowedTCP = []uint16{443, 5995, 8443}
 				allowedUDP = []uint16{80, 443, 1194, 4569, 5060, 51820}
@@ -122,27 +125,15 @@ func (o OpenVPNSelection) validate(vpnProvider string) (err error) {
 		}
 	}
 
-	// Validate EncPreset
-	if vpnProvider == providers.PrivateInternetAccess {
-		validEncryptionPresets := []string{
-			presets.Normal,
-			presets.Strong,
-		}
-		if err = validate.IsOneOf(*o.PIAEncPreset, validEncryptionPresets...); err != nil {
-			return fmt.Errorf("PIA encryption preset is not valid: %w", err)
-		}
-	}
-
 	return nil
 }
 
 func (o *OpenVPNSelection) copy() (copied OpenVPNSelection) {
 	return OpenVPNSelection{
-		ConfFile:     gosettings.CopyPointer(o.ConfFile),
-		Protocol:     o.Protocol,
-		EndpointIP:   o.EndpointIP,
-		CustomPort:   gosettings.CopyPointer(o.CustomPort),
-		PIAEncPreset: gosettings.CopyPointer(o.PIAEncPreset),
+		ConfFile:   gosettings.CopyPointer(o.ConfFile),
+		Protocol:   o.Protocol,
+		EndpointIP: o.EndpointIP,
+		CustomPort: gosettings.CopyPointer(o.CustomPort),
 	}
 }
 
@@ -151,20 +142,13 @@ func (o *OpenVPNSelection) overrideWith(other OpenVPNSelection) {
 	o.Protocol = gosettings.OverrideWithComparable(o.Protocol, other.Protocol)
 	o.CustomPort = gosettings.OverrideWithPointer(o.CustomPort, other.CustomPort)
 	o.EndpointIP = gosettings.OverrideWithValidator(o.EndpointIP, other.EndpointIP)
-	o.PIAEncPreset = gosettings.OverrideWithPointer(o.PIAEncPreset, other.PIAEncPreset)
 }
 
-func (o *OpenVPNSelection) setDefaults(vpnProvider string) {
+func (o *OpenVPNSelection) setDefaults() {
 	o.ConfFile = gosettings.DefaultPointer(o.ConfFile, "")
 	o.Protocol = gosettings.DefaultComparable(o.Protocol, constants.UDP)
 	o.EndpointIP = gosettings.DefaultValidator(o.EndpointIP, netip.IPv4Unspecified())
 	o.CustomPort = gosettings.DefaultPointer(o.CustomPort, 0)
-
-	var defaultEncPreset string
-	if vpnProvider == providers.PrivateInternetAccess {
-		defaultEncPreset = presets.Strong
-	}
-	o.PIAEncPreset = gosettings.DefaultPointer(o.PIAEncPreset, defaultEncPreset)
 }
 
 func (o OpenVPNSelection) String() string {
@@ -181,10 +165,6 @@ func (o OpenVPNSelection) toLinesNode() (node *gotree.Node) {
 
 	if *o.CustomPort != 0 {
 		node.Appendf("Custom port: %d", *o.CustomPort)
-	}
-
-	if *o.PIAEncPreset != "" {
-		node.Appendf("Private Internet Access encryption preset: %s", *o.PIAEncPreset)
 	}
 
 	if *o.ConfFile != "" {
@@ -210,9 +190,6 @@ func (o *OpenVPNSelection) read(r *reader.Reader) (err error) {
 	if err != nil {
 		return err
 	}
-
-	o.PIAEncPreset = r.Get("PRIVATE_INTERNET_ACCESS_OPENVPN_ENCRYPTION_PRESET",
-		reader.RetroKeys("ENCRYPTION", "PIA_ENCRYPTION"))
 
 	return nil
 }

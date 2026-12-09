@@ -1,11 +1,8 @@
 package updater
 
 import (
-	"context"
-	crand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -23,30 +20,24 @@ import (
 )
 
 const (
-	testSRPVersion        = 4
-	testSRPBitLength      = 2048
-	testUsername          = "jakubqa"
-	testPassword          = "abc123"
-	testSaltB64           = "yKlc5/CvObfoiw=="
-	testSRPSession        = "a1b2c3d4"
-	testUID               = "c54b0e2c5e6a4f8b9d0e1f2a3b4c5d6e"
-	testSessionID         = "b7c5e9d2a1f34860a8b2c4d6e8f0a1b3"
-	testUnauthToken       = "unauth-cookie-token"
-	testInitialToken      = "initial-auth-token"      //nolint:gosec
-	testFinalToken        = "final-auth-token"        //nolint:gosec
+	testSRPVersion   = 4
+	testSRPBitLength = 2048
+	testUsername     = "jakubqa"
+	testPassword     = "abc123"
+	testSaltB64      = "yKlc5/CvObfoiw=="
+	testSRPSession   = "a1b2c3d4"
+	testUID          = "c54b0e2c5e6a4f8b9d0e1f2a3b4c5d6e"
+	// testAccessToken is the access token returned by the authentication
+	// endpoint, and testTwoFAAccessToken the one returned by the two-factor
+	// authentication endpoint when it replaces it.
+	testAccessToken       = "auth-access-token"       //nolint:gosec
+	testTwoFAAccessToken  = "two-factor-access-token" //nolint:gosec
 	testTOTPSecret        = "JBSWY3DPEHPK3PXP"        //nolint:gosec
 	testTOTPSecretOther   = "JBSWY3DPEHPK3PXS"        //nolint:gosec
 	testTOTPSecretLower   = "jbswy3dpehpk3pxp"        //nolint:gosec
 	testTOTPSecretSpaces  = "JBSWY3DP EHPK3PXP"       //nolint:gosec
 	testTOTPSecretHyphens = "JBSW-Y3DP-EHPK-3PXP"     //nolint:gosec
 	testVerificationToken = "test-verification-token" //nolint:gosec
-	testRotatedSessionID  = "rotated-session-id"
-	// testAuthResponseToken is the AUTH-<uid> token set by the auth response
-	// when two-factor authentication is enabled.
-	testAuthResponseToken = "auth-response-token"
-	// testRefreshedToken is the AUTH-<uid> token set by the session refresh
-	// response.
-	testRefreshedToken = "refreshed-session-token"
 )
 
 // testModulusClearSign is a PGP clear-signed SRP modulus signed by Proton's
@@ -106,8 +97,8 @@ func generateTestProofs(t *testing.T, challenge string) (proofs *srp.Proofs) {
 	return proofs
 }
 
-// testProtonAPI is a minimal mock of the Proton account API endpoints used by
-// the apiClient authentication flow.
+// testProtonAPI is a minimal mock of the Proton VPN API gateway endpoints
+// used by the apiClient authentication flow.
 type testProtonAPI struct {
 	// twoFAMask is returned in the `TwoFactor` and `2FA.Enabled` fields of the
 	// auth response.
@@ -115,32 +106,30 @@ type testProtonAPI struct {
 	// totpSecret is the secret registered on the account, used to validate the
 	// submitted TOTP code.
 	totpSecret string
-	// hasVPNScope makes the scopes endpoint report the "vpn" scope.
-	hasVPNScope bool
+	// scopes is returned by the authentication endpoint. Without two-factor
+	// authentication, it must contain the "vpn" scope to be able to fetch the
+	// servers.
+	scopes []string
+	// twoFAScopes is returned by the two-factor authentication endpoint, and
+	// holds the scopes of the access token once two-factor authentication
+	// completed.
+	twoFAScopes []string
 	// authChallengeRequests is the number of auth requests that should receive
 	// a human verification challenge.
 	authChallengeRequests int
+	// authWithoutAccessToken makes the authentication endpoint return a success
+	// code with no access token.
+	authWithoutAccessToken bool
 	// twoFARejectWith200 makes the two-factor endpoint respond with HTTP 200
-	// and an error code (no cookie), like Proton does for an invalid code.
+	// and an error code, like Proton does for an invalid code.
 	twoFARejectWith200 bool
-	// twoFAWithoutNewCookie makes the two-factor endpoint not set a new
-	// AUTH-<uid> cookie on success, like current Proton does (the existing
-	// session cookie is upgraded server-side).
-	twoFAWithoutNewCookie bool
-	// rotatedSessionID, when set, is the Session-Id the two-factor response
-	// sets, and that the scopes request must carry.
-	rotatedSessionID string
-	// setAuthCookieOnAuth makes the auth response set a new AUTH-<uid> cookie
-	// (testAuthResponseToken) when two-factor authentication is enabled.
-	setAuthCookieOnAuth bool
-	// requiredLogicalsToken, when set, is the only AUTH-<uid> token the
-	// logical servers endpoint accepts (others get an insufficient scope
-	// error), like the real API does.
-	requiredLogicalsToken string
-	// refreshFails makes the session refresh endpoint fail.
-	refreshFails bool
-	// finalToken is the AUTH-<uid> token the scopes request must carry.
-	finalToken string
+	// twoFAWithoutAccessToken makes the two-factor endpoint not return an
+	// access token, like current Proton does (the token scopes are upgraded
+	// server-side and the token itself does not change).
+	twoFAWithoutAccessToken bool
+	// expectedBearerToken is the bearer token the logical servers endpoint
+	// accepts, and sends a 401 error for any other one, like the real API.
+	expectedBearerToken string
 	// mu protects authChallengeRequests and challenged.
 	mu sync.Mutex
 	// challenged reports whether a challenge was served, so the retried
@@ -171,10 +160,8 @@ func (api *testProtonAPI) wasChallenged() (challenged bool) {
 func (api *testProtonAPI) handler(t *testing.T, srpServer *srp.Server) http.Handler {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/core/v4/auth", api.handleAuth(t, srpServer))
-	mux.HandleFunc("POST /api/core/v4/auth/2fa", api.handleAuth2FA(t))
-	mux.HandleFunc("GET /api/core/v4/auth/scopes", api.handleScopes(t))
-	mux.HandleFunc("POST /api/auth/refresh", api.handleRefresh(t))
+	mux.HandleFunc("POST /api/auth", api.handleAuth(t, srpServer))
+	mux.HandleFunc("POST /api/auth/2fa", api.handleAuth2FA(t))
 	mux.HandleFunc("GET /api/vpn/v1/logicals", api.handleLogicals(t))
 	return mux
 }
@@ -236,24 +223,13 @@ func (api *testProtonAPI) handleAuth(t *testing.T, srpServer *srp.Server) http.H
 			return
 		}
 
-		writer.Header().Set("Content-Type", "application/json")
-		if api.twoFAMask == 0 || api.setAuthCookieOnAuth {
-			token := testInitialToken
-			if api.setAuthCookieOnAuth {
-				token = testAuthResponseToken
-			}
-			writer.Header().Add("Set-Cookie", "AUTH-"+testUID+"="+token+"; Path=/; Domain=proton.me")
-		}
-		scopes := []string{"vpn"}
-		if api.twoFAMask != 0 {
-			// When 2FA is enabled, the auth response only contains the partial
-			// scopes of the session before 2FA is completed.
-			scopes = []string{"self", "parent", "user", "twofactor"}
-		}
-		_ = json.NewEncoder(writer).Encode(map[string]any{
+		// The authentication request carries no session credentials.
+		assert.Empty(t, request.Header.Get("Authorization"))
+
+		responseBody := map[string]any{
 			"Code":        1000,
 			"UID":         testUID,
-			"Scopes":      scopes,
+			"Scopes":      api.scopes,
 			"ServerProof": base64.StdEncoding.EncodeToString(serverProof),
 			"TwoFactor":   api.twoFAMask,
 			"2FA": map[string]any{
@@ -261,24 +237,26 @@ func (api *testProtonAPI) handleAuth(t *testing.T, srpServer *srp.Server) http.H
 				"FIDO2":   nil,
 				"TOTP":    api.twoFAMask & 1,
 			},
-		})
+		}
+		if !api.authWithoutAccessToken {
+			responseBody["AccessToken"] = testAccessToken
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(responseBody)
 	}
 }
 
 // handleAuth2FA validates the submitted TOTP code against the account secret
-// and sets the final AUTH-<uid> cookie on success.
+// and returns the scopes of the access token on success.
 func (api *testProtonAPI) handleAuth2FA(t *testing.T) http.HandlerFunc {
 	t.Helper()
 	return func(writer http.ResponseWriter, request *http.Request) {
 		defer request.Body.Close()
 
-		// The request must carry the cookie from the auth response if one was
-		// set, otherwise the unauthenticated session cookie.
-		expectedToken := testUnauthToken
-		if api.setAuthCookieOnAuth {
-			expectedToken = testAuthResponseToken
-		}
-		assert.Contains(t, request.Header.Get("Cookie"), "AUTH-"+testUID+"="+expectedToken)
+		// The two-factor request authenticates with the access token returned
+		// by the authentication endpoint.
+		assert.Equal(t, "Bearer "+testAccessToken, request.Header.Get("Authorization"))
+		assert.Equal(t, testUID, request.Header.Get("x-pm-uid"))
 
 		if api.twoFARejectWith200 {
 			writer.Header().Set("Content-Type", "application/json")
@@ -309,84 +287,35 @@ func (api *testProtonAPI) handleAuth2FA(t *testing.T) http.HandlerFunc {
 			return
 		}
 
-		writer.Header().Set("Content-Type", "application/json")
-		if !api.twoFAWithoutNewCookie {
-			writer.Header().Add("Set-Cookie", "AUTH-"+testUID+"="+testFinalToken+"; Path=/; Domain=proton.me")
-		}
-		if api.rotatedSessionID != "" {
-			sessionIDCookie := "Session-Id=" + api.rotatedSessionID + "; Domain=proton.me"
-			sessionIDCookie += "; Path=/; HttpOnly; SameSite=None; Secure"
-			writer.Header().Add("Set-Cookie", sessionIDCookie)
-		}
-		_ = json.NewEncoder(writer).Encode(map[string]any{
+		responseBody := map[string]any{
 			"Code":   1000,
 			"UID":    testUID,
-			"Scopes": []string{"vpn"},
-		})
-	}
-}
-
-// handleRefresh re-issues the session cookie for the current session state,
-// like the real API does for the session refresh endpoint.
-func (api *testProtonAPI) handleRefresh(t *testing.T) http.HandlerFunc {
-	t.Helper()
-	return func(writer http.ResponseWriter, request *http.Request) {
-		defer request.Body.Close()
-		writer.Header().Set("Content-Type", "application/json")
-		if api.refreshFails {
-			writer.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(writer).Encode(map[string]any{
-				"Code":  9104,
-				"Error": "Inactive session",
-			})
-			return
+			"Scopes": api.twoFAScopes,
 		}
-		// The real API sets the refresh cookie with a non-standard path.
-		writer.Header().Add("Set-Cookie",
-			"AUTH-"+testUID+"="+testRefreshedToken+"; Path=/api/auth/refresh; Domain=proton.me")
-		_ = json.NewEncoder(writer).Encode(map[string]any{"Code": 1000})
+		if !api.twoFAWithoutAccessToken {
+			responseBody["AccessToken"] = testTwoFAAccessToken
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(writer).Encode(responseBody)
 	}
 }
 
-// handleLogicals serves the logical servers endpoint, enforcing the "vpn"
-// scope on the session token like the real API does.
+// handleLogicals serves the logical servers endpoint, rejecting any access
+// token it does not expect, like the real API does when the token does not
+// hold the "vpn" scope.
 func (api *testProtonAPI) handleLogicals(t *testing.T) http.HandlerFunc {
 	t.Helper()
 	return func(writer http.ResponseWriter, request *http.Request) {
-		if api.requiredLogicalsToken != "" &&
-			!strings.Contains(request.Header.Get("Cookie"),
-				"AUTH-"+testUID+"="+api.requiredLogicalsToken) {
+		expectedBearer := "Bearer " + api.expectedBearerToken
+		if bearer := request.Header.Get("Authorization"); bearer != expectedBearer {
 			writer.Header().Set("Content-Type", "application/json")
-			writer.WriteHeader(http.StatusForbidden)
-			body := `{"Code":9106,"Error":"Access token does not have sufficient scope",` +
-				`"Details":{"MissingScopes":["vpn"]}}`
-			_, _ = writer.Write([]byte(body))
+			writer.WriteHeader(http.StatusUnauthorized)
+			_, _ = writer.Write([]byte(`{"Code":401,"Error":"Invalid access token","Details":{}}`))
 			return
 		}
+		assert.Equal(t, testUID, request.Header.Get("x-pm-uid"))
 		writer.Header().Set("Content-Type", "application/json")
 		_, _ = writer.Write([]byte(`{"LogicalServers":[]}`))
-	}
-}
-
-// handleScopes returns the scopes of the authenticated session.
-func (api *testProtonAPI) handleScopes(t *testing.T) http.HandlerFunc {
-	t.Helper()
-	return func(writer http.ResponseWriter, request *http.Request) {
-		// The request must carry the authenticated session cookie.
-		if api.finalToken != "" {
-			assert.Contains(t, request.Header.Get("Cookie"), "AUTH-"+testUID+"="+api.finalToken)
-		}
-		// The request must carry the rotated Session-Id if one was set.
-		if api.rotatedSessionID != "" {
-			assert.Contains(t, request.Header.Get("Cookie"), "Session-Id="+api.rotatedSessionID)
-		}
-
-		scopes := []string{"self", "parent", "user", "twofactor"}
-		if api.hasVPNScope {
-			scopes = append(scopes, "vpn")
-		}
-		writer.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(writer).Encode(map[string]any{"Scopes": scopes})
 	}
 }
 
@@ -405,7 +334,7 @@ func (m warningContaining) String() string {
 	return "string containing " + m.substring
 }
 
-func TestAuth(t *testing.T) {
+func Test_APIClient_Auth(t *testing.T) {
 	t.Parallel()
 	// A TOTP code valid for the other secret, hence invalid for the test
 	// account regardless of when it is validated.
@@ -424,80 +353,56 @@ func TestAuth(t *testing.T) {
 		// plus one period of skew, so a code generated at the start of the
 		// test would be stale by the time a subtest running late on a loaded
 		// machine submits it to the two-factor endpoint.
-		useValidTOTPCode      bool
-		hasVPNScope           bool
-		challengeAuthRequests int
-		twoFARejectWith200    bool
-		twoFAWithoutNewCookie bool
-		rotatedSessionID      string
-		setAuthCookieOnAuth   bool
-		requiredLogicalsToken string
-		refreshFails          bool
-		expectedWarnings      int
-		expectedErr           string
-		expectedFetchErr      string
-		expectedToken         string
+		useValidTOTPCode        bool
+		authScopes              []string
+		twoFAScopes             []string
+		challengeAuthRequests   int
+		authWithoutAccessToken  bool
+		twoFARejectWith200      bool
+		twoFAWithoutAccessToken bool
+		expectedWarnings        int
+		expectedErr             string
+		expectedAccessToken     string
 	}{
 		"2FA_disabled": {
-			expectedToken: testInitialToken,
+			expectedAccessToken: testAccessToken,
 		},
 		"2FA_disabled_and_human_verification_challenge_solved": {
 			challengeAuthRequests: 1,
 			expectedWarnings:      1,
-			expectedToken:         testInitialToken,
+			expectedAccessToken:   testAccessToken,
 		},
 		"2FA_disabled_and_human_verification_challenge_not_solved": {
 			challengeAuthRequests: 99,
 			expectedWarnings:      1,
 			expectedErr:           "Unprocessable Entity",
 		},
-		"2FA_TOTP_enabled_new_cookie_from_two_factor_response": {
-			twoFAMask:     1,
-			totpSecret:    testTOTPSecret,
-			hasVPNScope:   true,
-			expectedToken: testFinalToken,
+		"2FA_disabled_and_no_access_token_in_response": {
+			authWithoutAccessToken: true,
+			expectedErr:            "access token is empty in auth response",
 		},
-		"2FA_TOTP_enabled_cookie_set_by_auth_response": {
-			// The two-factor response sets no new cookie; the cookie set by
-			// the auth response carries the full scopes once two-factor
-			// completes, so it is kept and accepted by the resource API.
-			twoFAMask:             1,
-			totpSecret:            testTOTPSecret,
-			hasVPNScope:           true,
-			twoFAWithoutNewCookie: true,
-			setAuthCookieOnAuth:   true,
-			requiredLogicalsToken: testAuthResponseToken,
-			expectedToken:         testAuthResponseToken,
+		"2FA_disabled_and_account_without_VPN_scope": {
+			authScopes:  []string{"self", "parent", "user"},
+			expectedErr: "VPN scope not found in scopes",
 		},
-		"2FA_TOTP_enabled_no_new_cookie_session_cookie_refreshed_on_insufficient_scope": {
-			// Current Proton behavior: neither the auth response nor the
-			// two-factor response sets a new AUTH-<uid> cookie (the session
-			// cookie is upgraded server-side), and the two-factor response
-			// rotates the Session-Id. The pre-authentication session cookie
-			// does not carry the "vpn" scope, so the resource API rejects it
-			// and the session cookie is re-issued via the session refresh
-			// endpoint, then the request is retried.
-			twoFAMask:             1,
-			totpSecret:            testTOTPSecret,
-			hasVPNScope:           true,
-			twoFAWithoutNewCookie: true,
-			rotatedSessionID:      testRotatedSessionID,
-			requiredLogicalsToken: testRefreshedToken,
-			expectedToken:         testUnauthToken,
+		"2FA_TOTP_enabled_new_access_token_from_two_factor_response": {
+			twoFAMask:           1,
+			totpSecret:          testTOTPSecret,
+			expectedAccessToken: testTwoFAAccessToken,
 		},
-		"2FA_TOTP_enabled_no_new_cookie_session_refresh_fails": {
-			twoFAMask:             1,
-			totpSecret:            testTOTPSecret,
-			hasVPNScope:           true,
-			twoFAWithoutNewCookie: true,
-			requiredLogicalsToken: testRefreshedToken,
-			refreshFails:          true,
-			expectedToken:         testUnauthToken,
-			expectedFetchErr:      "re-issuing it failed",
+		"2FA_TOTP_enabled_access_token_kept": {
+			// Current Proton behavior: the two-factor endpoint upgrades the
+			// access token scopes server-side and returns no new token, so the
+			// one from the authentication response is kept.
+			twoFAMask:               1,
+			totpSecret:              testTOTPSecret,
+			twoFAWithoutAccessToken: true,
+			expectedAccessToken:     testAccessToken,
 		},
-		"2FA_TOTP_enabled_and_account_without_VPN_scope": {
+		"2FA_TOTP_enabled_and_two_factor_response_without_VPN_scope": {
 			twoFAMask:   1,
 			totpSecret:  testTOTPSecret,
+			twoFAScopes: []string{"self", "parent", "user"},
 			expectedErr: "VPN scope not found in scopes",
 		},
 		"2FA_TOTP_enabled_and_no_TOTP_secret_or_code": {
@@ -505,17 +410,15 @@ func TestAuth(t *testing.T) {
 			expectedErr: "please set the TOTP secret or provide the 6-digit TOTP code",
 		},
 		"2FA_TOTP_enabled_temporary_code_provided": {
-			twoFAMask:        1,
-			useValidTOTPCode: true,
-			hasVPNScope:      true,
-			expectedToken:    testFinalToken,
+			twoFAMask:           1,
+			useValidTOTPCode:    true,
+			expectedAccessToken: testTwoFAAccessToken,
 		},
 		"2FA_TOTP_enabled_temporary_code_and_secret_secret_takes_precedence": {
-			twoFAMask:     1,
-			totpSecret:    testTOTPSecret,
-			totpCode:      invalidTOTPCode,
-			hasVPNScope:   true,
-			expectedToken: testFinalToken,
+			twoFAMask:           1,
+			totpSecret:          testTOTPSecret,
+			totpCode:            invalidTOTPCode,
+			expectedAccessToken: testTwoFAAccessToken,
 		},
 		"2FA_TOTP_enabled_temporary_code_malformed": {
 			twoFAMask:   1,
@@ -557,18 +460,25 @@ func TestAuth(t *testing.T) {
 			srpServer, challenge := newSRPTestServer(t)
 			proofs := generateTestProofs(t, challenge)
 
+			authScopes := testCase.authScopes
+			if authScopes == nil {
+				authScopes = []string{"self", "parent", "user", "vpn"}
+			}
+			twoFAScopes := testCase.twoFAScopes
+			if twoFAScopes == nil {
+				twoFAScopes = authScopes
+			}
+
 			testAPI := &testProtonAPI{
-				twoFAMask:             testCase.twoFAMask,
-				totpSecret:            testTOTPSecret,
-				hasVPNScope:           testCase.hasVPNScope,
-				authChallengeRequests: testCase.challengeAuthRequests,
-				twoFARejectWith200:    testCase.twoFARejectWith200,
-				twoFAWithoutNewCookie: testCase.twoFAWithoutNewCookie,
-				rotatedSessionID:      testCase.rotatedSessionID,
-				setAuthCookieOnAuth:   testCase.setAuthCookieOnAuth,
-				requiredLogicalsToken: testCase.requiredLogicalsToken,
-				refreshFails:          testCase.refreshFails,
-				finalToken:            testCase.expectedToken,
+				twoFAMask:               testCase.twoFAMask,
+				totpSecret:              testTOTPSecret,
+				scopes:                  authScopes,
+				twoFAScopes:             twoFAScopes,
+				authChallengeRequests:   testCase.challengeAuthRequests,
+				authWithoutAccessToken:  testCase.authWithoutAccessToken,
+				twoFARejectWith200:      testCase.twoFARejectWith200,
+				twoFAWithoutAccessToken: testCase.twoFAWithoutAccessToken,
+				expectedBearerToken:     testCase.expectedAccessToken,
 			}
 			server := httptest.NewServer(testAPI.handler(t, srpServer))
 			defer server.Close()
@@ -580,23 +490,14 @@ func TestAuth(t *testing.T) {
 					Times(testCase.expectedWarnings)
 			}
 
-			var seed [32]byte
-			_, _ = crand.Read(seed[:])
 			client := &apiClient{
 				apiURLBase: server.URL + "/api",
 				httpClient: server.Client(),
-				appVersion: "web-account@1.2.3.4",
+				appVersion: "linux-vpn-gui@1.2.3",
 				userAgent:  "test",
-				generator:  rand.NewChaCha8(seed),
 				warner:     warner,
 				// Keep the human verification wait short for the tests.
 				humanVerificationWait: 10 * time.Millisecond,
-			}
-
-			unauthCookie := cookie{
-				uid:       testUID,
-				token:     testUnauthToken,
-				sessionID: testSessionID,
 			}
 
 			totpCode := testCase.totpCode
@@ -607,8 +508,8 @@ func TestAuth(t *testing.T) {
 				require.True(t, totp.Validate(totpCode, testTOTPSecret))
 			}
 
-			authCookie, err := client.auth(context.Background(), unauthCookie,
-				testUsername, testSRPSession, testCase.totpSecret, totpCode, proofs)
+			authSession, err := client.auth(t.Context(), testUsername,
+				testSRPSession, testCase.totpSecret, totpCode, proofs)
 
 			if testCase.expectedErr != "" {
 				assert.ErrorContains(t, err, testCase.expectedErr)
@@ -616,24 +517,20 @@ func TestAuth(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, cookie{
-				uid:       testUID,
-				token:     testCase.expectedToken,
-				sessionID: testSessionID,
-			}, authCookie)
+			assert.Equal(t, session{
+				uid:         testUID,
+				accessToken: testCase.expectedAccessToken,
+			}, authSession)
 
-			data, err := client.fetchServers(context.Background(), authCookie)
-			if testCase.expectedFetchErr != "" {
-				assert.ErrorContains(t, err, testCase.expectedFetchErr)
-				return
-			}
+			// The session must be usable to fetch the logical servers.
+			data, err := client.fetchServers(t.Context(), authSession)
 			require.NoError(t, err)
 			assert.Empty(t, data.LogicalServers)
 		})
 	}
 }
 
-func TestFetchServersOnce(t *testing.T) {
+func Test_APIClient_FetchServers(t *testing.T) {
 	t.Parallel()
 
 	ipv4, err := netip.ParseAddr("84.17.63.8")
@@ -702,20 +599,20 @@ func TestFetchServersOnce(t *testing.T) {
 				assert.Equal(t, http.MethodGet, request.Method)
 				assert.Equal(t, "/api/vpn/v1/logicals", request.URL.Path)
 				assert.Equal(t, "1", request.URL.Query().Get("WithIpV6"))
+				assert.Equal(t, "Bearer "+testAccessToken, request.Header.Get("Authorization"))
+				assert.Equal(t, testUID, request.Header.Get("x-pm-uid"))
 				writer.Header().Set("Content-Type", "application/json")
 				_, _ = writer.Write([]byte(logicalsJSON))
 			}))
 			defer server.Close()
 
-			var seed [32]byte
-			_, _ = crand.Read(seed[:])
 			client := &apiClient{
 				apiURLBase: server.URL + "/api",
 				httpClient: server.Client(),
-				generator:  rand.NewChaCha8(seed),
 			}
 
-			data, err := client.fetchServersOnce(context.Background(), cookie{})
+			data, err := client.fetchServers(t.Context(),
+				session{uid: testUID, accessToken: testAccessToken})
 			require.NoError(t, err)
 			require.Len(t, data.LogicalServers, 1)
 			assert.Equal(t, testCase.expected, data.LogicalServers[0].Servers)

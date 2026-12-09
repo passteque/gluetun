@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
 	htmlutils "github.com/qdm12/gluetun/internal/updater/html"
@@ -16,7 +17,7 @@ import (
 func fetchServersFromWebsite(ctx context.Context, client *http.Client) (
 	servers []models.Server, warnings []string, err error,
 ) {
-	const url = "https://help.privatevpn.com/en/articles/302378-privatevpn-server-list"
+	const url = "https://privatevpn.com/serverlist/"
 	rootNode, err := htmlutils.Fetch(ctx, client, url)
 	if err != nil {
 		return nil, nil, fmt.Errorf("fetching HTML code: %w", err)
@@ -33,19 +34,9 @@ func fetchServersFromWebsite(ctx context.Context, client *http.Client) (
 func parseServerListTable(rootNode *html.Node) (
 	servers []models.Server, warnings []string, err error,
 ) {
-	// Find the article_body div which contains the server list table
-	// This avoids picking up the footer contact table which also exists on the page
-	articleBodyNode := htmlutils.BFS(rootNode, func(node *html.Node) bool {
-		return htmlutils.HasClassStrings(node, "article_body")
-	})
-	if articleBodyNode == nil {
-		return nil, nil, htmlutils.WrapError(errors.New("article body not found"), rootNode)
-	}
-
-	// Find the table within the article body
-	tableNode := htmlutils.BFS(articleBodyNode, htmlutils.MatchData("table"))
+	tableNode := htmlutils.BFS(rootNode, htmlutils.MatchData("table"))
 	if tableNode == nil {
-		return nil, nil, htmlutils.WrapError(errors.New("server list table not found in article body"), articleBodyNode)
+		return nil, nil, htmlutils.WrapError(errors.New("server list table not found"), rootNode)
 	}
 
 	tbodyNode := htmlutils.DirectChild(tableNode, htmlutils.MatchData("tbody"))
@@ -53,19 +44,10 @@ func parseServerListTable(rootNode *html.Node) (
 		return nil, nil, htmlutils.WrapError(errors.New("table body not found"), tableNode)
 	}
 
-	// Iterate through each row in the table body
-	skipHeader := true
-	for trNode := tbodyNode.FirstChild; trNode != nil; trNode = trNode.NextSibling {
-		if trNode.Data != "tr" {
-			continue
-		}
-
-		if skipHeader {
-			skipHeader = false
-			continue
-		}
-
-		server, warning := parseServerRow(trNode)
+	countryCodes := constants.CountryCodes()
+	trNodes := htmlutils.DirectChildren(tbodyNode, htmlutils.MatchData("tr"))
+	for _, trNode := range trNodes {
+		server, warning := parseServerRow(trNode, countryCodes)
 		if warning != "" {
 			warnings = append(warnings, warning)
 			continue
@@ -76,68 +58,119 @@ func parseServerListTable(rootNode *html.Node) (
 	return servers, warnings, nil
 }
 
-func parseServerRow(trNode *html.Node) (server models.Server, warning string) {
-	// Get all td cells in this row
-	var tds []*html.Node
-	for tdNode := trNode.FirstChild; tdNode != nil; tdNode = tdNode.NextSibling {
-		if tdNode.Data == "td" {
-			tds = append(tds, tdNode)
-		}
+func parseServerRow(trNode *html.Node, countryCodes map[string]string) (
+	server models.Server, warning string,
+) {
+	const expectedCellCount = 6
+	tdNodes := htmlutils.DirectChildren(trNode, htmlutils.MatchData("td"))
+	if len(tdNodes) != expectedCellCount {
+		return models.Server{}, htmlutils.WrapWarning(
+			fmt.Sprintf("expected %d cells in row", expectedCellCount), trNode)
 	}
 
-	const expectedCellCount = 2
-	if len(tds) != expectedCellCount {
-		return models.Server{}, htmlutils.WrapWarning("expected 2 cells in row", trNode)
+	locationNode := tdNodes[0]
+	country, warning := parseCountry(locationNode, countryCodes)
+	if warning != "" {
+		return models.Server{}, htmlutils.WrapWarning(warning, trNode)
 	}
+	city := parseCity(extractTextFromCell(locationNode))
 
-	// First cell: Location (format: "Country - City" or just "Country")
-	location := extractTextFromCell(tds[0])
-	if location == "" {
-		return models.Server{}, htmlutils.WrapWarning("empty location cell", trNode)
-	}
-
-	// Second cell: Server Address (hostname ending in .pvdata.host)
-	hostname := extractTextFromCell(tds[1])
+	const hostnameCellIndex = 1
+	hostname := extractTextFromCell(tdNodes[hostnameCellIndex])
 	if hostname == "" {
-		return models.Server{}, htmlutils.WrapWarning("empty server address cell", trNode)
+		return models.Server{}, htmlutils.WrapWarning("empty hostname cell", trNode)
 	}
-	hostname = strings.TrimSpace(hostname)
 
-	country, city := parseLocation(location)
+	// The OpenVPN-TUN column holds the UDP and TCP ports, for example "1194/443".
+	const tunPortsCellIndex = 3
+	udp, tcp := parseTunPorts(extractTextFromCell(tdNodes[tunPortsCellIndex]))
+	if !udp && !tcp {
+		return models.Server{}, htmlutils.WrapWarning("no OpenVPN TUN port in row", trNode)
+	}
 
 	return models.Server{
 		VPN:      vpn.OpenVPN,
-		TCP:      true, // port 443
-		UDP:      true, // port 1194
 		Country:  country,
 		City:     city,
 		Hostname: hostname,
+		TCP:      tcp,
+		UDP:      udp,
 	}, ""
 }
 
-func parseLocation(location string) (country, city string) {
-	const separator = " - "
-	parts := strings.SplitN(location, separator, 2) //nolint:mnd
-	country = strings.TrimSpace(parts[0])
-
-	if len(parts) > 1 {
-		city = strings.TrimSpace(parts[1])
+// parseCountry returns the country name of the row, obtained from the ISO 3166-1
+// alpha-2 code of the flag image displayed next to the location text.
+func parseCountry(locationNode *html.Node, countryCodes map[string]string) (
+	country string, warning string,
+) {
+	imgNode := htmlutils.BFS(locationNode, htmlutils.MatchData("img"))
+	if imgNode == nil {
+		return "", "country flag image not found"
 	}
 
-	return country, city
+	const escapedSlash = "%2F"
+	src := htmlutils.Attribute(imgNode, "src")
+	src = strings.ReplaceAll(src, escapedSlash, "/")
+
+	const flagMarker = "/flags/"
+	index := strings.LastIndex(src, flagMarker)
+	if index == -1 {
+		return "", fmt.Sprintf("country flag not found in image src %q", src)
+	}
+	flag := src[index+len(flagMarker):]
+
+	countryCode, _, found := strings.Cut(flag, ".png")
+	if !found {
+		return "", fmt.Sprintf("country flag has no .png extension in image src %q", src)
+	}
+
+	const countryCodeLength = 2
+	if len(countryCode) != countryCodeLength {
+		return "", fmt.Sprintf("bad country code %q in image src %q", countryCode, src)
+	}
+
+	country, ok := countryCodes[strings.ToLower(countryCode)]
+	if !ok {
+		return "", fmt.Sprintf("unknown country code %q", countryCode)
+	}
+
+	return country, ""
+}
+
+// parseCity returns the city part of a "Country - City" location text.
+// The city is empty when the location text only contains the country.
+func parseCity(location string) (city string) {
+	const separator = " - "
+	_, city, found := strings.Cut(location, separator)
+	if !found {
+		return ""
+	}
+
+	return strings.TrimSpace(city)
+}
+
+// parseTunPorts parses the "OpenVPN-TUN-UDP/TCP" table column,
+// which lists the UDP port followed by the TCP port, for example "1194/443".
+func parseTunPorts(portsText string) (udp, tcp bool) {
+	udpText, tcpText, _ := strings.Cut(portsText, "/")
+	udp = strings.TrimSpace(udpText) != ""
+	tcp = strings.TrimSpace(tcpText) != ""
+
+	return udp, tcp
 }
 
 func extractTextFromCell(tdNode *html.Node) string {
-	var sb strings.Builder
-	extractText(tdNode, &sb)
-	return strings.TrimSpace(sb.String())
+	var stringBuilder strings.Builder
+	extractText(tdNode, &stringBuilder)
+
+	return strings.TrimSpace(stringBuilder.String())
 }
 
-func extractText(node *html.Node, sb *strings.Builder) {
+func extractText(node *html.Node, stringBuilder *strings.Builder) {
 	if node.Type == html.TextNode {
-		sb.WriteString(node.Data)
+		stringBuilder.WriteString(node.Data)
 	}
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		extractText(child, sb)
+		extractText(child, stringBuilder)
 	}
 }

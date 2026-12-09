@@ -3,13 +3,11 @@ package updater
 import (
 	"bytes"
 	"context"
-	crand "crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -22,7 +20,7 @@ import (
 	"github.com/qdm12/gluetun/internal/provider/common"
 )
 
-// apiClient is a minimal Proton v4 API client which can handle all the
+// apiClient is a minimal Proton VPN API client which can handle all the
 // oddities of Proton's authentication flow they want to keep hidden
 // from the public.
 type apiClient struct {
@@ -30,12 +28,7 @@ type apiClient struct {
 	httpClient *http.Client
 	appVersion string
 	userAgent  string
-	generator  *rand.ChaCha8
 	warner     common.Warner
-	// sessionID is the latest Session-Id cookie seen in responses. Proton
-	// rotates it as the session progresses (e.g. when two-factor
-	// authentication completes), and subsequent requests must carry it.
-	sessionID string
 	// humanVerificationWait is the duration to wait after Proton asks for
 	// a human verification, for the user to complete it in a browser.
 	humanVerificationWait time.Duration
@@ -43,38 +36,54 @@ type apiClient struct {
 
 // newAPIClient returns an [apiClient] with sane defaults matching Proton's
 // insane expectations.
-func newAPIClient(ctx context.Context, httpClient *http.Client, warner common.Warner) (
-	client *apiClient, err error,
-) {
-	var seed [32]byte
-	_, _ = crand.Read(seed[:])
-	generator := rand.NewChaCha8(seed)
-
-	// Pick a random user agent from this list. Because I'm not going to tell
-	// Proton shit on where all these funny requests are coming from, given their
-	// unhelpfulness in figuring out their authentication flow.
-	userAgents := [...]string{
-		"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:143.0) Gecko/20100101 Firefox/143.0",
-		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:143.0) Gecko/20100101 Firefox/143.0",
-		"Mozilla/5.0 (X11; Linux x86_64; rv:143.0) Gecko/20100101 Firefox/143.0",
-	}
-	userAgent := userAgents[generator.Uint64()%uint64(len(userAgents))]
-
-	appVersion, err := getMostRecentStableTag(ctx, httpClient)
-	if err != nil {
-		return nil, fmt.Errorf("getting most recent version for proton app: %w", err)
-	}
-
+// The announced application version is the one of the official Linux client,
+// read from Proton's apt repository with [fetchLinuxClientVersion], since the
+// VPN API gateway refuses outdated client versions.
+func newAPIClient(ctx context.Context, httpClient *http.Client, warner common.Warner) *apiClient {
+	const (
+		// The gateway only answers clients announcing themselves with a VPN
+		// client application version, in the form
+		// <platform>-vpn-<flavor>@<version>, and rejects outdated ones with
+		// error code 5003. The official Linux client announces itself as
+		// linux-vpn-gui, see ClientTypeMetadata(type="gui") in
+		// github.com/ProtonVPN/proton-vpn-gtk-app.
+		appVersionFormat = "linux-vpn-gui@%s"
+		// The official Linux client announces itself as
+		// ProtonVPN/<version> (Linux; <distribution id>/<distribution version>).
+		userAgentFormat = "ProtonVPN/%s (Linux; Debian/12)"
+		// Version published on 2026-12-04, used when the apt repository cannot
+		// be reached. Bump it if the gateway starts rejecting it with error
+		// code 5003.
+		fallbackClientVersion = "6.2.0"
+	)
 	const defaultHumanVerificationWait = 20 * time.Second
+
+	clientVersion := fallbackClientVersion
+	fetchedVersion, err := fetchLinuxClientVersion(ctx, httpClient, aptIndexURL)
+	if err != nil {
+		warner.Warn("cannot get the Proton VPN Linux client version from the apt repository, " +
+			"falling back on version " + fallbackClientVersion + ": " + err.Error())
+	} else {
+		clientVersion = fetchedVersion
+	}
+
 	return &apiClient{
-		apiURLBase:            "https://account.proton.me/api",
+		apiURLBase:            "https://vpn-api.proton.me",
 		httpClient:            httpClient,
-		appVersion:            appVersion,
-		userAgent:             userAgent,
-		generator:             generator,
+		appVersion:            fmt.Sprintf(appVersionFormat, clientVersion),
+		userAgent:             fmt.Sprintf(userAgentFormat, clientVersion),
 		warner:                warner,
 		humanVerificationWait: defaultHumanVerificationWait,
-	}, nil
+	}
+}
+
+// session holds the credentials of an authenticated Proton VPN session.
+// The access token is only valid for the scopes granted at authentication
+// time (Proton expires it after 30 days), and is sent as a bearer token in
+// the Authorization header of each authenticated request.
+type session struct {
+	uid         string
+	accessToken string
 }
 
 // request executes the request returned by newRequest and transparently
@@ -134,9 +143,9 @@ func (c *apiClient) request(ctx context.Context, newRequest func() (*http.Reques
 	return response, err
 }
 
-// doRequest performs the request, reads the response body, restoring it for
-// the caller, and tracks the latest Session-Id cookie, which Proton rotates
-// as the session progresses.
+// doRequest performs the request and reads the response body, restoring it
+// for the caller, since Proton answers the human verification challenge with
+// the data in the response body.
 func (c *apiClient) doRequest(request *http.Request) (
 	response *http.Response, body []byte, err error,
 ) {
@@ -146,7 +155,7 @@ func (c *apiClient) doRequest(request *http.Request) (
 		}
 	}()
 	// The request URL is hardcoded at the call sites, never user input.
-	response, err = c.httpClient.Do(request) //nolint:gosec
+	response, err = c.httpClient.Do(request)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -158,11 +167,6 @@ func (c *apiClient) doRequest(request *http.Request) (
 	// Restore the body for the caller.
 	response.Body = io.NopCloser(bytes.NewReader(body))
 
-	for _, responseCookie := range response.Cookies() {
-		if responseCookie.Name == "Session-Id" {
-			c.sessionID = responseCookie.Value
-		}
-	}
 	return response, body, nil
 }
 
@@ -215,257 +219,64 @@ func humanVerificationFromResponse(response *http.Response, body []byte) (
 
 // setHeaders sets the minimal necessary headers for Proton API requests
 // to succeed without being blocked by their "security" measures.
-// See for example [getMostRecentStableTag] on how the app version must
-// be set to a recent version or they block your request. "SeCuRiTy"...
-func (c *apiClient) setHeaders(request *http.Request, cookie cookie) {
-	if c.sessionID != "" {
-		cookie.sessionID = c.sessionID
-	}
-	request.Header.Set("Cookie", cookie.String())
+// See the appVersion constant in [newAPIClient] on how the application
+// version must be set to a recent enough version or they block your
+// request. "SeCuRiTy"...
+func (c *apiClient) setHeaders(request *http.Request) {
 	request.Header.Set("User-Agent", c.userAgent)
 	request.Header.Set("x-pm-appversion", c.appVersion)
 	request.Header.Set("x-pm-locale", "en_US")
-	request.Header.Set("x-pm-uid", cookie.uid)
 }
 
-// authenticate performs the full Proton authentication flow
-// to obtain an authenticated cookie (uid, token and session ID).
+// setAuthenticatedHeaders sets [c.setHeaders] headers plus the ones
+// identifying the authenticated session: the session UID and the access
+// token as a bearer token.
+func (c *apiClient) setAuthenticatedHeaders(request *http.Request, s session) {
+	c.setHeaders(request)
+	request.Header.Set("x-pm-uid", s.uid)
+	request.Header.Set("Authorization", "Bearer "+s.accessToken)
+}
+
+// authenticate performs the Proton VPN authentication flow to obtain an
+// authenticated session, made of a UID and a VPN-scoped access token.
 // If the account has TOTP two-factor authentication enabled, totpSecret must
 // be the account's TOTP secret (base32 string or otpauth:// URL), or
 // totpCode the temporary 6-digit code shown in the authenticator app. The
 // TOTP secret takes precedence when both are set.
 func (c *apiClient) authenticate(ctx context.Context, email, password, totpSecret, totpCode string,
-) (authCookie cookie, err error) {
-	sessionID, err := c.getSessionID(ctx)
-	if err != nil {
-		return cookie{}, fmt.Errorf("getting session ID: %w", err)
-	}
-
-	tokenType, accessToken, refreshToken, uid, err := c.getUnauthSession(ctx, sessionID)
-	if err != nil {
-		return cookie{}, fmt.Errorf("getting unauthenticated session data: %w", err)
-	}
-
-	cookieToken, err := c.cookieToken(ctx, sessionID, tokenType, accessToken, refreshToken, uid)
-	if err != nil {
-		return cookie{}, fmt.Errorf("getting cookie token: %w", err)
-	}
-
-	unauthCookie := cookie{
-		uid:       uid,
-		token:     cookieToken,
-		sessionID: sessionID,
-	}
+) (s session, err error) {
 	username, modulusPGPClearSigned, serverEphemeralBase64, saltBase64,
-		srpSessionHex, version, err := c.authInfo(ctx, email, unauthCookie)
+		srpSessionHex, version, err := c.authInfo(ctx, email)
 	if err != nil {
-		return cookie{}, fmt.Errorf("getting auth information: %w", err)
+		return session{}, fmt.Errorf("getting auth information: %w", err)
 	}
 
 	// Prepare SRP proof generator using Proton's official SRP parameters and hashing.
 	srpAuth, err := srp.NewAuth(version, username, []byte(password),
 		saltBase64, modulusPGPClearSigned, serverEphemeralBase64)
 	if err != nil {
-		return cookie{}, fmt.Errorf("initializing SRP auth: %w", err)
+		return session{}, fmt.Errorf("initializing SRP auth: %w", err)
 	}
 
 	// Generate SRP proofs (A, M1) with the usual 2048-bit modulus.
 	const modulusBits = 2048
 	proofs, err := srpAuth.GenerateProofs(modulusBits)
 	if err != nil {
-		return cookie{}, fmt.Errorf("generating SRP proofs: %w", err)
+		return session{}, fmt.Errorf("generating SRP proofs: %w", err)
 	}
 
-	authCookie, err = c.auth(ctx, unauthCookie, email, srpSessionHex, totpSecret, totpCode, proofs)
-	if err != nil {
-		return cookie{}, fmt.Errorf("authentifying: %w", err)
-	}
-
-	return authCookie, nil
+	return c.auth(ctx, email, srpSessionHex, totpSecret, totpCode, proofs)
 }
 
-func (c *apiClient) getSessionID(ctx context.Context) (sessionID string, err error) {
-	const url = "https://account.proton.me/vpn"
-	response, err := c.request(ctx, func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
-		}
-		return request, nil
-	})
-	if err != nil {
-		return "", err
-	}
-	err = response.Body.Close()
-	if err != nil {
-		return "", fmt.Errorf("closing response body: %w", err)
-	}
-
-	for _, cookie := range response.Cookies() {
-		if cookie.Name == "Session-Id" {
-			return cookie.Value, nil
-		}
-	}
-
-	return "", errors.New("session ID not found in cookies")
-}
-
-func (c *apiClient) getUnauthSession(ctx context.Context, sessionID string) (
-	tokenType, accessToken, refreshToken, uid string, err error,
-) {
-	unauthCookie := cookie{
-		sessionID: sessionID,
-	}
-	response, err := c.request(ctx, func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/auth/v4/sessions", nil)
-		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
-		}
-		c.setHeaders(request, unauthCookie)
-		return request, nil
-	})
-	if err != nil {
-		return "", "", "", "", err
-	}
-	defer response.Body.Close()
-
-	responseBody, err := io.ReadAll(response.Body)
-	if err != nil {
-		return "", "", "", "", fmt.Errorf("reading response body: %w", err)
-	} else if response.StatusCode != http.StatusOK {
-		return "", "", "", "", buildError(response.StatusCode, responseBody)
-	}
-
-	var data struct {
-		Code         uint     `json:"Code"`         // 1000 on success
-		AccessToken  string   `json:"AccessToken"`  // 32-chars lowercase and digits
-		RefreshToken string   `json:"RefreshToken"` // 32-chars lowercase and digits
-		TokenType    string   `json:"TokenType"`    // "Bearer"
-		Scopes       []string `json:"Scopes"`       // should be [] for our usage
-		UID          string   `json:"UID"`          // 32-chars lowercase and digits
-		LocalID      uint     `json:"LocalID"`      // 0 in my case
-	}
-
-	err = json.Unmarshal(responseBody, &data)
-	if err != nil {
-		return "", "", "", "", fmt.Errorf("decoding response body: %w", err)
-	}
-
-	const successCode = 1000
-	switch {
-	case data.Code != successCode:
-		return "", "", "", "", fmt.Errorf("response code %d is not expected success code %d",
-			data.Code, successCode)
-	case data.AccessToken == "":
-		return "", "", "", "", errors.New("access token is empty in response")
-	case data.RefreshToken == "":
-		return "", "", "", "", errors.New("refresh token is empty in response")
-	case data.TokenType == "":
-		return "", "", "", "", errors.New("token type is empty in response")
-	case data.UID == "":
-		return "", "", "", "", errors.New("UID is empty in response")
-	}
-	// Ignore Scopes and LocalID fields, we don't use them.
-
-	return data.TokenType, data.AccessToken, data.RefreshToken, data.UID, nil
-}
-
-func (c *apiClient) cookieToken(ctx context.Context, sessionID, tokenType, accessToken,
-	refreshToken, uid string,
-) (cookieToken string, err error) {
-	type requestBodySchema struct {
-		GrantType    string `json:"GrantType"`    // "refresh_token"
-		Persistent   uint   `json:"Persistent"`   // 0
-		RedirectURI  string `json:"RedirectURI"`  // "https://protonmail.com"
-		RefreshToken string `json:"RefreshToken"` // 32-chars lowercase and digits
-		ResponseType string `json:"ResponseType"` // "token"
-		State        string `json:"State"`        // 24-chars letters and digits
-		UID          string `json:"UID"`          // 32-chars lowercase and digits
-	}
-	requestBody := requestBodySchema{
-		GrantType:    "refresh_token",
-		Persistent:   0,
-		RedirectURI:  "https://protonmail.com",
-		RefreshToken: refreshToken,
-		ResponseType: "token",
-		State:        generateLettersDigits(c.generator, 24), //nolint:mnd
-		UID:          uid,
-	}
-
-	unauthCookie := cookie{
-		uid:       uid,
-		sessionID: sessionID,
-	}
-	response, err := c.request(ctx, func() (*http.Request, error) {
-		buffer := bytes.NewBuffer(nil)
-		encoder := json.NewEncoder(buffer)
-		if err := encoder.Encode(requestBody); err != nil { //nolint:gosec
-			return nil, fmt.Errorf("encoding request body: %w", err)
-		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/core/v4/auth/cookies", buffer)
-		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
-		}
-		c.setHeaders(request, unauthCookie)
-		request.Header.Set("Authorization", tokenType+" "+accessToken)
-		return request, nil
-	})
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-
-	responseBody, err := io.ReadAll(response.Body)
-	if err != nil {
-		return "", fmt.Errorf("reading response body: %w", err)
-	} else if response.StatusCode != http.StatusOK {
-		return "", buildError(response.StatusCode, responseBody)
-	}
-
-	var cookies struct {
-		Code           uint   `json:"Code"`           // 1000 on success
-		UID            string `json:"UID"`            // should match request UID
-		LocalID        uint   `json:"LocalID"`        // 0
-		RefreshCounter uint   `json:"RefreshCounter"` // 1
-	}
-	err = json.Unmarshal(responseBody, &cookies)
-	if err != nil {
-		return "", fmt.Errorf("decoding response body: %w", err)
-	}
-
-	const successCode = 1000
-	switch {
-	case cookies.Code != successCode:
-		return "", fmt.Errorf("response code %d is not expected success code %d",
-			cookies.Code, successCode)
-	case cookies.UID != requestBody.UID:
-		return "", fmt.Errorf("UID %s in response does not match request UID %s",
-			cookies.UID, requestBody.UID)
-	}
-	// Ignore LocalID and RefreshCounter fields, we don't use them.
-
-	for _, cookie := range response.Cookies() {
-		if cookie.Name == "AUTH-"+uid {
-			return cookie.Value, nil
-		}
-	}
-
-	return "", errors.New("auth cookie not found")
-}
-
-// authInfo fetches SRP parameters for the account.
-func (c *apiClient) authInfo(ctx context.Context, email string, unauthCookie cookie) (
+// authInfo fetches SRP parameters for the account, needed to compute the
+// SRP proofs sent to the authentication endpoint.
+func (c *apiClient) authInfo(ctx context.Context, email string) (
 	username, modulusPGPClearSigned, serverEphemeralBase64, saltBase64, srpSessionHex string,
 	version int, err error,
 ) {
-	type requestBodySchema struct {
-		Intent   string `json:"Intent"` // "Proton"
+	requestBody := struct {
 		Username string `json:"Username"`
-	}
-	requestBody := requestBodySchema{
-		Intent:   "Proton",
-		Username: email,
-	}
+	}{Username: email}
 
 	response, err := c.request(ctx, func() (*http.Request, error) {
 		buffer := bytes.NewBuffer(nil)
@@ -473,11 +284,11 @@ func (c *apiClient) authInfo(ctx context.Context, email string, unauthCookie coo
 		if err := encoder.Encode(requestBody); err != nil {
 			return nil, fmt.Errorf("encoding request body: %w", err)
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/core/v4/auth/info", buffer)
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/auth/info", buffer)
 		if err != nil {
 			return nil, fmt.Errorf("creating request: %w", err)
 		}
-		c.setHeaders(request, unauthCookie)
+		c.setHeaders(request)
 		request.Header.Set("Content-Type", "application/json")
 		return request, nil
 	})
@@ -533,55 +344,29 @@ func (c *apiClient) authInfo(ctx context.Context, email string, unauthCookie coo
 		return "", "", "", "", "", 0, errors.New("username is empty in response")
 	}
 
-	version = int(*info.Version) //nolint:gosec
+	version = int(*info.Version)
 	return info.Username, info.Modulus, info.ServerEphemeral, info.Salt,
 		info.SRPSession, version, nil
 }
 
-type cookie struct {
-	uid       string
-	token     string
-	sessionID string
-}
-
-func (c *cookie) String() string {
-	s := ""
-	if c.token != "" {
-		s += fmt.Sprintf("AUTH-%s=%s; ", c.uid, c.token)
-	}
-	if c.sessionID != "" {
-		s += fmt.Sprintf("Session-Id=%s; ", c.sessionID)
-	}
-	if c.token != "" {
-		s += "Tag=default; iaas=W10; Domain=proton.me; Feature=VPNDashboard:A"
-	}
-	return s
-}
-
-// auth performs the SRP proof submission to obtain the authentication cookie.
+// auth performs the SRP proof submission to obtain an authenticated session.
 // If the account has two-factor authentication enabled, the TOTP code
 // generated from totpSecret (or totpCode, the temporary 6-digit code, if no
 // secret is set) is submitted to the two-factor authentication endpoint to
 // complete the authentication.
-func (c *apiClient) auth(ctx context.Context, unauthCookie cookie,
-	username, srpSession, totpSecret, totpCode string,
+func (c *apiClient) auth(ctx context.Context, email, srpSession, totpSecret, totpCode string,
 	proofs *srp.Proofs,
-) (authCookie cookie, err error) {
-	clientEphemeral := base64.StdEncoding.EncodeToString(proofs.ClientEphemeral)
-	clientProof := base64.StdEncoding.EncodeToString(proofs.ClientProof)
-
-	type requestBodySchema struct {
-		ClientEphemeral string            `json:"ClientEphemeral"`   // base64(A)
-		ClientProof     string            `json:"ClientProof"`       // base64(M1)
-		Payload         map[string]string `json:"Payload,omitempty"` // not sure
-		SRPSession      string            `json:"SRPSession"`        // hexadecimal
-		Username        string            `json:"Username"`          // user@protonmail.com
-	}
-	requestBody := requestBodySchema{
-		ClientEphemeral: clientEphemeral,
-		ClientProof:     clientProof,
+) (s session, err error) {
+	requestBody := struct {
+		ClientEphemeral string `json:"ClientEphemeral"` // base64(A)
+		ClientProof     string `json:"ClientProof"`     // base64(M1)
+		SRPSession      string `json:"SRPSession"`      // hexadecimal
+		Username        string `json:"Username"`        // user@protonmail.com
+	}{
+		ClientEphemeral: base64.StdEncoding.EncodeToString(proofs.ClientEphemeral),
+		ClientProof:     base64.StdEncoding.EncodeToString(proofs.ClientProof),
 		SRPSession:      srpSession,
-		Username:        username,
+		Username:        email,
 	}
 
 	response, err := c.request(ctx, func() (*http.Request, error) {
@@ -590,24 +375,24 @@ func (c *apiClient) auth(ctx context.Context, unauthCookie cookie,
 		if err := encoder.Encode(requestBody); err != nil {
 			return nil, fmt.Errorf("encoding request body: %w", err)
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/core/v4/auth", buffer)
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/auth", buffer)
 		if err != nil {
 			return nil, fmt.Errorf("creating request: %w", err)
 		}
-		c.setHeaders(request, unauthCookie)
+		c.setHeaders(request)
 		request.Header.Set("Content-Type", "application/json")
 		return request, nil
 	})
 	if err != nil {
-		return cookie{}, err
+		return session{}, err
 	}
 	defer response.Body.Close()
 
 	responseBody, err := io.ReadAll(response.Body)
 	if err != nil {
-		return cookie{}, fmt.Errorf("reading response body: %w", err)
+		return session{}, fmt.Errorf("reading response body: %w", err)
 	} else if response.StatusCode != http.StatusOK {
-		return cookie{}, buildError(response.StatusCode, responseBody)
+		return session{}, buildError(response.StatusCode, responseBody)
 	}
 
 	// twoFAStatus is the bitmask of two-factor authentication methods enabled
@@ -631,280 +416,135 @@ func (c *apiClient) auth(ctx context.Context, unauthCookie cookie,
 	}
 
 	var auth struct {
-		Code              uint        `json:"Code"`         // 1000 on success
-		LocalID           uint        `json:"LocalID"`      // 7 in my case
-		Scopes            []string    `json:"Scopes"`       // this should contain "vpn". Same as `Scope` field value.
-		UID               string      `json:"UID"`          // same as `Uid` field value
-		UserID            string      `json:"UserID"`       // base64
-		EventID           string      `json:"EventID"`      // base64
-		PasswordMode      uint        `json:"PasswordMode"` // 1 in my case
-		ServerProof       string      `json:"ServerProof"`  // base64(M2)
-		TwoFactor         twoFAStatus `json:"TwoFactor"`    // 0 if 2FA not required
-		TwoFA             twoFAInfo   `json:"2FA"`
-		TemporaryPassword uint        `json:"TemporaryPassword"` // 0 in my case
+		Code        uint        `json:"Code"` // 1000 on success
+		UID         string      `json:"UID"`  // 32-chars lowercase and digits
+		AccessToken string      `json:"AccessToken"`
+		Scopes      []string    `json:"Scopes"`      // should contain "vpn"
+		ServerProof string      `json:"ServerProof"` // base64(M2)
+		TwoFactor   twoFAStatus `json:"TwoFactor"`   // 0 if 2FA not required
+		TwoFA       twoFAInfo   `json:"2FA"`
 	}
 
 	err = json.Unmarshal(responseBody, &auth)
 	if err != nil {
-		return cookie{}, fmt.Errorf("decoding response body: %w", err)
+		return session{}, fmt.Errorf("decoding response body: %w", err)
 	}
 
 	m2, err := base64.StdEncoding.DecodeString(auth.ServerProof)
 	if err != nil {
-		return cookie{}, fmt.Errorf("decoding server proof: %w", err)
+		return session{}, fmt.Errorf("decoding server proof: %w", err)
 	}
 	if !bytes.Equal(m2, proofs.ExpectedServerProof) {
-		return cookie{}, fmt.Errorf("server proof from server %x is not expected proof %x",
+		return session{}, fmt.Errorf("server proof from server %x is not expected proof %x",
 			m2, proofs.ExpectedServerProof)
 	}
 
 	const successCode = 1000
 	switch {
 	case auth.Code != successCode:
-		return cookie{}, fmt.Errorf("response code %d is not expected success code %d",
+		return session{}, fmt.Errorf("response code %d is not expected success code %d",
 			auth.Code, successCode)
-	case auth.UID != unauthCookie.uid:
-		return cookie{}, fmt.Errorf("UID %s in response does not match request UID %s",
-			auth.UID, unauthCookie.uid)
+	case auth.UID == "":
+		return session{}, errors.New("UID is empty in auth response")
+	case auth.AccessToken == "":
+		return session{}, errors.New("access token is empty in auth response")
 	}
+
+	s = session{uid: auth.UID, accessToken: auth.AccessToken}
 
 	// If two-factor authentication is required, submit the TOTP code to the
 	// two-factor authentication endpoint to complete the authentication.
 	//
-	// When 2FA is enabled, the response only contains the partial scopes of
-	// the session before 2FA (e.g. [self parent user twofactor]), and the
-	// "vpn" scope is only granted once 2FA is complete, so the "vpn" scope
-	// check is deferred to checkVPNScope.
+	// The access token returned before two-factor authentication only carries
+	// the partial session scopes (e.g. [self parent user twofactor]), and the
+	// "vpn" scope is only granted once the two-factor code is accepted.
 	twoFAMask := auth.TwoFactor | auth.TwoFA.Enabled
 	if twoFAMask != twoFADisabled {
 		switch {
 		case twoFAMask&twoFAHasTOTP != 0:
 			code, err := twoFactorCode(totpSecret, totpCode, time.Now())
 			if err != nil {
-				return cookie{}, err
+				return session{}, err
 			}
-			authCookie, err = c.auth2FA(ctx, unauthCookie, response, code)
-			if err != nil {
-				return cookie{}, err
-			}
-
-			return c.checkVPNScope(ctx, authCookie)
+			return c.auth2FA(ctx, s, code)
 		case twoFAMask&twoFAHasFIDO2 != 0:
-			return cookie{}, errors.New("FIDO2 two-factor authentication is enabled on this account, " +
+			return session{}, errors.New("FIDO2 two-factor authentication is enabled on this account, " +
 				"which is not supported, please enable TOTP two-factor authentication instead")
 		default:
-			return cookie{}, fmt.Errorf("unknown two-factor authentication method %d", twoFAMask)
+			return session{}, fmt.Errorf("unknown two-factor authentication method %d", twoFAMask)
 		}
 	}
 
 	// Without 2FA, the response directly grants the full session, so check
 	// that the account has the "vpn" scope.
 	if !slices.Contains(auth.Scopes, "vpn") {
-		return cookie{}, fmt.Errorf("VPN scope not found in scopes %v", auth.Scopes)
+		return session{}, fmt.Errorf("VPN scope not found in scopes %v", auth.Scopes)
 	}
 
-	token, found := authCookieFromResponse(response, unauthCookie.uid)
-	if !found {
-		return cookie{}, fmt.Errorf("auth cookie not found in HTTP headers %s, response body: %s",
-			httpHeadersToString(response.Header), responseBody)
-	}
-	authCookie = unauthCookie
-	authCookie.token = token
-
-	return authCookie, nil
+	return s, nil
 }
 
 // auth2FA submits the TOTP code to complete two-factor authentication.
-// The request carries the AUTH-<uid> token from the auth response if it sets
-// one, otherwise it falls back to the unauthenticated token.
-func (c *apiClient) auth2FA(ctx context.Context, unauthCookie cookie,
-	authResponse *http.Response, totpCode string,
-) (authCookie cookie, err error) {
-	type requestBodySchema struct {
+// Proton upgrades the access token scopes server-side, so the token is kept
+// unless the response returns a new one.
+func (c *apiClient) auth2FA(ctx context.Context, s session, totpCode string) (
+	updatedSession session, err error,
+) {
+	requestBody := struct {
 		TwoFactorCode string `json:"TwoFactorCode"`
-	}
-	twoFACookie := unauthCookie
-	if token, ok := authCookieFromResponse(authResponse, unauthCookie.uid); ok {
-		twoFACookie.token = token
-	}
+	}{TwoFactorCode: totpCode}
 
 	response, err := c.request(ctx, func() (*http.Request, error) {
 		buffer := bytes.NewBuffer(nil)
 		encoder := json.NewEncoder(buffer)
-		if err := encoder.Encode(requestBodySchema{TwoFactorCode: totpCode}); err != nil {
+		if err := encoder.Encode(requestBody); err != nil {
 			return nil, fmt.Errorf("encoding request body: %w", err)
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/core/v4/auth/2fa", buffer)
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.apiURLBase+"/auth/2fa", buffer)
 		if err != nil {
 			return nil, fmt.Errorf("creating request: %w", err)
 		}
-		c.setHeaders(request, twoFACookie)
+		c.setAuthenticatedHeaders(request, s)
 		request.Header.Set("Content-Type", "application/json")
 		return request, nil
 	})
 	if err != nil {
-		return cookie{}, err
+		return session{}, err
 	}
 	defer response.Body.Close()
 
 	responseBody, err := io.ReadAll(response.Body)
 	if err != nil {
-		return cookie{}, fmt.Errorf("reading response body: %w", err)
+		return session{}, fmt.Errorf("reading response body: %w", err)
 	} else if response.StatusCode != http.StatusOK {
-		return cookie{}, buildError(response.StatusCode, responseBody)
+		return session{}, buildError(response.StatusCode, responseBody)
 	}
 
 	var twoFA struct {
-		Code uint   `json:"Code"` // 1000 on success
-		UID  string `json:"UID"`
+		Code        uint     `json:"Code"` // 1000 on success
+		AccessToken string   `json:"AccessToken"`
+		Scopes      []string `json:"Scopes"`
 	}
 	err = json.Unmarshal(responseBody, &twoFA)
 	if err != nil {
-		return cookie{}, fmt.Errorf("decoding response body: %w", err)
+		return session{}, fmt.Errorf("decoding response body: %w", err)
 	}
 
 	const successCode = 1000
-	switch {
-	case twoFA.Code != successCode:
-		return cookie{}, fmt.Errorf("response code %d is not expected success code %d: %s",
+	if twoFA.Code != successCode {
+		return session{}, fmt.Errorf("response code %d is not expected success code %d: %s",
 			twoFA.Code, successCode, responseBody)
-	case twoFA.UID != "" && twoFA.UID != unauthCookie.uid:
-		return cookie{}, fmt.Errorf("UID %s in response does not match request UID %s",
-			twoFA.UID, unauthCookie.uid)
+	}
+	if !slices.Contains(twoFA.Scopes, "vpn") {
+		return session{}, fmt.Errorf("VPN scope not found in scopes %v after two-factor authentication",
+			twoFA.Scopes)
 	}
 
-	// A successful two-factor response does not set a new AUTH-<uid> cookie:
-	// Proton upgrades the session server-side. The cookie set by the
-	// authentication response carries the full scopes once two-factor
-	// completes, so keep it; use the two-factor response cookie instead if
-	// it sets a new one.
-	authCookie = unauthCookie
-	if token, found := authCookieFromResponse(authResponse, unauthCookie.uid); found {
-		authCookie.token = token
+	updatedSession = s
+	if twoFA.AccessToken != "" {
+		updatedSession.accessToken = twoFA.AccessToken
 	}
-	if token, found := authCookieFromResponse(response, unauthCookie.uid); found {
-		authCookie.token = token
-	}
-
-	return authCookie, nil
-}
-
-// refreshSessionToken re-issues the AUTH-<uid> session cookie for the
-// current session state, like Proton's web clients do on stale session
-// errors (POST auth/refresh).
-func (c *apiClient) refreshSessionToken(ctx context.Context, authCookie cookie) (
-	token string, err error,
-) {
-	response, err := c.request(ctx, func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(ctx,
-			http.MethodPost, c.apiURLBase+"/auth/refresh", nil)
-		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
-		}
-		c.setHeaders(request, authCookie)
-		return request, nil
-	})
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-
-	responseBody, err := io.ReadAll(response.Body)
-	if err != nil {
-		return "", fmt.Errorf("reading response body: %w", err)
-	} else if response.StatusCode != http.StatusOK {
-		return "", buildError(response.StatusCode, responseBody)
-	}
-
-	token, found := authCookieFromResponse(response, authCookie.uid)
-	if !found {
-		return "", errors.New("auth cookie not found in response")
-	}
-	return token, nil
-}
-
-// checkVPNScope queries the scopes of the authenticated session and checks
-// that the account has the "vpn" scope.
-func (c *apiClient) checkVPNScope(ctx context.Context, authCookie cookie) (cookie, error) {
-	response, err := c.request(ctx, func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.apiURLBase+"/core/v4/auth/scopes", nil)
-		if err != nil {
-			return nil, fmt.Errorf("creating request: %w", err)
-		}
-		c.setHeaders(request, authCookie)
-		return request, nil
-	})
-	if err != nil {
-		return cookie{}, fmt.Errorf("executing request: %w", err)
-	}
-	defer response.Body.Close()
-
-	responseBody, err := io.ReadAll(response.Body)
-	if err != nil {
-		return cookie{}, fmt.Errorf("reading response body: %w", err)
-	} else if response.StatusCode != http.StatusOK {
-		return cookie{}, buildError(response.StatusCode, responseBody)
-	}
-
-	var scopes struct {
-		Scopes []string `json:"Scopes"`
-	}
-	err = json.Unmarshal(responseBody, &scopes)
-	if err != nil {
-		return cookie{}, fmt.Errorf("decoding response body: %w", err)
-	}
-
-	if !slices.Contains(scopes.Scopes, "vpn") {
-		return cookie{}, fmt.Errorf("VPN scope not found in scopes %v", scopes.Scopes)
-	}
-
-	return authCookie, nil
-}
-
-// authCookieFromResponse extracts the value of the AUTH-<uid> cookie from the
-// Set-Cookie HTTP response headers.
-func authCookieFromResponse(response *http.Response, uid string) (token string, found bool) {
-	prefix := "AUTH-" + uid + "="
-	for _, setCookieHeader := range response.Header.Values("Set-Cookie") {
-		for _, part := range strings.Split(setCookieHeader, ";") {
-			if strings.HasPrefix(part, prefix) {
-				return strings.TrimPrefix(part, prefix), true
-			}
-		}
-	}
-	return "", false
-}
-
-// generateLettersDigits mimicing Proton's own random string generator:
-// https://github.com/ProtonMail/WebClients/blob/e4d7e4ab9babe15b79a131960185f9f8275512cd/packages/utils/generateLettersDigits.ts
-func generateLettersDigits(rng *rand.ChaCha8, length uint) string {
-	const charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	return generateFromCharset(rng, length, charset)
-}
-
-func generateFromCharset(rng *rand.ChaCha8, length uint, charset string) string {
-	result := make([]byte, length)
-	randomBytes := make([]byte, length)
-	_, _ = rng.Read(randomBytes)
-	for i := range length {
-		result[i] = charset[int(randomBytes[i])%len(charset)]
-	}
-	return string(result)
-}
-
-func httpHeadersToString(headers http.Header) string {
-	var builder strings.Builder
-	first := true
-	for key, values := range headers {
-		for _, value := range values {
-			if !first {
-				builder.WriteString(", ")
-			}
-			fmt.Fprintf(&builder, "%s: %s", key, value)
-			first = false
-		}
-	}
-	return builder.String()
+	return updatedSession, nil
 }
 
 // twoFactorCode returns the two-factor code to submit to Proton: the TOTP
@@ -1030,40 +670,17 @@ type physicalServer struct {
 	X25519PublicKey string     `json:"X25519PublicKey"`
 }
 
-// fetchServers fetches the logical servers, re-issuing the session cookie
-// and retrying once when the session cookie does not carry the "vpn" scope
-// yet, which happens when it was issued before the two-factor
-// authentication completion.
-func (c *apiClient) fetchServers(ctx context.Context, cookie cookie) (
-	data apiData, err error,
-) {
-	data, err = c.fetchServersOnce(ctx, cookie)
-	if err == nil {
-		return data, nil
-	}
-	if !isInsufficientScopeError(err) {
-		return data, err
-	}
-	// Re-issue the session cookie for the current session state, like
-	// Proton's web clients do on stale session errors.
-	refreshedToken, refreshErr := c.refreshSessionToken(ctx, cookie)
-	if refreshErr != nil {
-		return data, fmt.Errorf("session cookie does not have the \"vpn\" scope, "+
-			"and re-issuing it failed: %w", refreshErr)
-	}
-	cookie.token = refreshedToken
-	return c.fetchServersOnce(ctx, cookie)
-}
-
-func (c *apiClient) fetchServersOnce(ctx context.Context, cookie cookie) (
-	data apiData, err error,
-) {
+// fetchServers fetches the logical servers. The access token of the session
+// must hold the "vpn" scope, which is only granted by the Proton VPN API
+// gateway (see [apiClient.authenticate]).
+func (c *apiClient) fetchServers(ctx context.Context, s session) (data apiData, err error) {
 	response, err := c.request(ctx, func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.apiURLBase+"/vpn/v1/logicals?WithIpV6=1", nil)
+		request, err := http.NewRequestWithContext(ctx,
+			http.MethodGet, c.apiURLBase+"/vpn/v1/logicals?WithIpV6=1", nil)
 		if err != nil {
 			return nil, err
 		}
-		c.setHeaders(request, cookie)
+		c.setAuthenticatedHeaders(request, s)
 		return request, nil
 	})
 	if err != nil {
@@ -1071,13 +688,14 @@ func (c *apiClient) fetchServersOnce(ctx context.Context, cookie cookie) (
 	}
 	defer response.Body.Close()
 
-	if response.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(response.Body)
-		return data, buildError(response.StatusCode, b)
+	responseBody, err := io.ReadAll(response.Body)
+	if err != nil {
+		return data, fmt.Errorf("reading response body: %w", err)
+	} else if response.StatusCode != http.StatusOK {
+		return data, buildError(response.StatusCode, responseBody)
 	}
 
-	decoder := json.NewDecoder(response.Body)
-	if err := decoder.Decode(&data); err != nil {
+	if err := json.Unmarshal(responseBody, &data); err != nil {
 		return data, fmt.Errorf("decoding response body: %w", err)
 	}
 
@@ -1116,21 +734,4 @@ func (e *apiError) Error() string {
 
 func buildError(httpCode int, body []byte) error {
 	return &apiError{httpCode: httpCode, body: body}
-}
-
-// isInsufficientScopeError reports whether the error is a Proton "access
-// token does not have sufficient scope" error (code 9106).
-func isInsufficientScopeError(err error) bool {
-	var apiErr *apiError
-	if !errors.As(err, &apiErr) {
-		return false
-	}
-	var protonError struct {
-		Code *int `json:"Code"`
-	}
-	if jsonErr := json.Unmarshal(apiErr.body, &protonError); jsonErr != nil || protonError.Code == nil {
-		return false
-	}
-	const insufficientScopeCode = 9106
-	return *protonError.Code == insufficientScopeCode
 }

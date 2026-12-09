@@ -6,26 +6,24 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
-	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/provider/common"
 	htmlutils "github.com/qdm12/gluetun/internal/updater/html"
 	"golang.org/x/net/html"
 )
 
-func fetchServers(ctx context.Context, client *http.Client,
+func fetchLocations(ctx context.Context, client *http.Client,
 	warner common.Warner,
-) (servers []models.Server, err error) {
+) (locations []location, err error) {
 	const url = "https://www.vpnsecure.me/locations/"
 	rootNode, err := htmlutils.Fetch(ctx, client, url)
 	if err != nil {
 		return nil, fmt.Errorf("fetching HTML code: %w", err)
 	}
 
-	servers, warnings, err := parseHTML(rootNode)
+	locations, warnings, err := parseHTML(rootNode)
 	for _, warning := range warnings {
 		warner.Warn(warning)
 	}
@@ -33,245 +31,136 @@ func fetchServers(ctx context.Context, client *http.Client,
 		return nil, fmt.Errorf("parsing HTML code: %w", err)
 	}
 
-	return servers, nil
+	return locations, nil
 }
 
-const divString = "div"
+// location is a country entry of the locations page.
+// The page states how many servers a country has without naming them,
+// hence the serverCount field instead of a list of hostnames.
+type location struct {
+	country     string
+	code        string
+	serverCount int
+	// cities is empty when the page does not state any city,
+	// and has a single element when all servers of the country
+	// are located in the same city.
+	cities []string
+}
 
-func parseHTML(rootNode *html.Node) (servers []models.Server,
+// city returns the city name shared by all the servers of the location, or an
+// empty string when they are spread over multiple cities, since the page does
+// not associate servers with cities.
+func (l location) city() string {
+	if len(l.cities) != 1 {
+		return ""
+	}
+	return l.cities[0]
+}
+
+// hostname returns the hostname of the server of the location having the given
+// number. Every country is numbered from 1 since the website was redesigned, and
+// the hostnames suffixed with 0 (eg ca0.isponeder.com) are left over from the
+// servers of the previous generation, numbered from 0 and decommissioned since.
+func (l location) hostname(number int) string {
+	return fmt.Sprintf("%s%d.isponeder.com", l.code, number)
+}
+
+func parseHTML(rootNode *html.Node) (locations []location,
 	warnings []string, err error,
 ) {
-	// Find div container for all servers, searching with BFS.
-	serversDiv := htmlutils.BFS(rootNode, htmlutils.MatchID("servers"))
-	if serversDiv == nil {
-		return nil, nil, htmlutils.WrapError(errors.New("HTML servers container div not found"), rootNode)
+	// Find the list containing all the countries, searching with BFS.
+	listNode := htmlutils.BFS(rootNode, htmlutils.MatchID("loc-grid"))
+	if listNode == nil {
+		return nil, nil, htmlutils.WrapError(errors.New("HTML locations list not found"), rootNode)
 	}
 
-	for countryNode := serversDiv.FirstChild; countryNode != nil; countryNode = countryNode.NextSibling {
-		if countryNode.Data != divString ||
-			!htmlutils.HasClassStrings(countryNode, "box", "dark-gray") {
+	for _, locationNode := range htmlutils.DirectChildren(listNode, htmlutils.MatchData("li")) {
+		if !htmlutils.HasClassStrings(locationNode, "loc") {
 			continue
 		}
 
-		country := findCountry(countryNode)
-		if country == "" {
-			warnings = append(warnings, htmlutils.WrapWarning("country not found", countryNode))
+		loc, warning := parseLocationNode(locationNode)
+		if warning != "" {
+			warnings = append(warnings, warning)
 			continue
 		}
 
-		// Find all server tables within this country container
-		for serverNode := countryNode.FirstChild; serverNode != nil; serverNode = serverNode.NextSibling {
-			if serverNode.Data != divString {
-				continue
-			}
-			if !htmlutils.HasClassStrings(serverNode, "box", "white") {
-				continue
-			}
-
-			server, warning := parseServerNode(serverNode, country)
-			if warning != "" {
-				warnings = append(warnings, warning)
-				continue
-			}
-			servers = append(servers, server)
-		}
+		locations = append(locations, loc)
 	}
 
-	return servers, warnings, nil
+	return locations, warnings, nil
 }
 
-func parseServerNode(node *html.Node, country string) (
-	server models.Server, warning string,
-) {
-	// Find the table within this server box
-	tableNode := htmlutils.DirectChild(node, func(n *html.Node) bool {
-		return n != nil && n.Data == "table"
-	})
-	if tableNode == nil {
-		return server, htmlutils.WrapWarning("server table not found", node)
+var (
+	countryCodePattern = regexp.MustCompile(`^[a-z]{2}$`)
+	serverCountPattern = regexp.MustCompile(`^(\d+) server`)
+	citiesLabelPattern = regexp.MustCompile(`(?i)^(?:city|cities)\s*:\s*`)
+)
+
+func parseLocationNode(node *html.Node) (loc location, warning string) {
+	loc.code = strings.ToLower(htmlutils.Attribute(node, "data-cc"))
+	if !countryCodePattern.MatchString(loc.code) {
+		return location{}, htmlutils.WrapWarning("country code not found", node)
 	}
 
-	// Check status from green-circle in thead
-	isUp := hasGreenCircle(tableNode)
-	if !isUp {
-		warning := "skipping server which is not up"
-		return server, htmlutils.WrapWarning(warning, tableNode)
-	}
-
-	// Extract city from thead
-	city := findCity(tableNode)
-	if city == "" {
-		return server, htmlutils.WrapWarning("city not found", tableNode)
-	}
-
-	// Extract server identifier (e.g., "AU #01") from thead
-	serverID := findServerID(tableNode)
-	if serverID == "" {
-		return server, htmlutils.WrapWarning("server ID not found", tableNode)
-	}
-
-	hostname, err := buildHostname(serverID)
-	if err != nil {
-		return server, htmlutils.WrapWarning(fmt.Sprintf("invalid server ID %q: %v", serverID, err), tableNode)
-	}
-
-	// Check for Dedicated IP feature (maps to Premium)
-	premium := hasFeature(tableNode, "Dedicated IP")
-
-	return models.Server{
-		Country:  country,
-		City:     city,
-		Hostname: hostname,
-		Premium:  premium,
-	}, ""
-}
-
-var serverIDPattern = regexp.MustCompile(`^([A-Z]{2})\s*#\s*(\d+)$`)
-
-func buildHostname(serverID string) (string, error) {
-	const expectedSubmatches = 3
-	matches := serverIDPattern.FindStringSubmatch(serverID)
-	if len(matches) != expectedSubmatches {
-		return "", errors.New("unexpected format")
-	}
-	countryCode := strings.ToLower(matches[1])
-	serverNum := strings.TrimLeft(matches[2], "0")
-	return fmt.Sprintf("%s%s.isponeder.com", countryCode, serverNum), nil
-}
-
-func findCountry(countryNode *html.Node) (country string) {
-	h3Node := htmlutils.DirectChild(countryNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "h3"
-	})
+	h3Node := htmlutils.BFS(node, htmlutils.MatchData("h3"))
 	if h3Node == nil {
-		return ""
+		return location{}, htmlutils.WrapWarning("country not found", node)
+	}
+	const minCountryNameBytes = 2 // bytes
+	loc.country = strings.TrimSpace(getTextContent(h3Node))
+	if len(loc.country) < minCountryNameBytes {
+		return location{}, htmlutils.WrapWarning("country not found", node)
 	}
 
-	// Extract text content from h3, trimming the flag emoji and whitespace
-	var sb strings.Builder
-	for child := h3Node.FirstChild; child != nil; child = child.NextSibling {
-		if child.Type == html.TextNode {
-			sb.WriteString(child.Data)
-		}
+	countNode := htmlutils.BFS(node, func(node *html.Node) bool {
+		return node != nil && node.Data == "span" &&
+			htmlutils.HasClassStrings(node, "n")
+	})
+	if countNode == nil {
+		return location{}, htmlutils.WrapWarning(
+			fmt.Sprintf("server count not found for country %s", loc.country), node)
 	}
-	country = strings.TrimSpace(sb.String())
-	// Strip leading emoji (flag) - flags are typically composed emoji characters
-	for len(country) > 0 {
-		r, size := utf8.DecodeRuneInString(country)
-		if !isEmojiRune(r) {
-			break
-		}
-		country = country[size:]
+	const minCountSubmatches = 2
+	matches := serverCountPattern.FindStringSubmatch(strings.TrimSpace(getTextContent(countNode)))
+	if len(matches) != minCountSubmatches {
+		return location{}, htmlutils.WrapWarning(
+			fmt.Sprintf("server count not found for country %s", loc.country), node)
 	}
-	country = strings.TrimSpace(country)
-	return country
+	const maxServerCount = 100
+	serverCount, err := strconv.Atoi(matches[1])
+	if err != nil || serverCount < 1 || serverCount > maxServerCount {
+		return location{}, htmlutils.WrapWarning(
+			fmt.Sprintf("invalid server count for country %s", loc.country), node)
+	}
+	loc.serverCount = serverCount
+
+	loc.cities = findCities(node)
+
+	return loc, ""
 }
 
-func findCity(tableNode *html.Node) (city string) {
-	const minThCount = 2
-	theadNode := htmlutils.DirectChild(tableNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "thead"
+func findCities(node *html.Node) (cities []string) {
+	citiesNode := htmlutils.BFS(node, func(node *html.Node) bool {
+		return node != nil && node.Data == "p" &&
+			htmlutils.HasClassStrings(node, "loc-cities")
 	})
-	if theadNode == nil {
-		return ""
+	if citiesNode == nil {
+		return nil
 	}
 
-	// Find the second <th> which contains the city name
-	thNodes := htmlutils.BFS(theadNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "th"
-	})
-	if thNodes == nil {
-		return ""
-	}
+	// The <b>City:</b> / <b>Cities:</b> label is an element node,
+	// so it is already excluded from the text content.
+	text := citiesLabelPattern.ReplaceAllString(strings.TrimSpace(getTextContent(citiesNode)), "")
 
-	// Collect th nodes in order
-	var ths []*html.Node
-	for node := thNodes; node != nil; node = node.NextSibling {
-		if node.Data == "th" {
-			ths = append(ths, node)
-		}
-	}
-	if len(ths) < minThCount {
-		return ""
-	}
-
-	// Second th contains the city
-	return strings.TrimSpace(getTextContent(ths[1]))
-}
-
-func findServerID(tableNode *html.Node) (serverID string) {
-	theadNode := htmlutils.DirectChild(tableNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "thead"
-	})
-	if theadNode == nil {
-		return ""
-	}
-
-	// Find the right-aligned th which contains the server ID
-	for node := htmlutils.BFS(theadNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "th"
-	}); node != nil; node = node.NextSibling {
-		if node.Data == "th" && htmlutils.HasClassStrings(node, "right") {
-			return strings.TrimSpace(getTextContent(node))
+	for _, city := range strings.Split(text, ",") {
+		city = strings.TrimSpace(city)
+		if city != "" {
+			cities = append(cities, city)
 		}
 	}
 
-	return ""
-}
-
-func hasGreenCircle(tableNode *html.Node) bool {
-	return htmlutils.BFS(tableNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "div" &&
-			htmlutils.HasClassStrings(n, "green-circle")
-	}) != nil
-}
-
-func hasFeature(tableNode *html.Node, featureName string) bool {
-	tbodyNode := htmlutils.DirectChild(tableNode, func(n *html.Node) bool {
-		return n != nil && n.Data == "tbody"
-	})
-	if tbodyNode == nil {
-		return false
-	}
-
-	for trNode := tbodyNode.FirstChild; trNode != nil; trNode = trNode.NextSibling {
-		if trNode.Data != "tr" {
-			continue
-		}
-
-		// Collect td cells in this row
-		var tds []*html.Node
-		for tdNode := trNode.FirstChild; tdNode != nil; tdNode = tdNode.NextSibling {
-			if tdNode.Data == "td" {
-				tds = append(tds, tdNode)
-			}
-		}
-		if len(tds) == 0 {
-			continue
-		}
-
-		feature := strings.TrimSpace(getTextContent(tds[0]))
-		if feature != featureName {
-			continue
-		}
-
-		// If only one td with colspan spanning columns, feature exists
-		if len(tds) == 1 && htmlutils.Attribute(tds[0], "colspan") != "" {
-			return true
-		}
-
-		// Otherwise check for pink-check icon in subsequent td cells
-		for _, td := range tds[1:] {
-			if htmlutils.BFS(td, func(n *html.Node) bool {
-				return n != nil && n.Data == "img" &&
-					strings.Contains(htmlutils.Attribute(n, "src"), "pink-check")
-			}) != nil {
-				return true
-			}
-		}
-	}
-
-	return false
+	return cities
 }
 
 func getTextContent(node *html.Node) string {
@@ -282,29 +171,4 @@ func getTextContent(node *html.Node) string {
 		}
 	}
 	return sb.String()
-}
-
-func isEmojiRune(r rune) bool {
-	for _, rangeStart := range []struct{ lo, hi rune }{
-		// Emoticons
-		{0x1F600, 0x1F64F},
-		// Misc Symbols and Pictographs
-		{0x1F300, 0x1F5FF},
-		// Transport and Map Symbols
-		{0x1F680, 0x1F6FF},
-		// Flags (regional indicator symbols + flag emojis)
-		{0x1F1E0, 0x1F1FF},
-		{0x1F100, 0x1F10A},
-		// Supplemental Symbols
-		{0x1F900, 0x1F9FF},
-	} {
-		if r >= rangeStart.lo && r <= rangeStart.hi {
-			return true
-		}
-	}
-	// Catch-all for non-ASCII emoji using Unicode category
-	if r > 0x7E && unicode.In(r, unicode.So) {
-		return true
-	}
-	return false
 }

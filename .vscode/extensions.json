@@ -3,6 +3,6 @@
   // to develop this project.
   "recommendations": [
     "golang.go",
-    "davidanson.vscode-markdownlint",
+    "rvben.rumdl",
   ],
 }

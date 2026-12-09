@@ -1,18 +1,41 @@
 package dns
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/rand/v2"
 	"net/http"
-	"sort"
-	"strings"
+	"net/netip"
+	"slices"
 )
 
-func leakCheck(ctx context.Context, client *http.Client) (report string, err error) {
+// checkResolvers logs the DNS resolvers detected through the tunnel by the
+// ipleak.net service, when the resolver check is enabled. This is purely
+// informational: it cannot tell if the detected resolvers are the expected ones.
+func (l *Loop) checkResolvers(ctx context.Context, checkEnabled bool) {
+	if !checkEnabled {
+		return
+	}
+
+	resolvers, err := detectResolvers(ctx, l.client)
+	if err != nil {
+		l.logger.Warnf("detecting DNS resolvers through the tunnel: %s", err)
+		return
+	}
+
+	l.logger.Infof("DNS resolvers detected through the tunnel: %v", resolvers)
+}
+
+// detectResolvers resolves the name of a randomly generated subdomain of
+// ipleak.net several times, and returns the IP addresses of the DNS resolvers
+// that answered, sorted by address.
+func detectResolvers(ctx context.Context, client *http.Client) (
+	resolvers []netip.Addr, err error,
+) {
 	const sessionLength = 40
 	session := generateRandomString(sessionLength)
 
@@ -48,10 +71,23 @@ func leakCheck(ctx context.Context, client *http.Client) (report string, err err
 	}
 
 	if err != nil {
-		return "", err
+		return nil, err
+	} else if len(dnsToCount) == 0 {
+		// ipleak.net does not see every resolver, Google Public DNS for example.
+		return nil, errors.New("no DNS resolver detected")
 	}
 
-	return formatPercentages(dnsToCount), nil
+	resolvers = make([]netip.Addr, 0, len(dnsToCount))
+	for resolver := range dnsToCount {
+		addr, err := netip.ParseAddr(resolver)
+		if err != nil {
+			return nil, fmt.Errorf("parsing resolver address %s: %w", resolver, err)
+		}
+		resolvers = append(resolvers, addr)
+	}
+	slices.SortFunc(resolvers, netip.Addr.Compare)
+
+	return resolvers, nil
 }
 
 func generateRandomString(length uint) string {
@@ -90,11 +126,6 @@ func triggerDNSQuery(ctx context.Context, client *http.Client, session string) (
 			response.StatusCode, response.Status, string(data))
 	}
 
-	type ipLeakData struct {
-		Session string          `json:"session"`
-		IP      map[string]uint `json:"ip"`
-	}
-
 	var parsed ipLeakData
 	err = json.Unmarshal(data, &parsed)
 	if err != nil {
@@ -106,33 +137,28 @@ func triggerDNSQuery(ctx context.Context, client *http.Client, session string) (
 	return parsed.IP, nil
 }
 
-func formatPercentages(data map[string]uint) string {
-	if len(data) == 0 {
-		return ""
+type ipLeakData struct {
+	Session string      `json:"session"`
+	IP      dnsCounters `json:"ip"`
+}
+
+// dnsCounters maps each DNS resolver IP address detected to the number
+// of times it was detected.
+type dnsCounters map[string]uint
+
+// UnmarshalJSON accepts an empty JSON array `[]` as an empty map, since
+// ipleak.net encodes the "ip" field as `[]` instead of `{}` when no DNS
+// resolver was detected for the session (yet).
+func (d *dnsCounters) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("[]")) {
+		*d = dnsCounters{}
+		return nil
 	}
-
-	var total uint
-	keys := make([]string, 0, len(data))
-	for k, v := range data {
-		total += v
-		keys = append(keys, k)
+	var m map[string]uint
+	err := json.Unmarshal(data, &m)
+	if err != nil {
+		return err
 	}
-
-	sort.Slice(keys, func(i, j int) bool {
-		if data[keys[i]] == data[keys[j]] {
-			return keys[i] < keys[j] // Tie-breaker: alphabetical
-		}
-		return data[keys[i]] > data[keys[j]]
-	})
-
-	results := make([]string, len(keys))
-	for i, key := range keys {
-		var pct float64
-		if total > 0 {
-			pct = math.Ceil((float64(data[key]) / float64(total)) * 100) //nolint:mnd
-		}
-		results[i] = fmt.Sprintf("%s (%.0f%%)", key, pct)
-	}
-
-	return strings.Join(results, ", ")
+	*d = m
+	return nil
 }

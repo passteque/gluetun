@@ -47,13 +47,11 @@ func Test_Settings_String(t *testing.T) {
 |   |       ├── VPN type: openvpn
 |   |       ├── Selection mode: random
 |   |       └── OpenVPN server selection settings:
-|   |           ├── Protocol: UDP
-|   |           └── Private Internet Access encryption preset: strong
+|   |           └── Protocol: UDP
 |   ├── OpenVPN settings:
-|   |   ├── OpenVPN version: 2.6
+|   |   ├── OpenVPN version: 2.7
 |   |   ├── User: [not set]
 |   |   ├── Password: [not set]
-|   |   ├── Private Internet Access encryption preset: strong
 |   |   ├── Network interface: tun0
 |   |   ├── Run OpenVPN as: root
 |   |   └── Verbosity level: 1
@@ -71,6 +69,7 @@ func Test_Settings_String(t *testing.T) {
 |           ├── [2606:4700:4700::1111]:443
 |           └── [2001:4860:4860::8888]:443
 ├── DNS settings:
+|   ├── Resolvers check: no
 |   ├── Upstream resolver type: dot
 |   ├── Upstream resolvers:
 |   |   └── Cloudflare

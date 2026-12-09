@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - master
+      - "v[0-9]+.[0-9]+"
     paths:
       - .github/workflows/ci.yml
       - cmd/**
@@ -41,7 +42,7 @@ jobs:
     env:
       DOCKER_BUILDKIT: "1"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: reviewdog/action-misspell@v1
         with:
@@ -69,7 +70,9 @@ jobs:
 
       - name: Run integration tests in test container
         run: |
-          docker run --rm --entrypoint go test-container test -tags=integration ./internal/restrictednet
+          docker run --rm --cap-add=NET_ADMIN --entrypoint go test-container test -tags=integration \
+          ./internal/restrictednet ./internal/configuration/settings \
+          ./internal/provider/privateinternetaccess
 
       - name: Verify dev cross platform compatibility
         run: docker build --target xcompile .
@@ -83,7 +86,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
@@ -109,7 +112,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: secrets
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - run: docker build -t qmcgaw/gluetun .
 
@@ -167,7 +170,7 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -181,7 +184,7 @@ jobs:
     if: |
       github.repository == 'passteque/gluetun' &&
       (
-        github.event_name == 'push' ||
+        (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
         github.event_name == 'release' ||
         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
       )
@@ -193,7 +196,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: secrets
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       # extract metadata (tags, labels) for Docker
       # https://github.com/docker/metadata-action

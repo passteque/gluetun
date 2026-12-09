@@ -23,12 +23,9 @@ jobs:
       contents: read
     environment: secrets
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
-      - uses: DavidAnson/markdownlint-cli2-action@v22
-        with:
-          globs: "**.md"
-          config: .markdownlint-cli2.jsonc
+      - uses: rvben/rumdl@v0
 
       - uses: reviewdog/action-misspell@v1
         with:

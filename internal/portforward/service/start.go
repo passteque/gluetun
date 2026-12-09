@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 
 	"github.com/qdm12/gluetun/internal/netlink"
@@ -40,6 +39,7 @@ func (s *Service) Start(ctx context.Context) (runError <-chan error, err error) 
 		InternalIP:     internalIP,
 		Client:         s.client,
 		ServerName:     s.settings.ServerName,
+		Hostname:       s.settings.Hostname,
 		CanPortForward: s.settings.CanPortForward,
 		Username:       s.settings.Username,
 		Password:       s.settings.Password,
@@ -69,19 +69,43 @@ func (s *Service) Start(ctx context.Context) (runError <-chan error, err error) 
 		obj utils.PortForwardObjects, readyCh chan<- struct{},
 		runError chan<- error, doneCh chan<- struct{},
 	) {
-		defer close(doneCh)
 		close(readyCh)
-		err = portForwarder.KeepPortForward(ctx, obj)
+		err := portForwarder.KeepPortForward(ctx, obj)
 		crashed := ctx.Err() == nil
+		// The done channel is closed without waiting for the start stop mutex.
+		// Stop holds that mutex for the whole of its call and waits on the channel
+		// while holding it: closing it once the mutex is taken would leave Stop
+		// waiting for a goroutine waiting for the mutex it holds itself, and the
+		// service could never be stopped. From here on the goroutine only reaches
+		// the service through the mutexes Stop holds, and gives up on its own
+		// cleanup once Stop has canceled the context, so the service is cleaned up
+		// exactly once, by whoever holds the mutex. Closing the channel before the
+		// report is handed over below also tells the port forwarding loop, which
+		// answers that report by stopping the service, that there is nothing left
+		// for that Stop call to do.
+		close(doneCh)
 		if !crashed { // stopped by Stop call
 			return
 		}
 		s.startStopMutex.Lock()
-		defer s.startStopMutex.Unlock()
 		s.portMutex.Lock()
-		defer s.portMutex.Unlock()
-		_ = s.cleanup()
-		runError <- err
+		if ctx.Err() == nil { // no Stop call took over while waiting for the mutex
+			_ = s.cleanup()
+		}
+		s.portMutex.Unlock()
+		s.startStopMutex.Unlock()
+
+		// The report is made without the mutexes held, and given up on once the
+		// service is stopped. The port forwarding loop reads this channel while
+		// it runs, but it leaves the service behind when it stops on a fatal
+		// error: a send holding the start stop mutex forever prevents the
+		// service from ever being stopped, since Stop waits for the very
+		// goroutine reporting the crash. Nothing waits on the done channel once it
+		// is closed, so Stop releases this send by canceling the context instead.
+		select {
+		case runError <- err:
+		case <-ctx.Done():
+		}
 	}(keepPortCtx, s.settings.PortForwarder, obj, readyCh, runErrorCh, keepPortDoneCh)
 	<-readyCh
 
@@ -91,12 +115,11 @@ func (s *Service) Start(ctx context.Context) (runError <-chan error, err error) 
 func (s *Service) onNewPorts(ctx context.Context, internalToExternalPorts map[uint16]uint16) (err error) {
 	s.logger.Info(portPairsToString(internalToExternalPorts))
 
-	externalPorts := slices.Collect(maps.Values(internalToExternalPorts))
+	externalPorts := sortedExternalPorts(internalToExternalPorts)
 	externalToInternalPorts := make(map[uint16]uint16, len(internalToExternalPorts))
 	for internal, external := range internalToExternalPorts {
 		externalToInternalPorts[external] = internal
 	}
-	slices.Sort(externalPorts)
 	userRedirectionEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
 	for i, port := range externalPorts {
 		internalPort := externalToInternalPorts[port]
@@ -129,8 +152,7 @@ func (s *Service) onNewPorts(ctx context.Context, internalToExternalPorts map[ui
 		return fmt.Errorf("writing port file: %w", err)
 	}
 
-	s.ports = make([]uint16, len(internalToExternalPorts))
-	copy(s.ports, externalPorts)
+	s.internalToExternalPorts = internalToExternalPorts
 
 	if s.settings.UpCommand != "" {
 		logger := &loggerWithPrefix{
