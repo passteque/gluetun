@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/netip"
 	"testing"
 	"time"
 
-	"github.com/qdm12/gluetun/internal/provider/utils"
 	"github.com/qdm12/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -232,21 +230,4 @@ func Test_bindWithRefresh(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The custom provider has no server hostname, which must not panic.
-func Test_Provider_PortForward_withoutHostname(t *testing.T) {
-	t.Parallel()
-
-	provider := &Provider{}
-	objects := utils.PortForwardObjects{
-		ServerName: "Server-12704-0a",
-		Gateway:    netip.AddrFrom4([4]byte{10, 0, 0, 1}),
-		Username:   "user",
-		Password:   "password",
-	}
-
-	_, err := provider.PortForward(t.Context(), objects)
-
-	assert.EqualError(t, err, "server name Server-12704-0a not found in servers")
 }

@@ -1,12 +1,14 @@
 package settings
 
 import (
+	"errors"
 	"net/netip"
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
+	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/stretchr/testify/assert"
@@ -103,4 +105,65 @@ func Test_Provider_setDefaults(t *testing.T) {
 	settings.setDefaults()
 
 	assert.Equal(t, expected, settings)
+}
+
+type serversStub struct {
+	noopFilterChoicesGetter
+	servers []models.Server
+	err     error
+}
+
+func (s serversStub) FilterServers(string, ServerSelection) ([]models.Server, error) {
+	return s.servers, s.err
+}
+
+func Test_Provider_validateCustomPIAPortForwarding(t *testing.T) {
+	t.Parallel()
+
+	enabled := true
+	piaProvider := providers.PrivateInternetAccess
+
+	testCases := map[string]struct {
+		selection  ServerSelection
+		storage    serversStub
+		errMessage string
+	}{
+		"no_server_name": {
+			errMessage: "server name is not set, set it with SERVER_NAMES",
+		},
+		"hostname_set_by_user": {
+			selection: ServerSelection{Names: []string{"name"}, Hostnames: []string{"host"}},
+			storage:   serversStub{err: errors.New("no server found")},
+		},
+		"hostname_found_in_servers_data": {
+			selection: ServerSelection{Names: []string{"name"}},
+			storage:   serversStub{servers: []models.Server{{Hostname: "host"}}},
+		},
+		"server_name_not_in_servers_data": {
+			selection: ServerSelection{Names: []string{"name"}},
+			storage:   serversStub{err: errors.New("no server found")},
+			errMessage: "finding hostname for server name name: no server found; " +
+				"set the server hostname with SERVER_HOSTNAMES",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			provider := Provider{
+				Name:            providers.Custom,
+				ServerSelection: testCase.selection,
+				PortForwarding:  PortForwarding{Enabled: &enabled, Provider: &piaProvider},
+			}
+
+			err := provider.validateCustomPIAPortForwarding(testCase.storage)
+
+			if testCase.errMessage == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, testCase.errMessage)
+		})
+	}
 }

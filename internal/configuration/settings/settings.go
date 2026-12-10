@@ -35,6 +35,7 @@ type Settings struct {
 
 type FilterChoicesGetter interface {
 	GetFilterChoices(provider string) models.FilterChoices
+	FilterServers(provider string, selection ServerSelection) (servers []models.Server, err error)
 }
 
 // Validate validates all the settings and returns an error

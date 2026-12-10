@@ -182,6 +182,19 @@ func validateServerFilters(settings ServerSelection, filterChoices models.Filter
 		return fmt.Errorf("the ISP specified is not valid: %w", err)
 	}
 
+	if vpnServiceProvider == providers.Custom {
+		switch len(settings.Hostnames) {
+		case 0:
+		case 1:
+			// Allow a single hostname to be specified for the custom provider
+			// for PIA port forwarding, which can require it for TLS verification.
+			filterChoices.Hostnames = settings.Hostnames
+		default:
+			return fmt.Errorf("hostname is not valid: "+
+				"%d hostnames specified instead of 0 or 1 for the custom provider",
+				len(settings.Hostnames))
+		}
+	}
 	err = atLeastOneIsOneOfCaseInsensitive(settings.Hostnames, filterChoices.Hostnames, warner)
 	if err != nil {
 		return fmt.Errorf("the hostname specified is not valid: %w", err)

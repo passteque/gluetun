@@ -42,6 +42,7 @@ type Providers struct {
 type Storage interface {
 	FilterServers(provider string, selection settings.ServerSelection) (
 		servers []models.Server, err error)
+	GetFilterChoices(provider string) models.FilterChoices
 }
 
 type Extractor interface {
@@ -57,7 +58,7 @@ func NewProviders(storage Storage, timeNow func() time.Time,
 ) *Providers {
 	providerNameToProvider := map[string]Provider{
 		providers.Airvpn:     airvpn.New(storage, client),
-		providers.Custom:     custom.New(extractor),
+		providers.Custom:     custom.New(storage, extractor),
 		providers.Cyberghost: cyberghost.New(storage, updaterWarner, parallelResolver),
 		providers.Expressvpn: expressvpn.New(storage, unzipper, updaterWarner, parallelResolver),
 		providers.Fastestvpn: fastestvpn.New(storage, client, updaterWarner, parallelResolver),

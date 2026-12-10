@@ -8,27 +8,47 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// The custom provider has no server hostname, so it must not be required.
-func Test_Settings_Validate_privateInternetAccessWithoutHostname(t *testing.T) {
+func Test_Settings_Validate(t *testing.T) {
 	t.Parallel()
-	ctrl := gomock.NewController(t)
 
-	portForwarder := NewMockPortForwarder(ctrl)
-	portForwarder.EXPECT().Name().Return(providers.PrivateInternetAccess).AnyTimes()
-	enabled := true
-	settings := Settings{
-		Enabled:        &enabled,
-		PortForwarder:  portForwarder,
-		Filepath:       "/tmp/gluetun/forwarded_port",
-		Interface:      "tun0",
-		ServerName:     "Server-12704-0a",
-		PortsCount:     1,
-		ListeningPorts: []uint16{0},
-		Username:       "user",
-		Password:       "password",
+	testCases := map[string]struct {
+		settings   func(ctrl *gomock.Controller) Settings
+		forStartup bool
+		errMessage string
+	}{
+		"private_internet_access_without_hostname": {
+			settings: func(ctrl *gomock.Controller) Settings {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return(providers.PrivateInternetAccess)
+				return Settings{
+					PortForwarder: portForwarder,
+					Filepath:      "/tmp/gluetun/forwarded_port",
+					Interface:     "tun0",
+					ServerName:    "Server-12871-11a",
+					Username:      "user",
+					Password:      "password",
+					PortsCount:    1,
+				}
+			},
+			forStartup: true,
+			errMessage: "hostname not set",
+		},
 	}
 
-	err := settings.Validate(true)
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
 
-	assert.NoError(t, err)
+			settings := testCase.settings(ctrl)
+
+			err := settings.Validate(testCase.forStartup)
+
+			if testCase.errMessage == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, testCase.errMessage)
+		})
+	}
 }

@@ -7,12 +7,14 @@ import (
 )
 
 type Provider struct {
+	storage   Storage
 	extractor Extractor
 	common.Fetcher
 }
 
-func New(extractor Extractor) *Provider {
+func New(storage Storage, extractor Extractor) *Provider {
 	return &Provider{
+		storage:   storage,
 		extractor: extractor,
 		Fetcher:   utils.NewNoFetcher(providers.Custom),
 	}

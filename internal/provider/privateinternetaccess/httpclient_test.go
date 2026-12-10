@@ -118,39 +118,6 @@ func Test_transport_RoundTrip(t *testing.T) {
 				return trustedPool, serverCertificate, noAIAHandler
 			},
 		},
-		"no_hostname_matches_server_name": {
-			serverName: "Server-12704-0a",
-			setup: func(t *testing.T, _ string) (*x509.CertPool, tls.Certificate, http.HandlerFunc) {
-				t.Helper()
-				now := time.Now()
-				validFrom := now.Add(-time.Hour)
-				validUntil := now.Add(time.Hour)
-				rootCertificate, rootKey := makeTestCA(t, 1, "Trusted Test Root",
-					nil, nil, nil, validFrom, validUntil)
-				trustedPool := x509.NewCertPool()
-				trustedPool.AddCert(rootCertificate)
-				serverCertificate := makeTestLeafCertificate(t, 40, []string{"Server-12704-0a"},
-					rootCertificate, rootKey, nil, nil, validFrom, validUntil)
-				return trustedPool, serverCertificate, nil
-			},
-		},
-		"no_hostname_has_no_fallback": {
-			serverName: "Server-12704-0a",
-			setup: func(t *testing.T, _ string) (*x509.CertPool, tls.Certificate, http.HandlerFunc) {
-				t.Helper()
-				now := time.Now()
-				validFrom := now.Add(-time.Hour)
-				validUntil := now.Add(time.Hour)
-				rootCertificate, rootKey := makeTestCA(t, 1, "Trusted Test Root",
-					nil, nil, nil, validFrom, validUntil)
-				trustedPool := x509.NewCertPool()
-				trustedPool.AddCert(rootCertificate)
-				serverCertificate := makeTestLeafCertificate(t, 41, []string{"*.pvt.site"},
-					rootCertificate, rootKey, nil, nil, validFrom, validUntil)
-				return trustedPool, serverCertificate, nil
-			},
-			expectedErrPart: "certificate is valid for *.pvt.site, not Server-12704-0a",
-		},
 		"rejects_unrelated_domain": {
 			serverName: "Server-12704-0a",
 			hostname:   "ca-ontario-so.pvt.site",

@@ -32,4 +32,5 @@ type PublicIPLoop interface {
 
 type Storage interface {
 	GetFilterChoices(provider string) models.FilterChoices
+	FilterServers(provider string, selection settings.ServerSelection) (servers []models.Server, err error)
 }

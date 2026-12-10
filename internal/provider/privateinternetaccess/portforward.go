@@ -29,6 +29,8 @@ func (p *Provider) PortForward(ctx context.Context,
 	switch {
 	case objects.ServerName == "":
 		panic("server name cannot be empty")
+	case objects.Hostname == "":
+		panic("hostname cannot be empty")
 	case !objects.Gateway.IsValid():
 		panic("gateway is not set")
 	case objects.Username == "":
@@ -112,6 +114,8 @@ func (p *Provider) KeepPortForward(ctx context.Context,
 	switch {
 	case objects.ServerName == "":
 		panic("server name cannot be empty")
+	case objects.Hostname == "":
+		panic("hostname cannot be empty")
 	case !objects.Gateway.IsValid():
 		panic("gateway is not set")
 	}
