@@ -95,17 +95,14 @@ func matchIndex[T string | uint16](value T, possibilities []T) uint {
 // matching any of the values given as argument,
 // case-insensitively, or 0 if there is no match.
 func matchIndexAny(values, possibilities []string) uint {
-	noMatch := uint(len(possibilities))
-	bestMatch := noMatch
-	for _, value := range values {
-		if i := matchIndex(value, possibilities); i < bestMatch {
-			bestMatch = i
+	for i, possibility := range possibilities {
+		for _, value := range values {
+			if strings.EqualFold(value, possibility) {
+				return uint(i)
+			}
 		}
 	}
-	if bestMatch == noMatch {
-		return 0
-	}
-	return bestMatch
+	return 0
 }
 
 // hasIPv6 returns true if the server has at least one

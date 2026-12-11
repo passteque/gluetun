@@ -50,6 +50,19 @@ func Test_sortServersByTier(t *testing.T) {
 				{ServerName: "cz-1", Country: "Czechia"},
 			},
 		},
+		"categories_ignore_unselected_values": {
+			servers: []models.Server{
+				{ServerName: "p2p", Categories: []string{"Standard VPN servers", "P2P"}},
+				{ServerName: "dedicated", Categories: []string{"Dedicated IP"}},
+			},
+			selection: settings.ServerSelection{
+				Categories: []string{"Dedicated IP", "p2p"},
+			},
+			expected: []models.Server{
+				{ServerName: "dedicated", Categories: []string{"Dedicated IP"}},
+				{ServerName: "p2p", Categories: []string{"Standard VPN servers", "P2P"}},
+			},
+		},
 		"IPv6_servers_first_within_a_tier": {
 			servers: []models.Server{
 				{
