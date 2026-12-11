@@ -40,11 +40,7 @@ func getOpenVPNConnection(extractor Extractor,
 
 	// assume all custom provider servers support port forwarding
 	connection.PortForward = true
-	if len(selection.Names) > 0 {
-		// Set the server name for PIA port forwarding code used
-		// together with the custom provider.
-		connection.ServerName = selection.Names[0]
-	}
+	setPIAPortForwardNames(&connection, selection)
 
 	return connection, nil
 }
@@ -60,10 +56,21 @@ func getWireguardConnection(selection settings.ServerSelection) (
 		PubKey:      selection.Wireguard.PublicKey,
 		PortForward: true, // assume all custom provider servers support port forwarding
 	}
+	setPIAPortForwardNames(&connection, selection)
+	return connection
+}
+
+// setPIAPortForwardNames sets the server name and hostname used by the
+// PIA port forwarding code together with the custom provider, for the
+// TLS verification of the port forwarding API. The hostname defaults
+// to the server name if no hostname is specified.
+func setPIAPortForwardNames(connection *models.Connection, selection settings.ServerSelection) {
 	if len(selection.Names) > 0 {
-		// Set the server name for PIA port forwarding code used
-		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
 	}
-	return connection
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
+	} else {
+		connection.Hostname = connection.ServerName
+	}
 }
