@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,65 +14,72 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func Test_VPNHandler_PatchSettings_rejects_unknown_field_when_payload_uses_legacy_names(t *testing.T) {
+func Test_VPNHandler_PatchSettings(t *testing.T) {
 	t.Parallel()
 
-	const body = `{"Provider":{"ServerSelection":{"Countries":["Netherlands"]}}}`
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/v1/vpn/settings", strings.NewReader(body))
-	response := httptest.NewRecorder()
-	ctrl := gomock.NewController(t)
-	looper := NewMockVPNLooper(ctrl)
-	handler := &vpnHandler{looper: looper}
+	testCases := map[string]struct {
+		body                string
+		makeHandler         func(t *testing.T) *vpnHandler
+		statusCode          int
+		responseContains    string
+		responseNotContains string
+	}{
+		"rejects_unknown_field_when_payload_uses_legacy_names": {
+			body: `{"Provider":{"ServerSelection":{"Countries":["Netherlands"]}}}`,
+			makeHandler: func(t *testing.T) *vpnHandler {
+				ctrl := gomock.NewController(t)
+				return &vpnHandler{looper: NewMockVPNLooper(ctrl)}
+			},
+			statusCode:          http.StatusBadRequest,
+			responseContains:    `json: unknown field "ServerSelection"`,
+			responseNotContains: "settings left unchanged",
+		},
+		"keeps_port_forwarding_ports_count": {
+			body: `{}`,
+			makeHandler: func(t *testing.T) *vpnHandler {
+				var allSettings settings.Settings
+				allSettings.VPN.Provider.Name = providers.Protonvpn
+				allSettings.VPN.OpenVPN.User = new("user")
+				allSettings.VPN.OpenVPN.Password = new("password")
+				allSettings.VPN.Provider.PortForwarding.Enabled = new(true)
+				allSettings.VPN.Provider.PortForwarding.ListeningPorts = []uint16{8080}
+				allSettings.SetDefaults()
+				currentSettings := allSettings.VPN
 
-	handler.patchSettings(response, request)
-
-	require.Equal(t, http.StatusBadRequest, response.Code)
-	assert.Contains(t, response.Body.String(), `json: unknown field "ServerSelection"`)
-	assert.NotContains(t, response.Body.String(), "settings left unchanged")
-}
-
-type testFilterChoicesGetter struct{}
-
-func (testFilterChoicesGetter) GetFilterChoices(string) models.FilterChoices {
-	return models.FilterChoices{}
-}
-
-type testWarner struct{}
-
-func (testWarner) Warn(string) {}
-
-func Test_VPNHandler_PatchSettings_keeps_port_forwarding_ports_count(t *testing.T) {
-	t.Parallel()
-
-	var allSettings settings.Settings
-	allSettings.VPN.Provider.Name = providers.Protonvpn
-	allSettings.VPN.OpenVPN.User = new("user")
-	allSettings.VPN.OpenVPN.Password = new("password")
-	allSettings.VPN.Provider.PortForwarding.Enabled = new(true)
-	allSettings.VPN.Provider.PortForwarding.ListeningPorts = []uint16{8080}
-	allSettings.SetDefaults()
-	currentSettings := allSettings.VPN
-
-	ctrl := gomock.NewController(t)
-	looper := NewMockVPNLooper(ctrl)
-	// The VPN loop returns a copy of its settings, see internal/vpn/state.
-	looper.EXPECT().GetSettings().DoAndReturn(currentSettings.Copy)
-	looper.EXPECT().SetSettings(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(_ context.Context, updated settings.VPN) string {
-			assert.Equal(t, uint16(1), updated.Provider.PortForwarding.PortsCount)
-			return "settings updated"
-		})
-	handler := &vpnHandler{
-		looper:  looper,
-		storage: testFilterChoicesGetter{},
-		warner:  testWarner{},
+				ctrl := gomock.NewController(t)
+				looper := NewMockVPNLooper(ctrl)
+				// The VPN loop returns a copy of its settings, see internal/vpn/state.
+				looper.EXPECT().GetSettings().DoAndReturn(currentSettings.Copy)
+				looper.EXPECT().SetSettings(t.Context(), currentSettings).Return("settings updated")
+				storage := NewMockStorage(ctrl)
+				storage.EXPECT().GetFilterChoices(providers.Protonvpn).Return(models.FilterChoices{})
+				return &vpnHandler{
+					ctx:     t.Context(),
+					looper:  looper,
+					storage: storage,
+				}
+			},
+			statusCode:       http.StatusOK,
+			responseContains: "settings updated",
+		},
 	}
 
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/v1/vpn/settings", strings.NewReader(`{}`))
-	response := httptest.NewRecorder()
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	handler.patchSettings(response, request)
+			handler := testCase.makeHandler(t)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
+				"/v1/vpn/settings", strings.NewReader(testCase.body))
+			response := httptest.NewRecorder()
 
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	assert.Equal(t, "settings updated", response.Body.String())
+			handler.patchSettings(response, request)
+
+			require.Equal(t, testCase.statusCode, response.Code, response.Body.String())
+			assert.Contains(t, response.Body.String(), testCase.responseContains)
+			if testCase.responseNotContains != "" {
+				assert.NotContains(t, response.Body.String(), testCase.responseNotContains)
+			}
+		})
+	}
 }
