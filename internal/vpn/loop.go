@@ -42,7 +42,7 @@ type Loop struct {
 	cmder  Cmder // for OpenVPN and up/down commands
 	logger log.LoggerInterface
 	client *http.Client
-	dialer Dialer
+	dialer dialer
 	// Internal channels and values
 	stop        <-chan struct{}
 	stopped     chan<- struct{}

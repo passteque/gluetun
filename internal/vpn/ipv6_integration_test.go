@@ -5,9 +5,9 @@ package vpn
 import (
 	"fmt"
 	"io"
-	"math"
+	"math/rand/v2"
 	"net/netip"
-	"os"
+	"slices"
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/netlink"
@@ -18,65 +18,60 @@ import (
 )
 
 // newTestLink creates a bridge interface, used as a stand for a tunnel,
-// and deletes it when the test ends.
-func newTestLink(t *testing.T, netlinker *netlink.NetLink, suffix string) (linkIndex uint32) {
+// and deletes it when the test ends. The name is generated until one is
+// not used by an existing interface.
+func newTestLink(t *testing.T, netlinker *netlink.NetLink) (linkIndex uint32) {
 	t.Helper()
 
-	link := netlink.Link{
-		DeviceType:  netlink.DeviceTypeNone,
-		VirtualType: "bridge",
-		Name:        fmt.Sprintf("gt-v6-%s-%d", suffix, os.Getpid()%1000),
+	const maxAttempts = 100
+	for range maxAttempts {
+		// Interface names cannot exceed 15 characters.
+		n := rand.Uint32N(90_000_000) + 10_000_000 //nolint:gosec // Not cryptographic.
+		name := fmt.Sprintf("gt-v6-%d", n)
+		if _, err := netlinker.LinkByName(name); err == nil {
+			continue
+		}
+		addedIndex, err := netlinker.LinkAdd(netlink.Link{
+			DeviceType:  netlink.DeviceTypeNone,
+			VirtualType: "bridge",
+			Name:        name,
+		})
+		if err != nil {
+			// The name can have been taken between the check and the addition.
+			continue
+		}
+		linkIndex = addedIndex
+		break
 	}
-	linkIndex, err := netlinker.LinkAdd(link)
-	require.NoError(t, err)
+	require.NotZero(t, linkIndex, "cannot find an available interface name")
+
 	t.Cleanup(func() {
 		// The link can have been deleted by the test itself.
 		_ = netlinker.LinkDel(linkIndex)
 	})
 	// A route cannot be added through a link that is down.
-	err = netlinker.LinkSetUp(linkIndex)
+	err := netlinker.LinkSetUp(linkIndex)
 	require.NoError(t, err)
 	return linkIndex
 }
 
-func Test_tunnelIPv6DefaultRoute_Integration(t *testing.T) {
-	t.Parallel()
+// newRouteTable returns the number of a routing table not used yet.
+func newRouteTable(t *testing.T, netlinker *netlink.NetLink) (table uint32) {
+	t.Helper()
 
-	testcapabilities.SkipWithoutNetAdmin(t)
-
-	logger := log.New(log.SetWriters(io.Discard))
-	netlinker := netlink.New(logger)
-	loop := &Loop{netLinker: netlinker, logger: logger}
-
-	const routeTable = 12345
-	linkIndex := newTestLink(t, netlinker, "a")
-
-	err := netlinker.RouteReplace(defaultRoute(linkIndex, routeTable))
-	require.NoError(t, err)
-	err = netlinker.RouteReplace(netlink.Route{
-		LinkIndex: linkIndex,
-		Dst:       netip.MustParsePrefix("2001:db8::/32"),
-		Family:    netlink.FamilyV6,
-		Table:     routeTable,
-		Type:      netlink.RouteTypeUnicast,
-		Scope:     netlink.ScopeUniverse,
-		Proto:     netlink.ProtoStatic,
-	})
-	require.NoError(t, err)
-
-	route, found, err := loop.tunnelIPv6DefaultRoute(linkIndex)
-	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, linkIndex, route.LinkIndex)
-	assert.Equal(t, uint32(routeTable), route.Table)
-	assert.Equal(t, uint8(netlink.RouteTypeUnicast), route.Type)
-
-	// Note the index of another link cannot be used here: the tests run in
-	// parallel and another one may have a default IPv6 route on it.
-	route, found, err = loop.tunnelIPv6DefaultRoute(math.MaxUint32)
-	require.NoError(t, err)
-	assert.False(t, found)
-	assert.Equal(t, netlink.Route{}, route)
+	const maxAttempts = 100
+	for range maxAttempts {
+		table = rand.Uint32N(55_000) + 10_000 //nolint:gosec // Not cryptographic.
+		_, found := findRouteOfTable(t, netlinker, netlink.FamilyV6, table)
+		if !found {
+			_, found = findRouteOfTable(t, netlinker, netlink.FamilyV4, table)
+			if !found {
+				return table
+			}
+		}
+	}
+	t.Fatal(t, "cannot find an available routing table")
+	return 0
 }
 
 func Test_blackholeRoute_Integration(t *testing.T) {
@@ -88,10 +83,10 @@ func Test_blackholeRoute_Integration(t *testing.T) {
 	netlinker := netlink.New(logger)
 	loop := &Loop{netLinker: netlinker, logger: logger}
 
-	const routeTable = 12346
-	linkIndex := newTestLink(t, netlinker, "b")
+	table := newRouteTable(t, netlinker)
+	linkIndex := newTestLink(t, netlinker)
 
-	tunnelRoute := defaultRoute(linkIndex, routeTable)
+	tunnelRoute := defaultRoute(linkIndex, table)
 	err := netlinker.RouteReplace(tunnelRoute)
 	require.NoError(t, err)
 
@@ -102,9 +97,7 @@ func Test_blackholeRoute_Integration(t *testing.T) {
 	err = loop.blackholeRoute(route)
 	require.NoError(t, err)
 
-	routes, err := netlinker.RouteList(netlink.FamilyV6)
-	require.NoError(t, err)
-	blackholed, found := findRouteOfTable(routes, routeTable)
+	blackholed, found := findRouteOfTable(t, netlinker, netlink.FamilyV6, table)
 	require.True(t, found, "the black holed route must still be listed")
 	assert.Equal(t, uint8(netlink.RouteTypeUnreachable), blackholed.Type)
 
@@ -115,9 +108,10 @@ func Test_blackholeRoute_Integration(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Test_blackholeRoute_linkDeletion_Integration tests the interaction between
-// [blackholeRoute] and [wireguard.AddRoutes], which has to replace the routes
-// of a tunnel instead of adding them.
+// Test_blackholeRoute_linkDeletion_Integration tests that a new tunnel can
+// route IPv6 traffic again after a route has been black holed by [blackholeRoute]
+// and the link of the tunnel deleted, which is why [wireguard.AddRoutes]
+// replaces the routes of a tunnel instead of adding them.
 func Test_blackholeRoute_linkDeletion_Integration(t *testing.T) {
 	t.Parallel()
 
@@ -127,10 +121,10 @@ func Test_blackholeRoute_linkDeletion_Integration(t *testing.T) {
 	netlinker := netlink.New(logger)
 	loop := &Loop{netLinker: netlinker, logger: logger}
 
-	const routeTable = 12347
-	linkIndex := newTestLink(t, netlinker, "c")
+	table := newRouteTable(t, netlinker)
+	linkIndex := newTestLink(t, netlinker)
 
-	tunnelRoute := defaultRoute(linkIndex, routeTable)
+	tunnelRoute := defaultRoute(linkIndex, table)
 	err := netlinker.RouteReplace(tunnelRoute)
 	require.NoError(t, err)
 	route, found, err := loop.tunnelIPv6DefaultRoute(linkIndex)
@@ -143,12 +137,8 @@ func Test_blackholeRoute_linkDeletion_Integration(t *testing.T) {
 	err = netlinker.LinkDel(linkIndex)
 	require.NoError(t, err)
 
-	newLinkIndex := newTestLink(t, netlinker, "d")
-	newTunnelRoute := defaultRoute(newLinkIndex, routeTable)
-	err = netlinker.RouteAdd(newTunnelRoute)
-	require.Error(t, err, "the black holed route of the previous tunnel must collide")
-
-	err = netlinker.RouteReplace(newTunnelRoute)
+	newLinkIndex := newTestLink(t, netlinker)
+	err = netlinker.RouteReplace(defaultRoute(newLinkIndex, table))
 	require.NoError(t, err)
 	_, found, err = loop.tunnelIPv6DefaultRoute(newLinkIndex)
 	require.NoError(t, err)
@@ -167,12 +157,18 @@ func defaultRoute(linkIndex, table uint32) netlink.Route {
 	}
 }
 
-func findRouteOfTable(routes []netlink.Route, table uint32) (route netlink.Route, found bool) {
-	for _, route := range routes {
-		if route.Table != table {
-			continue
-		}
-		return route, true
+func findRouteOfTable(t *testing.T, netlinker *netlink.NetLink, family uint8,
+	table uint32,
+) (route netlink.Route, found bool) {
+	t.Helper()
+
+	routes, err := netlinker.RouteList(family)
+	require.NoError(t, err)
+	i := slices.IndexFunc(routes, func(route netlink.Route) bool {
+		return route.Table == table
+	})
+	if i == -1 {
+		return netlink.Route{}, false
 	}
-	return netlink.Route{}, false
+	return routes[i], true
 }

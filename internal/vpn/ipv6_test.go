@@ -1,44 +1,62 @@
 package vpn
 
 import (
+	"errors"
 	"net/netip"
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/stretchr/testify/assert"
+	"go.uber.org/mock/gomock"
 )
 
-func Test_isIPv6DefaultRoute(t *testing.T) {
+func Test_Loop_tunnelIPv6DefaultRoute(t *testing.T) {
 	t.Parallel()
 
-	const tunnelIndex = uint32(3)
+	const tunnelIndex = uint32(8)
 
 	testCases := map[string]struct {
-		route     netlink.Route
-		isDefault bool
+		routes        []netlink.Route
+		listErr       error
+		expectedRoute netlink.Route
+		found         bool
+		errMessage    string
 	}{
+		"route_list_error": {
+			listErr:    errors.New("dummy error"),
+			errMessage: "listing IPv6 routes: dummy error",
+		},
+		"no_route": {},
+		"other_link_route": {
+			routes: []netlink.Route{{LinkIndex: tunnelIndex + 1}},
+		},
+		"prefixed_destination": {
+			routes: []netlink.Route{{
+				LinkIndex: tunnelIndex,
+				Dst:       netip.MustParsePrefix("2001:db8::/32"),
+			}},
+		},
+		"loopback_destination": {
+			routes: []netlink.Route{{
+				LinkIndex: tunnelIndex,
+				Dst:       netip.MustParsePrefix("::1/128"),
+			}},
+		},
 		"no_destination": {
-			route:     netlink.Route{LinkIndex: tunnelIndex},
-			isDefault: true,
+			routes:        []netlink.Route{{LinkIndex: tunnelIndex}},
+			expectedRoute: netlink.Route{LinkIndex: tunnelIndex},
+			found:         true,
 		},
 		"all_zeros_destination": {
-			route: netlink.Route{
+			routes: []netlink.Route{{
+				LinkIndex: tunnelIndex,
+				Dst:       netip.MustParsePrefix("::/0"),
+			}},
+			expectedRoute: netlink.Route{
 				LinkIndex: tunnelIndex,
 				Dst:       netip.MustParsePrefix("::/0"),
 			},
-			isDefault: true,
-		},
-		"prefixed_destination": {
-			route: netlink.Route{
-				LinkIndex: tunnelIndex,
-				Dst:       netip.MustParsePrefix("2001:db8::/32"),
-			},
-		},
-		"loopback_destination": {
-			route: netlink.Route{
-				LinkIndex: tunnelIndex,
-				Dst:       netip.MustParsePrefix("::1/128"),
-			},
+			found: true,
 		},
 	}
 
@@ -46,9 +64,21 @@ func Test_isIPv6DefaultRoute(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			isDefault := isIPv6DefaultRoute(testCase.route)
+			ctrl := gomock.NewController(t)
+			netLinker := NewMockNetLinker(ctrl)
+			netLinker.EXPECT().RouteList(netlink.FamilyV6).
+				Return(testCase.routes, testCase.listErr)
+			loop := &Loop{netLinker: netLinker}
 
-			assert.Equal(t, testCase.isDefault, isDefault)
+			route, found, err := loop.tunnelIPv6DefaultRoute(tunnelIndex)
+
+			if testCase.errMessage == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			}
+			assert.Equal(t, testCase.found, found)
+			assert.Equal(t, testCase.expectedRoute, route)
 		})
 	}
 }

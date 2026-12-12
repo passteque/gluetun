@@ -16,7 +16,6 @@ type IPv6 struct {
 	// IPv6 is supported, in case a default IPv6 route is found, and to check
 	// that the VPN provider routes IPv6 once the tunnel is up. Note a provider
 	// can intercept DNS queries, hence the plain HTTPS port of each address.
-	// Every address must be an IPv6 one, and at least one must be set.
 	// It defaults to google and cloudflare IPv6 anycast addresses
 	// [2001:4860:4860::8888]:53,[2606:4700:4700::1111]:53,
 	// [2001:4860:4860::8888]:443,[2606:4700:4700::1111]:443

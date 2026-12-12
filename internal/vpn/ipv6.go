@@ -55,17 +55,15 @@ func (l *Loop) verifyIPv6ThroughTunnel(ctx context.Context, tunnelInterface stri
 		return false
 	}
 	tunnelRoute, found, err := l.tunnelIPv6DefaultRoute(link.Index)
-	if err != nil {
+	switch {
+	case err != nil:
 		l.logger.Warn("getting the default IPv6 route of tunnel " +
 			tunnelInterface + ": " + err.Error())
 		return false
-	}
-	if !found {
+	case !found:
 		// The tunnel does not route IPv6 traffic, which cannot hang because of it.
 		return false
-	}
-
-	if l.tunnelRoutesIPv6(ctx) {
+	case l.tunnelRoutesIPv6(ctx):
 		return true
 	}
 
@@ -88,7 +86,10 @@ func (l *Loop) tunnelIPv6DefaultRoute(tunnelIndex uint32) (
 		return netlink.Route{}, false, fmt.Errorf("listing IPv6 routes: %w", err)
 	}
 	for _, route := range routes {
-		if route.LinkIndex == tunnelIndex && isIPv6DefaultRoute(route) {
+		// The kernel leaves the destination of a default route unset when
+		// listing routes.
+		if route.LinkIndex == tunnelIndex &&
+			(!route.Dst.IsValid() || route.Dst.Bits() == 0) {
 			return route, true, nil
 		}
 	}
@@ -105,14 +106,14 @@ func (l *Loop) blackholeRoute(route netlink.Route) error {
 }
 
 // tunnelRoutesIPv6 dials the IPv6 check addresses and reports whether any of
-// them answers, meaning IPv6 traffic is routed through the tunnel.
+// them answers, meaning IPv6 traffic is routed through the tunnel. There is
+// one answer per check address and all answers are collected, so a send on
+// the unbuffered channel never blocks.
 func (l *Loop) tunnelRoutesIPv6(ctx context.Context) (routed bool) {
 	const timeout = 3 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// There is one answer per check address and all answers are collected,
-	// so a send on the unbuffered channel never blocks.
 	routables := make(chan bool)
 	for _, checkAddress := range l.ipv6CheckAddresses {
 		go func() {
@@ -121,7 +122,8 @@ func (l *Loop) tunnelRoutesIPv6(ctx context.Context) (routed bool) {
 	}
 
 	for range l.ipv6CheckAddresses {
-		if routable := <-routables; routable {
+		routable := <-routables
+		if routable {
 			routed = true
 			// Stop the other dial operations, their answers being collected
 			// and discarded.
@@ -148,15 +150,6 @@ func (l *Loop) dialIPv6Target(ctx context.Context, target netip.AddrPort) (routa
 			target.String() + ": " + err.Error())
 	}
 	return true
-}
-
-// isIPv6DefaultRoute reports whether the route matches every IPv6 address,
-// the destination of a default route being unset when listed by the kernel.
-func isIPv6DefaultRoute(route netlink.Route) bool {
-	if !route.Dst.IsValid() {
-		return true
-	}
-	return route.Dst.Bits() == 0
 }
 
 func (l *Loop) isIPv6Used(settings settings.VPN) bool {
