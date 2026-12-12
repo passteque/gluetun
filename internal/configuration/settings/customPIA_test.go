@@ -2,39 +2,26 @@ package settings
 
 import (
 	"net/netip"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/stretchr/testify/assert"
+	"go.uber.org/mock/gomock"
 )
 
-type serversStub struct {
-	servers []models.Server
-}
-
-func (s serversStub) FilterServers(string, ServerSelection) ([]models.Server, error) {
-	return s.servers, nil
-}
-
-func (s serversStub) GetFilterChoices(string) (choices models.FilterChoices) {
-	for _, server := range s.servers {
-		choices.Hostnames = append(choices.Hostnames, server.Hostname)
-	}
-	return choices
-}
-
-type warnCounter struct{ count *int }
-
-func (w warnCounter) Warn(string) { *w.count++ }
-
-func testPIAServers() serversStub {
-	return serversStub{servers: []models.Server{
+func testPIAServers() []models.Server {
+	return []models.Server{
 		{ServerName: "shared", Hostname: "first.pvt.site", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}},
 		{ServerName: "shared", Hostname: "second.pvt.site", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.2")}},
-	}}
+	}
 }
+
+// The servers data is read once for each of UDP and TCP.
+const piaServersReads = 2
 
 func Test_Provider_setCustomPIAServer(t *testing.T) {
 	t.Parallel()
@@ -46,16 +33,20 @@ func Test_Provider_setCustomPIAServer(t *testing.T) {
 		wantName   string
 		wantHost   string
 		errMessage string
+		dataRead   bool
 	}{
 		"found_by_ip": {
+			dataRead:   true,
 			endpointIP: "192.0.2.2", names: []string{"shared"},
 			wantName: "shared", wantHost: "second.pvt.site",
 		},
 		"name_found_by_ip": {
+			dataRead:   true,
 			endpointIP: "192.0.2.2",
 			wantName:   "shared", wantHost: "second.pvt.site",
 		},
 		"found_by_name": {
+			dataRead:   true,
 			endpointIP: "192.0.2.9", names: []string{"shared"},
 			wantName: "shared", wantHost: "first.pvt.site",
 		},
@@ -64,11 +55,13 @@ func Test_Provider_setCustomPIAServer(t *testing.T) {
 			wantName: "mine", wantHost: "mine.pvt.site",
 		},
 		"no_name": {
+			dataRead:   true,
 			endpointIP: "192.0.2.9",
 			errMessage: "server name is not set and cannot be found from the endpoint IP address, " +
 				"set it with SERVER_NAMES",
 		},
 		"no_hostname": {
+			dataRead:   true,
 			endpointIP: "192.0.2.9", names: []string{"new"},
 			errMessage: "no hostname found for server name new, set it with SERVER_HOSTNAMES",
 		},
@@ -77,6 +70,13 @@ func Test_Provider_setCustomPIAServer(t *testing.T) {
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			filterChoicesGetter := NewMockFilterChoicesGetter(ctrl)
+			if testCase.dataRead {
+				filterChoicesGetter.EXPECT().FilterServers(providers.PrivateInternetAccess, gomock.Any()).
+					Return(testPIAServers(), nil).Times(piaServersReads)
+			}
 
 			enabled := true
 			piaProvider := providers.PrivateInternetAccess
@@ -91,7 +91,7 @@ func Test_Provider_setCustomPIAServer(t *testing.T) {
 				PortForwarding: PortForwarding{Enabled: &enabled, Provider: &piaProvider},
 			}
 
-			err := provider.setCustomPIAServer(testPIAServers())
+			err := provider.setCustomPIAServer(filterChoicesGetter)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
@@ -110,30 +110,48 @@ func Test_customHostnameChoices(t *testing.T) {
 	testCases := map[string]struct {
 		name     string
 		hostname string
+		dataRead bool
 		accepted bool
-		warnings int
+		warning  string
 	}{
 		"in_data":                  {name: "shared", hostname: "First.pvt.site", accepted: true},
-		"unknown_for_known_server": {name: "shared", hostname: "typo.pvt.site"},
-		"outdated_data":            {name: "new", hostname: "new.pvt.site", accepted: true, warnings: 1},
+		"unknown_for_known_server": {name: "shared", hostname: "typo.pvt.site", dataRead: true},
+		"outdated_data": {
+			name: "new", hostname: "new.pvt.site", dataRead: true, accepted: true,
+			warning: "hostname new.pvt.site and this server are not in the Private Internet Access " +
+				"servers data, which is probably outdated: using the hostname anyway",
+		},
 	}
 
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			warnings := 0
+			ctrl := gomock.NewController(t)
+			filterChoicesGetter := NewMockFilterChoicesGetter(ctrl)
+			filterChoicesGetter.EXPECT().GetFilterChoices(providers.PrivateInternetAccess).
+				Return(models.FilterChoices{Hostnames: []string{"first.pvt.site", "second.pvt.site"}})
+			if testCase.dataRead {
+				filterChoicesGetter.EXPECT().FilterServers(providers.PrivateInternetAccess, gomock.Any()).
+					Return(testPIAServers(), nil).Times(piaServersReads)
+			}
+			warner := NewMockWarner(ctrl)
+			if testCase.warning != "" {
+				warner.EXPECT().Warn(testCase.warning)
+			}
+
 			selection := ServerSelection{
 				VPN:       vpn.OpenVPN,
 				Names:     []string{testCase.name},
 				Hostnames: []string{testCase.hostname},
 			}
 
-			choices := customHostnameChoices(selection, testPIAServers(), warnCounter{count: &warnings})
+			choices := customHostnameChoices(selection, filterChoicesGetter, warner)
 
-			err := atLeastOneIsOneOfCaseInsensitive(selection.Hostnames, choices, warnCounter{count: new(int)})
-			assert.Equal(t, testCase.accepted, err == nil)
-			assert.Equal(t, testCase.warnings, warnings)
+			accepted := slices.ContainsFunc(choices, func(choice string) bool {
+				return strings.EqualFold(choice, testCase.hostname)
+			})
+			assert.Equal(t, testCase.accepted, accepted)
 		})
 	}
 }
