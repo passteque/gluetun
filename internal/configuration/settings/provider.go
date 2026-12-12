@@ -63,6 +63,11 @@ func (p *Provider) validate(vpnType string, filterChoicesGetter FilterChoicesGet
 		return fmt.Errorf("VPN provider name is not valid for %s: %w", vpnType, err)
 	}
 
+	err = p.setCustomPIAServer(filterChoicesGetter)
+	if err != nil {
+		return fmt.Errorf("port forwarding: %w", err)
+	}
+
 	err = p.ServerSelection.validate(p.Name, filterChoicesGetter, warner)
 	if err != nil {
 		return fmt.Errorf("server selection: %w", err)

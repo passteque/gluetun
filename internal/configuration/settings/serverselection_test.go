@@ -11,6 +11,10 @@ import (
 
 type noopFilterChoicesGetter struct{}
 
+func (noopFilterChoicesGetter) FilterServers(string, ServerSelection) ([]models.Server, error) {
+	return nil, nil
+}
+
 func (noopFilterChoicesGetter) GetFilterChoices(string) models.FilterChoices {
 	return models.FilterChoices{}
 }
