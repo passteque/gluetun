@@ -86,7 +86,7 @@ func Test_blackholeRoute_Integration(t *testing.T) {
 
 // newTestLink creates a bridge interface, used as a stand for a tunnel, and
 // deletes it when the test ends. The name is drawn until no interface uses it.
-func newTestLink(t *testing.T, netlinker *netlink.NetLink) (linkIndex uint32, name string) {
+func newTestLink(t *testing.T, netlinker *netlink.NetLink) (index uint32, name string) {
 	t.Helper()
 
 	const maxAttempts = 100
@@ -104,36 +104,37 @@ func newTestLink(t *testing.T, netlinker *netlink.NetLink) (linkIndex uint32, na
 			Name:        name,
 		})
 		if err == nil {
-			linkIndex = addedIndex
+			index = addedIndex
 			break
 		}
 		// The name can have been taken between the check and the addition.
 	}
-	require.NotZero(t, linkIndex, "cannot find an available interface name")
+	require.NotZero(t, index, "cannot find an available interface name")
 
 	t.Cleanup(func() {
-		_ = netlinker.LinkDel(linkIndex)
+		_ = netlinker.LinkDel(index)
 	})
 	// A route cannot be added through a link that is down.
-	err := netlinker.LinkSetUp(linkIndex)
+	err := netlinker.LinkSetUp(index)
 	require.NoError(t, err)
-	return linkIndex, name
+	return index, name
 }
 
 // newRouteTable returns the number of a routing table used by no route yet.
 // Note the table cannot be reserved, so a concurrent test can take it; the
 // route of the caller is added exclusively to fail in this case.
-func newRouteTable(t *testing.T, netlinker *netlink.NetLink) (table uint32) {
+func newRouteTable(t *testing.T, netlinker *netlink.NetLink) uint32 {
 	t.Helper()
 
 	const maxAttempts = 100
 	for range maxAttempts {
-		table = rand.Uint32N(55_000) + 10_000 //nolint:gosec // Not cryptographic.
-		if _, found := findRouteOfTable(t, netlinker, table); !found {
+		table := rand.Uint32N(55_000) + 10_000 //nolint:gosec // Not cryptographic.
+		_, found := findRouteOfTable(t, netlinker, table)
+		if !found {
 			return table
 		}
 	}
-	require.FailNow(t, "cannot find an available routing table")
+	t.Fatal("cannot find an available routing table")
 	return 0
 }
 

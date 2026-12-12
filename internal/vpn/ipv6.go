@@ -28,10 +28,7 @@ import (
 // See https://github.com/passteque/gluetun/issues/3561 and
 // https://github.com/passteque/gluetun/issues/3586
 func (l *Loop) tunnelIPv6MayHang(vpnSettings settings.VPN) bool {
-	if !l.isIPv6Used(vpnSettings) {
-		return false
-	}
-	if l.ipv6SupportLevel != netlink.IPv6Supported {
+	if !l.isIPv6Used(vpnSettings) || l.ipv6SupportLevel != netlink.IPv6Supported {
 		// Either IPv6 internet was verified before the tunnel started, or the
 		// routes of the tunnel are not managed by gluetun.
 		return false
@@ -42,8 +39,7 @@ func (l *Loop) tunnelIPv6MayHang(vpnSettings settings.VPN) bool {
 }
 
 // tunnelRoutesIPv6 reports whether IPv6 traffic is routed through the tunnel of
-// the given name. When it is not, [Loop.blackholeTunnelIPv6Route] makes the
-// IPv6 connections fail fast instead of hanging.
+// the given name.
 func (l *Loop) tunnelRoutesIPv6(ctx context.Context, tunnelInterface string,
 	vpnSettings settings.VPN,
 ) (routed bool) {
@@ -55,8 +51,7 @@ func (l *Loop) tunnelRoutesIPv6(ctx context.Context, tunnelInterface string,
 		l.logger.Warn("getting the default IPv6 route of tunnel " +
 			tunnelInterface + ": " + err.Error())
 		return false
-	}
-	if !found {
+	} else if !found {
 		// The tunnel does not route IPv6 traffic, which cannot hang because of it.
 		return false
 	}
@@ -77,8 +72,7 @@ func (l *Loop) blackholeTunnelIPv6Route(tunnelInterface string, vpnSettings sett
 		l.logger.Warn("getting the default IPv6 route of tunnel " +
 			tunnelInterface + ": " + err.Error())
 		return
-	}
-	if !found {
+	} else if !found {
 		return
 	}
 
@@ -88,7 +82,7 @@ func (l *Loop) blackholeTunnelIPv6Route(tunnelInterface string, vpnSettings sett
 			tunnelInterface + ": " + err.Error())
 		return
 	}
-	l.logger.Warnf("no IPv6 check address could be reached through tunnel %s: "+
+	l.logger.Infof("no IPv6 check address could be reached through tunnel %s: "+
 		"assuming the VPN provider does not route IPv6 and making IPv6 connections "+
 		"fail fast instead of hanging.", tunnelInterface)
 }
@@ -127,7 +121,7 @@ func (l *Loop) blackholeRoute(route netlink.Route) error {
 
 // probeIPv6CheckAddresses dials the IPv6 check addresses and reports whether
 // any of them answers.
-func (l *Loop) probeIPv6CheckAddresses(ctx context.Context) (routable bool) {
+func (l *Loop) probeIPv6CheckAddresses(ctx context.Context) (routed bool) {
 	const timeout = 3 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -140,15 +134,15 @@ func (l *Loop) probeIPv6CheckAddresses(ctx context.Context) (routable bool) {
 	}
 
 	for range l.ipv6CheckAddresses {
-		answer := <-routables
-		if answer {
-			routable = true
+		routable := <-routables
+		if routable {
+			routed = true
 			// Stop the other dial operations, their answers being collected
 			// and discarded.
 			cancel()
 		}
 	}
-	return routable
+	return routed
 }
 
 // dialIPv6Target reports whether a TCP connection to the target can be
