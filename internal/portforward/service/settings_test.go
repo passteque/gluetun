@@ -16,22 +16,37 @@ func Test_Settings_Validate(t *testing.T) {
 		forStartup bool
 		errMessage string
 	}{
-		"private_internet_access_without_hostname": {
+		"private_internet_access_without_server_name_and_hostname": {
 			settings: func(ctrl *gomock.Controller) Settings {
 				portForwarder := NewMockPortForwarder(ctrl)
 				portForwarder.EXPECT().Name().Return(providers.PrivateInternetAccess)
 				return Settings{
-					PortForwarder: portForwarder,
-					Filepath:      "/tmp/gluetun/forwarded_port",
-					Interface:     "tun0",
-					ServerName:    "Server-12871-11a",
-					Username:      "user",
-					Password:      "password",
-					PortsCount:    1,
+					PortForwarder:  portForwarder,
+					Filepath:       "/tmp/gluetun/forwarded_port",
+					Interface:      "tun0",
+					Username:       "user",
+					Password:       "password",
+					PortsCount:     1,
+					ListeningPorts: []uint16{0},
 				}
 			},
 			forStartup: true,
-			errMessage: "hostname not set",
+		},
+		"private_internet_access_without_username": {
+			settings: func(ctrl *gomock.Controller) Settings {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return(providers.PrivateInternetAccess)
+				return Settings{
+					PortForwarder:  portForwarder,
+					Filepath:       "/tmp/gluetun/forwarded_port",
+					Interface:      "tun0",
+					Password:       "password",
+					PortsCount:     1,
+					ListeningPorts: []uint16{0},
+				}
+			},
+			forStartup: true,
+			errMessage: "username not set",
 		},
 	}
 

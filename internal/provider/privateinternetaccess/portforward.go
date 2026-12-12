@@ -27,10 +27,6 @@ func (p *Provider) PortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (internalToExternalPorts map[uint16]uint16, err error) {
 	switch {
-	case objects.ServerName == "":
-		panic("server name cannot be empty")
-	case objects.Hostname == "":
-		panic("hostname cannot be empty")
 	case !objects.Gateway.IsValid():
 		panic("gateway is not set")
 	case objects.Username == "":
@@ -39,9 +35,20 @@ func (p *Provider) PortForward(ctx context.Context,
 		panic("password is not set")
 	}
 
+	err = p.setServerDetails(&objects)
+	if err != nil {
+		return nil, err
+	}
+
 	serverName := objects.ServerName
 	hostname := objects.Hostname
 	logger := objects.Logger
+
+	if hostname == "" {
+		logger.Warn("port forwarding might not work since Private Internet Access now verifies " +
+			"TLS certificates using hostnames instead of server names, and no hostname is known " +
+			"for server " + serverName + ": update the servers data or set SERVER_HOSTNAMES")
+	}
 
 	if !objects.CanPortForward {
 		return nil, fmt.Errorf("server name %s not found in servers", serverName)
@@ -111,13 +118,13 @@ func (p *Provider) PortForward(ctx context.Context,
 func (p *Provider) KeepPortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (err error) {
-	switch {
-	case objects.ServerName == "":
-		panic("server name cannot be empty")
-	case objects.Hostname == "":
-		panic("hostname cannot be empty")
-	case !objects.Gateway.IsValid():
+	if !objects.Gateway.IsValid() {
 		panic("gateway is not set")
+	}
+
+	err = p.setServerDetails(&objects)
+	if err != nil {
+		return err
 	}
 
 	serverName := objects.ServerName

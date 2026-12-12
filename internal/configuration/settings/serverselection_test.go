@@ -11,10 +11,6 @@ import (
 
 type noopFilterChoicesGetter struct{}
 
-func (noopFilterChoicesGetter) FilterServers(string, ServerSelection) ([]models.Server, error) {
-	return nil, nil
-}
-
 func (noopFilterChoicesGetter) GetFilterChoices(string) models.FilterChoices {
 	return models.FilterChoices{}
 }
@@ -131,6 +127,41 @@ func Test_validateFeatureFilters(t *testing.T) {
 			} else {
 				assert.ErrorContains(t, err, testCase.errMessage)
 			}
+		})
+	}
+}
+
+func Test_validateServerFilters(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		hostnames  []string
+		errMessage string
+	}{
+		"custom_without_hostname": {},
+		"custom_with_one_hostname": {
+			hostnames: []string{"host.pvt.site"},
+		},
+		"custom_with_two_hostnames": {
+			hostnames: []string{"first.pvt.site", "second.pvt.site"},
+			errMessage: "hostname is not valid: " +
+				"2 hostnames specified instead of 0 or 1 for the custom provider",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			selection := ServerSelection{Hostnames: testCase.hostnames}
+
+			err := validateServerFilters(selection, models.FilterChoices{}, providers.Custom, nil)
+
+			if testCase.errMessage != "" {
+				assert.EqualError(t, err, testCase.errMessage)
+				return
+			}
+			assert.NoError(t, err)
 		})
 	}
 }

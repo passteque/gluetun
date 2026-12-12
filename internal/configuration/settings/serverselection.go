@@ -105,10 +105,6 @@ func (ss *ServerSelection) validate(vpnServiceProvider string,
 		*ss = surfsharkRetroRegion(*ss)
 	}
 
-	if vpnServiceProvider == providers.Custom && len(ss.Hostnames) == 1 {
-		filterChoices.Hostnames = customHostnameChoices(*ss, filterChoicesGetter, warner)
-	}
-
 	err = validateServerFilters(*ss, filterChoices, vpnServiceProvider, warner)
 	if err != nil {
 		return fmt.Errorf("for VPN service provider %s: %w", vpnServiceProvider, err)
@@ -188,9 +184,12 @@ func validateServerFilters(settings ServerSelection, filterChoices models.Filter
 
 	if vpnServiceProvider == providers.Custom {
 		switch len(settings.Hostnames) {
-		case 0, 1:
-			// A single hostname is allowed for the custom provider, for PIA port
-			// forwarding. Its choices are set by the caller.
+		case 0:
+		case 1:
+			// Allow a single hostname to be specified for the custom provider in case
+			// the user wants to use VPN server side port forwarding with PIA
+			// which uses the hostname for TLS verification.
+			filterChoices.Hostnames = settings.Hostnames
 		default:
 			return fmt.Errorf("hostname is not valid: "+
 				"%d hostnames specified instead of 0 or 1 for the custom provider",

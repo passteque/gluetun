@@ -120,7 +120,8 @@ func (t *transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 
 	var hostnameErr x509.HostnameError
-	if errors.As(err, &hostnameErr) && activeTransport.TLSClientConfig.ServerName != t.hostname {
+	if errors.As(err, &hostnameErr) && t.hostname != "" &&
+		activeTransport.TLSClientConfig.ServerName != t.hostname {
 		hostnameTransport := newBaseTransport(t.rootCAs, t.hostname)
 		var retryErr error
 		response, retryErr = hostnameTransport.RoundTrip(request)
