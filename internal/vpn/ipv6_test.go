@@ -13,15 +13,23 @@ import (
 func Test_Loop_tunnelIPv6DefaultRoute(t *testing.T) {
 	t.Parallel()
 
-	const tunnelIndex = uint32(8)
+	const (
+		tunnelIndex     = uint32(8)
+		tunnelInterface = "tun0"
+	)
 
 	testCases := map[string]struct {
 		routes        []netlink.Route
 		listErr       error
+		linkErr       error
 		expectedRoute netlink.Route
 		found         bool
 		errMessage    string
 	}{
+		"link_by_name_error": {
+			linkErr:    errors.New("dummy error"),
+			errMessage: "getting the link by name tun0: dummy error",
+		},
 		"route_list_error": {
 			listErr:    errors.New("dummy error"),
 			errMessage: "listing IPv6 routes: dummy error",
@@ -66,11 +74,15 @@ func Test_Loop_tunnelIPv6DefaultRoute(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			netLinker := NewMockNetLinker(ctrl)
-			netLinker.EXPECT().RouteList(netlink.FamilyV6).
-				Return(testCase.routes, testCase.listErr)
+			netLinker.EXPECT().LinkByName(tunnelInterface).
+				Return(netlink.Link{Index: tunnelIndex}, testCase.linkErr)
+			if testCase.linkErr == nil {
+				netLinker.EXPECT().RouteList(netlink.FamilyV6).
+					Return(testCase.routes, testCase.listErr)
+			}
 			loop := &Loop{netLinker: netLinker}
 
-			route, found, err := loop.tunnelIPv6DefaultRoute(tunnelIndex)
+			route, found, err := loop.tunnelIPv6DefaultRoute(tunnelInterface)
 
 			if testCase.errMessage == "" {
 				assert.NoError(t, err)

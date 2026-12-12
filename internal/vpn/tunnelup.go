@@ -60,7 +60,10 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 			vpnType, vpnType, vpnType)
 	}
 
-	ipv6 := l.verifyIPv6ThroughTunnel(ctx, data.vpnIntf, vpnSettings)
+	ipv6 := l.tunnelRoutesIPv6(ctx, data.vpnIntf, vpnSettings)
+	if !ipv6 {
+		l.blackholeTunnelIPv6Route(data.vpnIntf, vpnSettings)
+	}
 
 	l.client.CloseIdleConnections()
 
