@@ -69,7 +69,9 @@ func Test_Settings_String(t *testing.T) {
 ├── IPv6 settings:
 |   └── Check addresses:
 |       ├── [2001:4860:4860::8888]:53
-|       └── [2606:4700:4700::1111]:53
+|       ├── [2606:4700:4700::1111]:53
+|       ├── [2001:4860:4860::8888]:443
+|       └── [2606:4700:4700::1111]:443
 ├── Metrics settings:
 |   └── Type: noop
 ├── Health settings:
