@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -64,6 +63,11 @@ func (p *Provider) validate(vpnType string, filterChoicesGetter FilterChoicesGet
 		return fmt.Errorf("VPN provider name is not valid for %s: %w", vpnType, err)
 	}
 
+	err = p.setCustomPIAServer(filterChoicesGetter)
+	if err != nil {
+		return fmt.Errorf("port forwarding: %w", err)
+	}
+
 	err = p.ServerSelection.validate(p.Name, filterChoicesGetter, warner)
 	if err != nil {
 		return fmt.Errorf("server selection: %w", err)
@@ -74,59 +78,7 @@ func (p *Provider) validate(vpnType string, filterChoicesGetter FilterChoicesGet
 		return fmt.Errorf("port forwarding: %w", err)
 	}
 
-	err = p.validateCustomPIAPortForwarding(filterChoicesGetter)
-	if err != nil {
-		return fmt.Errorf("port forwarding: %w", err)
-	}
-
 	return nil
-}
-
-// validateCustomPIAPortForwarding checks a server name and a server hostname
-// are available when PIA port forwarding is used with the custom provider.
-func (p *Provider) validateCustomPIAPortForwarding(filterChoicesGetter FilterChoicesGetter) (err error) {
-	if p.Name != providers.Custom || !*p.PortForwarding.Enabled ||
-		*p.PortForwarding.Provider != providers.PrivateInternetAccess {
-		return nil
-	}
-
-	if len(p.ServerSelection.Names) == 0 {
-		return errors.New("server name is not set, set it with SERVER_NAMES")
-	}
-
-	if len(p.ServerSelection.Hostnames) > 0 {
-		return nil
-	}
-
-	_, err = PIAServerHostname(filterChoicesGetter, p.ServerSelection.Names[0])
-	if err != nil {
-		return fmt.Errorf("%w; set the server hostname with SERVER_HOSTNAMES", err)
-	}
-
-	return nil
-}
-
-// PIAServerHostname returns the hostname of the Private Internet Access server
-// named serverName, as found in the servers data. A server name can be listed
-// with several hostnames, in which case the first one is returned.
-func PIAServerHostname(filterChoicesGetter FilterChoicesGetter, serverName string) (
-	hostname string, err error,
-) {
-	selection := ServerSelection{VPN: vpn.OpenVPN, Names: []string{serverName}}
-	selection.setDefaults(providers.PrivateInternetAccess, false)
-
-	servers, err := filterChoicesGetter.FilterServers(providers.PrivateInternetAccess, selection)
-	if err != nil {
-		return "", fmt.Errorf("finding hostname for server name %s: %w", serverName, err)
-	}
-
-	for _, server := range servers {
-		if server.Hostname != "" {
-			return server.Hostname, nil
-		}
-	}
-
-	return "", fmt.Errorf("no hostname found for server name %s", serverName)
 }
 
 func (p *Provider) copy() (copied Provider) {

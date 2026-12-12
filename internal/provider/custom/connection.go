@@ -16,33 +16,11 @@ func (p *Provider) GetConnection(_ context.Context, selection settings.ServerSel
 ) {
 	switch selection.VPN {
 	case vpn.OpenVPN:
-		connection, err = getOpenVPNConnection(p.extractor, selection)
-		if err != nil {
-			return connection, err
-		}
+		return getOpenVPNConnection(p.extractor, selection)
 	case vpn.Wireguard, vpn.AmneziaWg:
-		connection = getWireguardConnection(selection)
+		return getWireguardConnection(selection), nil
 	default:
 		return connection, fmt.Errorf("VPN type not supported for custom provider: %s", selection.VPN)
-	}
-
-	p.setHostname(&connection, selection)
-	return connection, nil
-}
-
-// setHostname sets the hostname used for PIA port forwarding together with
-// the custom provider, from SERVER_HOSTNAMES or else from the PIA servers data
-// matching SERVER_NAMES. The settings validation makes sure one of these works
-// when PIA port forwarding is enabled.
-func (p *Provider) setHostname(connection *models.Connection, selection settings.ServerSelection) {
-	switch {
-	case len(selection.Hostnames) > 0:
-		connection.Hostname = selection.Hostnames[0]
-	case len(selection.Names) > 0:
-		hostname, err := settings.PIAServerHostname(p.storage, selection.Names[0])
-		if err == nil {
-			connection.Hostname = hostname
-		}
 	}
 }
 
@@ -67,6 +45,9 @@ func getOpenVPNConnection(extractor Extractor,
 		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
 	}
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
+	}
 
 	return connection, nil
 }
@@ -86,6 +67,9 @@ func getWireguardConnection(selection settings.ServerSelection) (
 		// Set the server name for PIA port forwarding code used
 		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
+	}
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
 	}
 	return connection
 }
