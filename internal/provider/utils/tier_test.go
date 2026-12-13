@@ -108,6 +108,34 @@ func Test_sortServersByTier(t *testing.T) {
 				},
 			},
 		},
+		"categories_priority_order_with_extra_categories": {
+			servers: []models.Server{
+				{ServerName: "de-1", Categories: []string{"p2p", "extra"}},
+				{ServerName: "pl-1", Categories: []string{"stream", "extra"}},
+				{ServerName: "cz-1", Categories: []string{"extra", "fast"}},
+			},
+			selection: settings.ServerSelection{
+				Categories: []string{"stream", "p2p", "fast"},
+			},
+			expected: []models.Server{
+				{ServerName: "pl-1", Categories: []string{"stream", "extra"}},
+				{ServerName: "de-1", Categories: []string{"p2p", "extra"}},
+				{ServerName: "cz-1", Categories: []string{"extra", "fast"}},
+			},
+		},
+		"server_not_matching_narrowest_list_sorted_last": {
+			servers: []models.Server{
+				{ServerName: "pl-1", Country: "Poland"},
+				{ServerName: "de-1", Country: "Germany"},
+			},
+			selection: settings.ServerSelection{
+				Countries: []string{"Germany"},
+			},
+			expected: []models.Server{
+				{ServerName: "de-1", Country: "Germany"},
+				{ServerName: "pl-1", Country: "Poland"},
+			},
+		},
 		"empty_servers": {
 			servers:   []models.Server{},
 			selection: settings.ServerSelection{},
@@ -209,7 +237,7 @@ func Test_selectionTier(t *testing.T) {
 			},
 			expected: 1,
 		},
-		"server_not_matching_narrowest_list_gets_tier_0": {
+		"server_not_matching_narrowest_list_gets_worst_tier": {
 			server: models.Server{
 				ServerName: "us-59",
 				Hostname:   "node-us-59.protonvpn.net",
@@ -218,7 +246,7 @@ func Test_selectionTier(t *testing.T) {
 				Names:     []string{"us-121", "us-59"},
 				Hostnames: []string{"node-us-121.protonvpn.net"},
 			},
-			expected: 0,
+			expected: 1,
 		},
 	}
 
@@ -258,9 +286,10 @@ func Test_matchIndex(t *testing.T) {
 			possibilities: []string{"abc", "def"},
 			expected:      0,
 		},
-		"no_match": {
+		"no_match_is_past_the_last_index": {
 			value:         "ghi",
 			possibilities: []string{"abc", "def"},
+			expected:      2,
 		},
 	}
 
@@ -284,6 +313,7 @@ func Test_matchIndexAny(t *testing.T) {
 	}{
 		"empty_values": {
 			possibilities: []string{"abc"},
+			expected:      1,
 		},
 		"empty_possibilities": {
 			values: []string{"abc"},
@@ -298,9 +328,15 @@ func Test_matchIndexAny(t *testing.T) {
 			possibilities: []string{"abc", "def"},
 			expected:      0,
 		},
-		"no_match": {
+		"unmatched_value_does_not_override_match": {
+			values:        []string{"xyz", "def"},
+			possibilities: []string{"abc", "def", "ghi"},
+			expected:      1,
+		},
+		"no_match_is_past_the_last_index": {
 			values:        []string{"ghi"},
 			possibilities: []string{"abc", "def"},
+			expected:      2,
 		},
 	}
 

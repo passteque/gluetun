@@ -53,7 +53,8 @@ func sortServersByTier(servers []models.Server,
 // from the narrowest to the broadest filter list, is:
 // hostnames, server names, server numbers, cities, regions,
 // countries, ISPs, categories. A server that does not match
-// any value of the list gets tier 0.
+// any value of the list gets the worst tier, one past the last
+// index, so it is only picked once every matching server is gone.
 func selectionTier(server models.Server,
 	selection settings.ServerSelection,
 ) uint {
@@ -79,30 +80,32 @@ func selectionTier(server models.Server,
 	}
 }
 
-// matchIndex returns the index of the first possibility
-// matching the value given as argument, case-insensitively,
-// or 0 if there is no match.
+// matchIndex returns the index of the first possibility matching
+// the value given as argument, case-insensitively, or the number
+// of possibilities if there is no match, so a non matching value
+// always sorts after every matching one.
 func matchIndex[T string | uint16](value T, possibilities []T) uint {
 	for i, possibility := range possibilities {
 		if strings.EqualFold(fmt.Sprint(value), fmt.Sprint(possibility)) {
 			return uint(i)
 		}
 	}
-	return 0
+	return uint(len(possibilities))
 }
 
-// matchIndexAny returns the index of the first possibility
-// matching any of the values given as argument,
-// case-insensitively, or 0 if there is no match.
+// matchIndexAny returns the index of the first possibility matching
+// any of the values given as argument, case-insensitively, or the
+// number of possibilities if there is no match at all. Values not
+// present in the possibilities are ignored, they do not count as a
+// match at index 0.
 func matchIndexAny(values, possibilities []string) uint {
-	for i, possibility := range possibilities {
-		for _, value := range values {
-			if strings.EqualFold(value, possibility) {
-				return uint(i)
-			}
+	bestMatch := uint(len(possibilities))
+	for _, value := range values {
+		if i := matchIndex(value, possibilities); i < bestMatch {
+			bestMatch = i
 		}
 	}
-	return 0
+	return bestMatch
 }
 
 // hasIPv6 returns true if the server has at least one
