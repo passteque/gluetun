@@ -135,15 +135,15 @@ func Test_validateServerFilters(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		hostnames  []string
+		input      ServerSelection
 		errMessage string
 	}{
 		"custom_without_hostname": {},
 		"custom_with_one_hostname": {
-			hostnames: []string{"host.pvt.site"},
+			input: ServerSelection{Hostnames: []string{"host.pvt.site"}},
 		},
 		"custom_with_two_hostnames": {
-			hostnames: []string{"first.pvt.site", "second.pvt.site"},
+			input: ServerSelection{Hostnames: []string{"first.pvt.site", "second.pvt.site"}},
 			errMessage: "hostname is not valid: " +
 				"2 hostnames specified instead of 0 or 1 for the custom provider",
 		},
@@ -153,9 +153,9 @@ func Test_validateServerFilters(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			selection := ServerSelection{Hostnames: testCase.hostnames}
+			var warner Warner // unused for the custom provider
 
-			err := validateServerFilters(selection, models.FilterChoices{}, providers.Custom, nil)
+			err := validateServerFilters(testCase.input, models.FilterChoices{}, providers.Custom, warner)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)

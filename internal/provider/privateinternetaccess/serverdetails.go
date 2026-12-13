@@ -1,7 +1,7 @@
 package privateinternetaccess
 
 import (
-	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -13,40 +13,36 @@ import (
 	"github.com/qdm12/gluetun/internal/provider/utils"
 )
 
-// setServerDetails fills in the server name and hostname not already set, from the
-// servers data. They are already set for Private Internet Access connections, but
+// setServerDetailsAsNeeded fills in the server name and hostname not already set, from
+// the servers data. They are already set for Private Internet Access connections, but
 // not necessarily when using port forwarding with the custom provider.
-// The hostname is left empty if it cannot be found.
-func (p *Provider) setServerDetails(objects *utils.PortForwardObjects) (err error) {
+// It returns an error if the server name is not already set and cannot be found in
+// the servers data. The hostname is left empty if it cannot be found.
+func (p *Provider) setServerDetailsAsNeeded(objects *utils.PortForwardObjects) (err error) {
 	if objects.ServerName != "" && objects.Hostname != "" {
 		return nil
 	}
 
-	server, found, err := p.findServer(objects.ServerIP, objects.ServerName)
+	server, err := p.findServer(objects.ServerIP, objects.ServerName)
 	switch {
-	case err != nil && objects.ServerName == "":
-		return err
-	case found:
+	case err == nil:
+		// Note all servers in the servers data have their server name set.
 		if objects.ServerName == "" {
 			objects.ServerName = server.ServerName
 		}
 		if objects.Hostname == "" {
 			objects.Hostname = server.Hostname
 		}
+	case objects.ServerName == "":
+		return fmt.Errorf("server name is not set and cannot be found in the servers data, "+
+			"set it with SERVER_NAMES: %w", err)
 	}
-
-	if objects.ServerName == "" {
-		return errors.New("server name is not set and cannot be found in the servers data, " +
-			"set it with SERVER_NAMES")
-	}
-	return nil
+	return nil // only the hostname can be missing
 }
 
 // findServer finds a server in the servers data, by IP address first, since it is
 // narrower than the server name, and then by server name.
-func (p *Provider) findServer(ip netip.Addr, name string) (
-	server models.Server, found bool, err error,
-) {
+func (p *Provider) findServer(ip netip.Addr, name string) (server models.Server, err error) {
 	var servers []models.Server
 	for _, protocol := range []string{constants.UDP, constants.TCP} {
 		selection := settings.ServerSelection{
@@ -55,11 +51,12 @@ func (p *Provider) findServer(ip netip.Addr, name string) (
 		}.WithDefaults(p.Name())
 		protocolServers, err := p.storage.FilterServers(p.Name(), selection)
 		if err != nil {
-			return server, false, err
+			return server, fmt.Errorf("filtering %s servers: %w", protocol, err)
 		}
 		servers = append(servers, protocolServers...)
 	}
 
+	found := false
 	for _, candidate := range servers {
 		if !slices.Contains(candidate.IPs, ip) {
 			continue
@@ -69,15 +66,15 @@ func (p *Provider) findServer(ip netip.Addr, name string) (
 			server, found = candidate, true
 		}
 	}
-	if found || name == "" {
-		return server, found, nil
+	if found {
+		return server, nil
 	}
 
 	index := slices.IndexFunc(servers, func(candidate models.Server) bool {
-		return strings.EqualFold(candidate.ServerName, name)
+		return name != "" && strings.EqualFold(candidate.ServerName, name)
 	})
 	if index < 0 {
-		return server, false, nil
+		return server, fmt.Errorf("no server found for IP address %s and server name %q", ip, name)
 	}
-	return servers[index], true, nil
+	return servers[index], nil
 }

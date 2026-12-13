@@ -15,61 +15,66 @@ import (
 func Test_Provider_GetConnection(t *testing.T) {
 	t.Parallel()
 
-	port := uint16(1337)
-	noPort := uint16(0)
-	confFile := "custom.conf"
-
 	testCases := map[string]struct {
-		selection  settings.ServerSelection
-		extracted  *models.Connection // nil if no configuration file must be read
-		connection models.Connection
-		errMessage string
+		makeExtractor func(ctrl *gomock.Controller) *MockExtractor
+		selection     settings.ServerSelection
+		ipv6Supported bool
+		connection    models.Connection
+		errMessage    string
 	}{
 		"unsupported_vpn_type": {
-			selection:  settings.ServerSelection{VPN: "other"},
-			errMessage: "VPN type not supported for custom provider: other",
+			makeExtractor: NewMockExtractor,
+			selection:     settings.ServerSelection{VPN: "other"},
+			errMessage:    "VPN type not supported for custom provider: other",
 		},
 		"wireguard": {
+			makeExtractor: NewMockExtractor,
 			selection: settings.ServerSelection{
 				VPN: vpn.Wireguard,
 				Wireguard: settings.WireguardSelection{
 					EndpointIP:   netip.MustParseAddr("192.0.2.1"),
-					EndpointPort: &port,
+					EndpointPort: new(uint16(1337)),
 					PublicKey:    "public key",
 				},
 			},
 			connection: models.Connection{
-				Type: vpn.Wireguard, IP: netip.MustParseAddr("192.0.2.1"), Port: port,
+				Type: vpn.Wireguard, IP: netip.MustParseAddr("192.0.2.1"), Port: 1337,
 				Protocol: constants.UDP, PubKey: "public key", PortForward: true,
 			},
 		},
 		"wireguard_with_server_name_and_hostname": {
+			makeExtractor: NewMockExtractor,
 			selection: settings.ServerSelection{
 				VPN:       vpn.Wireguard,
 				Names:     []string{"name"},
 				Hostnames: []string{"host.pvt.site"},
 				Wireguard: settings.WireguardSelection{
 					EndpointIP:   netip.MustParseAddr("192.0.2.1"),
-					EndpointPort: &port,
+					EndpointPort: new(uint16(1337)),
 				},
 			},
 			connection: models.Connection{
-				Type: vpn.Wireguard, IP: netip.MustParseAddr("192.0.2.1"), Port: port,
+				Type: vpn.Wireguard, IP: netip.MustParseAddr("192.0.2.1"), Port: 1337,
 				Protocol: constants.UDP, PortForward: true,
 				ServerName: "name", Hostname: "host.pvt.site",
 			},
 		},
 		"openvpn_with_server_name_and_hostname": {
+			makeExtractor: func(ctrl *gomock.Controller) *MockExtractor {
+				extractor := NewMockExtractor(ctrl)
+				extractor.EXPECT().Data("custom.conf").
+					Return(nil, models.Connection{Type: vpn.OpenVPN, Port: 1194}, nil)
+				return extractor
+			},
 			selection: settings.ServerSelection{
 				VPN:       vpn.OpenVPN,
 				Names:     []string{"name"},
 				Hostnames: []string{"host.pvt.site"},
 				OpenVPN: settings.OpenVPNSelection{
-					ConfFile:   &confFile,
-					CustomPort: &noPort,
+					ConfFile:   new("custom.conf"),
+					CustomPort: new(uint16(0)),
 				},
 			},
-			extracted: &models.Connection{Type: vpn.OpenVPN, Port: 1194},
 			connection: models.Connection{
 				Type: vpn.OpenVPN, Port: 1194, PortForward: true,
 				ServerName: "name", Hostname: "host.pvt.site",
@@ -82,13 +87,9 @@ func Test_Provider_GetConnection(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			extractor := NewMockExtractor(ctrl)
-			if testCase.extracted != nil {
-				extractor.EXPECT().Data(confFile).Return(nil, *testCase.extracted, nil)
-			}
-			provider := New(extractor)
+			provider := New(testCase.makeExtractor(ctrl))
 
-			connection, err := provider.GetConnection(t.Context(), testCase.selection, false)
+			connection, err := provider.GetConnection(t.Context(), testCase.selection, testCase.ipv6Supported)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)

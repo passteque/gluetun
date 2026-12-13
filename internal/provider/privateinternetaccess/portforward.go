@@ -35,10 +35,13 @@ func (p *Provider) PortForward(ctx context.Context,
 		panic("password is not set")
 	}
 
-	err = p.setServerDetails(&objects)
+	err = p.setServerDetailsAsNeeded(&objects)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("setting server details: %w", err)
 	}
+	// Cached for KeepPortForward, which is always called after this method.
+	p.serverName = objects.ServerName
+	p.hostname = objects.Hostname
 
 	serverName := objects.ServerName
 	hostname := objects.Hostname
@@ -122,14 +125,7 @@ func (p *Provider) KeepPortForward(ctx context.Context,
 		panic("gateway is not set")
 	}
 
-	err = p.setServerDetails(&objects)
-	if err != nil {
-		return err
-	}
-
-	serverName := objects.ServerName
-	hostname := objects.Hostname
-	privateIPClient, err := newHTTPClient(serverName, hostname, objects.Client)
+	privateIPClient, err := newHTTPClient(p.serverName, p.hostname, objects.Client)
 	if err != nil {
 		return fmt.Errorf("creating custom HTTP client: %w", err)
 	}
