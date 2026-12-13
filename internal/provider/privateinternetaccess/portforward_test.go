@@ -79,6 +79,57 @@ func makePIAPayload(t *testing.T, token string, port uint16, expiration time.Tim
 	return base64.StdEncoding.EncodeToString(b)
 }
 
+func mustEncodeBase64(s string) string {
+	return base64.StdEncoding.EncodeToString([]byte(s))
+}
+
+func Test_packPayload(t *testing.T) {
+	t.Parallel()
+
+	legacyExpiration, err := time.Parse(time.RFC3339Nano, "2027-02-10T08:13:33.63493373Z")
+	require.NoError(t, err)
+
+	testCases := map[string]struct {
+		port            uint16
+		token           string
+		expiration      time.Time
+		expectedPayload string
+	}{
+		"keeps_trailing_zero_nanoseconds": {
+			port:       2000,
+			token:      "token",
+			expiration: time.Date(2027, 2, 10, 8, 13, 33, 634933730, time.UTC),
+			expectedPayload: mustEncodeBase64(
+				`{"token":"token","port":2000,"expires_at":"2027-02-10T08:13:33.634933730Z"}`),
+		},
+		"pads_whole_second": {
+			port:       2000,
+			token:      "token",
+			expiration: time.Date(2027, 2, 10, 8, 13, 33, 0, time.UTC),
+			expectedPayload: mustEncodeBase64(
+				`{"token":"token","port":2000,"expires_at":"2027-02-10T08:13:33.000000000Z"}`),
+		},
+		"pads_legacy_saved_expiration": {
+			port:       2000,
+			token:      "token",
+			expiration: legacyExpiration,
+			expectedPayload: mustEncodeBase64(
+				`{"token":"token","port":2000,"expires_at":"2027-02-10T08:13:33.634933730Z"}`),
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			payload, err := packPayload(testCase.port, testCase.token, testCase.expiration)
+			require.NoError(t, err)
+
+			assert.Equal(t, testCase.expectedPayload, payload)
+		})
+	}
+}
+
 func Test_replaceInString(t *testing.T) {
 	t.Parallel()
 
