@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,15 +20,14 @@ func Test_VPNHandler_PatchSettings(t *testing.T) {
 
 	testCases := map[string]struct {
 		body                string
-		makeHandler         func(t *testing.T) *vpnHandler
+		makeHandler         func(ctrl *gomock.Controller) *vpnHandler
 		statusCode          int
 		responseContains    string
 		responseNotContains string
 	}{
 		"rejects_unknown_field_when_payload_uses_legacy_names": {
 			body: `{"Provider":{"ServerSelection":{"Countries":["Netherlands"]}}}`,
-			makeHandler: func(t *testing.T) *vpnHandler {
-				ctrl := gomock.NewController(t)
+			makeHandler: func(ctrl *gomock.Controller) *vpnHandler {
 				return &vpnHandler{looper: NewMockVPNLooper(ctrl)}
 			},
 			statusCode:          http.StatusBadRequest,
@@ -36,7 +36,7 @@ func Test_VPNHandler_PatchSettings(t *testing.T) {
 		},
 		"keeps_port_forwarding_ports_count": {
 			body: `{}`,
-			makeHandler: func(t *testing.T) *vpnHandler {
+			makeHandler: func(ctrl *gomock.Controller) *vpnHandler {
 				var allSettings settings.Settings
 				allSettings.VPN.Provider.Name = providers.Protonvpn
 				allSettings.VPN.OpenVPN.User = new("user")
@@ -46,15 +46,14 @@ func Test_VPNHandler_PatchSettings(t *testing.T) {
 				allSettings.SetDefaults()
 				currentSettings := allSettings.VPN
 
-				ctrl := gomock.NewController(t)
 				looper := NewMockVPNLooper(ctrl)
 				// The VPN loop returns a copy of its settings, see internal/vpn/state.
 				looper.EXPECT().GetSettings().DoAndReturn(currentSettings.Copy)
-				looper.EXPECT().SetSettings(t.Context(), currentSettings).Return("settings updated")
+				looper.EXPECT().SetSettings(context.Background(), currentSettings).Return("settings updated")
 				storage := NewMockStorage(ctrl)
 				storage.EXPECT().GetFilterChoices(providers.Protonvpn).Return(models.FilterChoices{})
 				return &vpnHandler{
-					ctx:     t.Context(),
+					ctx:     context.Background(),
 					looper:  looper,
 					storage: storage,
 				}
@@ -68,7 +67,8 @@ func Test_VPNHandler_PatchSettings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			handler := testCase.makeHandler(t)
+			ctrl := gomock.NewController(t)
+			handler := testCase.makeHandler(ctrl)
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
 				"/v1/vpn/settings", strings.NewReader(testCase.body))
 			response := httptest.NewRecorder()
