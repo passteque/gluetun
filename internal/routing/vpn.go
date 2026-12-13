@@ -24,7 +24,9 @@ func (r *Routing) VPNLocalGatewayIP(vpnIntf string) (ip netip.Addr, err error) {
 		}
 
 		switch {
-		case route.Dst.IsValid() && route.Dst.Addr().IsUnspecified() && route.Gw.IsValid(): // OpenVPN
+		case route.Dst.IsValid() && route.Dst.Addr().IsUnspecified() && route.Gw.IsValid(), // OpenVPN
+			// The kernel sends no destination for a default route.
+			!route.Dst.IsValid() && route.Gw.Is4(): // OpenVPN default route
 			return route.Gw, nil
 		case route.Dst.IsSingleIP() &&
 			route.Dst.Addr().Compare(route.Src.Addr()) == 0 &&
