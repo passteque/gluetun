@@ -126,6 +126,7 @@ func (p *PortForwarding) Copy() (copied PortForwarding) {
 		UpCommand:      gosettings.CopyPointer(p.UpCommand),
 		DownCommand:    gosettings.CopyPointer(p.DownCommand),
 		ListeningPorts: gosettings.CopySlice(p.ListeningPorts),
+		PortsCount:     p.PortsCount,
 		Username:       p.Username,
 		Password:       p.Password,
 	}
@@ -138,6 +139,7 @@ func (p *PortForwarding) OverrideWith(other PortForwarding) {
 	p.UpCommand = gosettings.OverrideWithPointer(p.UpCommand, other.UpCommand)
 	p.DownCommand = gosettings.OverrideWithPointer(p.DownCommand, other.DownCommand)
 	p.ListeningPorts = gosettings.OverrideWithSlice(p.ListeningPorts, other.ListeningPorts)
+	p.PortsCount = gosettings.OverrideWithComparable(p.PortsCount, other.PortsCount)
 	p.Username = gosettings.OverrideWithComparable(p.Username, other.Username)
 	p.Password = gosettings.OverrideWithComparable(p.Password, other.Password)
 }
