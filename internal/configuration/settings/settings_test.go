@@ -3,27 +3,15 @@ package settings
 import (
 	"net/netip"
 	"testing"
+	"time"
 
 	constvpn "github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gosettings/reader"
+	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
-
-type mapSource map[string]string
-
-func (s mapSource) String() string { return "test map" }
-
-func (s mapSource) Get(key string) (value string, isSet bool) {
-	value, isSet = s[key]
-	return value, isSet
-}
-
-func (s mapSource) KeyTransform(key string) string { return key }
-
-type noopWarner struct{}
-
-func (noopWarner) Warn(string) {}
 
 func Test_Settings_String(t *testing.T) {
 	t.Parallel()
@@ -139,30 +127,77 @@ func Test_Settings_String(t *testing.T) {
 	}
 }
 
-func Test_Settings_Read_amneziaWGConfigFields(t *testing.T) {
+func Test_Settings_Read(t *testing.T) {
 	t.Parallel()
 
-	settingsReader := reader.New(reader.Settings{
-		Sources: []reader.Source{mapSource{
-			"VPN_TYPE":              constvpn.AmneziaWg,
-			"AMNEZIAWG_ALLOWED_IPS": "0.0.0.0/0,::/0",
-			"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL": "25-35",
-			"AMNEZIAWG_RANDOM_TRAILERS":               "on",
-			"AMNEZIAWG_DISABLE_COOKIES":               "on",
-		}},
-	})
-	settings := Settings{}
+	testCases := map[string]struct {
+		environ []string
+		check   func(t *testing.T, settings Settings)
+	}{
+		"amneziawg_configuration_fields": {
+			environ: []string{
+				"VPN_TYPE=" + constvpn.AmneziaWg,
+				"AMNEZIAWG_ALLOWED_IPS=0.0.0.0/0,::/0",
+				"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL=25-35",
+				"AMNEZIAWG_RANDOM_TRAILERS=on",
+				"AMNEZIAWG_DISABLE_COOKIES=on",
+			},
+			check: func(t *testing.T, settings Settings) {
+				t.Helper()
 
-	err := settings.Read(settingsReader, noopWarner{})
-	require.NoError(t, err)
-	settings.SetDefaults()
+				amneziaWg := settings.VPN.AmneziaWg
+				assert.Equal(t, []netip.Prefix{
+					netip.MustParsePrefix("0.0.0.0/0"),
+					netip.MustParsePrefix("::/0"),
+				}, amneziaWg.Wireguard.AllowedIPs)
+				assert.Equal(t, [2]uint32{25, 35}, *amneziaWg.PersistentKeepaliveInterval)
+				assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
+				assert.True(t, *amneziaWg.RandomTrailers)
+				assert.True(t, *amneziaWg.DisableCookies)
+			},
+		},
+		"amneziawg_legacy_duration_persistent_keepalive": {
+			environ: []string{
+				"VPN_TYPE=" + constvpn.AmneziaWg,
+				"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL=25s",
+			},
+			check: func(t *testing.T, settings Settings) {
+				t.Helper()
 
-	assert.Equal(t, []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/0"),
-		netip.MustParsePrefix("::/0"),
-	}, settings.VPN.AmneziaWg.Wireguard.AllowedIPs)
-	assert.Equal(t, [2]uint32{25, 35}, *settings.VPN.AmneziaWg.PersistentKeepaliveInterval)
-	assert.Zero(t, *settings.VPN.AmneziaWg.Wireguard.PersistentKeepaliveInterval)
-	assert.True(t, *settings.VPN.AmneziaWg.RandomTrailers)
-	assert.True(t, *settings.VPN.AmneziaWg.DisableCookies)
+				amneziaWg := settings.VPN.AmneziaWg
+				assert.Equal(t, [2]uint32{25, 25}, *amneziaWg.PersistentKeepaliveInterval)
+				assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
+			},
+		},
+		"wireguard_duration_persistent_keepalive": {
+			environ: []string{
+				"VPN_TYPE=" + constvpn.Wireguard,
+				"WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL=25s",
+			},
+			check: func(t *testing.T, settings Settings) {
+				t.Helper()
+
+				assert.Equal(t, 25*time.Second, *settings.VPN.Wireguard.PersistentKeepaliveInterval)
+			},
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			settingsReader := reader.New(reader.Settings{
+				Sources: []reader.Source{env.New(env.Settings{Environ: testCase.environ})},
+			})
+			ctrl := gomock.NewController(t)
+			warner := NewMockWarner(ctrl)
+			settings := Settings{}
+
+			err := settings.Read(settingsReader, warner)
+			require.NoError(t, err)
+			settings.SetDefaults()
+
+			testCase.check(t, settings)
+		})
+	}
 }

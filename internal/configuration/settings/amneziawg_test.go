@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/qdm12/gosettings/reader"
+	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -227,7 +228,7 @@ func Test_parsePersistentKeepaliveRange(t *testing.T) {
 	}
 }
 
-func Test_AmneziaWg_overrideWith_persistentKeepalive(t *testing.T) {
+func Test_AmneziaWg_overrideWith(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -268,42 +269,98 @@ func Test_AmneziaWg_overrideWith_persistentKeepalive(t *testing.T) {
 	}
 }
 
-func Test_AmneziaWg_setDefaults_legacyPersistentKeepalive(t *testing.T) {
-	t.Parallel()
-
-	amneziaWg := AmneziaWg{
-		Wireguard: Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
-	}
-	amneziaWg.setDefaults("custom")
-
-	assert.Equal(t, [2]uint32{25, 25}, *amneziaWg.PersistentKeepaliveInterval)
-	assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
-}
-
-func Test_AmneziaWg_normalizePersistentKeepalive_invalidLegacyInterval(t *testing.T) {
+func Test_AmneziaWg_setDefaults(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		interval time.Duration
-		message  string
+		amneziaWg     AmneziaWg
+		keepalive     [2]uint32
+		rekeyAfter    [2]uint32
+		randomTrailrs bool
 	}{
-		"negative": {
-			interval: -time.Second,
-			message:  "duration -1s is negative",
+		"library_defaults": {
+			amneziaWg:     AmneziaWg{},
+			keepalive:     [2]uint32{},
+			rekeyAfter:    [2]uint32{120, 120},
+			randomTrailrs: false,
 		},
-		"fractional_second": {
-			interval: 1500 * time.Millisecond,
-			message:  "duration 1.5s must be a whole number of seconds",
+		"legacy_persistent_keepalive": {
+			amneziaWg: AmneziaWg{
+				Wireguard: Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
+			},
+			keepalive:  [2]uint32{25, 25},
+			rekeyAfter: [2]uint32{120, 120},
 		},
 	}
+
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			amneziaWg := AmneziaWg{}
-			assert.PanicsWithError(t, testCase.message, func() {
-				amneziaWg.normalizePersistentKeepalive(nil, &testCase.interval)
-			})
+			amneziaWg := testCase.amneziaWg
+			amneziaWg.setDefaults("custom")
+
+			assert.Equal(t, testCase.keepalive, *amneziaWg.PersistentKeepaliveInterval)
+			assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
+			assert.Equal(t, testCase.rekeyAfter, *amneziaWg.RekeyAfterTime)
+			assert.False(t, *amneziaWg.RandomTrailers)
+			assert.False(t, *amneziaWg.DisableCookies)
+		})
+	}
+}
+
+func Test_AmneziaWg_normalizePersistentKeepalive(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		interval       *[2]uint32
+		legacyInterval *time.Duration
+		updated        *[2]uint32
+		panicsMessage  string
+	}{
+		"nothing_set": {},
+		"range": {
+			interval: new([2]uint32{25, 35}),
+			updated:  new([2]uint32{25, 35}),
+		},
+		"range_over_legacy": {
+			interval:       new([2]uint32{25, 35}),
+			legacyInterval: new(10 * time.Second),
+			updated:        new([2]uint32{25, 35}),
+		},
+		"legacy_duration": {
+			legacyInterval: new(25 * time.Second),
+			updated:        new([2]uint32{25, 25}),
+		},
+		"legacy_negative_duration": {
+			legacyInterval: new(-time.Second),
+			panicsMessage:  "duration -1s is negative",
+		},
+		"legacy_fractional_second_duration": {
+			legacyInterval: new(1500 * time.Millisecond),
+			panicsMessage:  "duration 1.5s must be a whole number of seconds",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			amneziaWg := AmneziaWg{
+				Wireguard: Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+			}
+			normalize := func() {
+				amneziaWg.normalizePersistentKeepalive(testCase.interval, testCase.legacyInterval)
+			}
+
+			if testCase.panicsMessage != "" {
+				assert.PanicsWithError(t, testCase.panicsMessage, normalize)
+				return
+			}
+
+			normalize()
+			assert.Equal(t, testCase.updated, amneziaWg.PersistentKeepaliveInterval)
+			assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
 		})
 	}
 }
@@ -330,7 +387,11 @@ func Test_readAmneziaWGBool(t *testing.T) {
 			t.Parallel()
 
 			const key = "AMNEZIAWG_RANDOM_TRAILERS"
-			settingsReader := reader.New(reader.Settings{Sources: []reader.Source{mapSource{key: testCase.input}}})
+			settingsReader := reader.New(reader.Settings{
+				Sources: []reader.Source{env.New(env.Settings{
+					Environ: []string{key + "=" + testCase.input},
+				})},
+			})
 			value, err := readAmneziaWGBool(settingsReader, key)
 			if testCase.errMessage != "" {
 				assert.ErrorContains(t, err, testCase.errMessage)
