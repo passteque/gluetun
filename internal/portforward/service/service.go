@@ -79,6 +79,14 @@ func (s *Service) SetPortsForwarded(ctx context.Context, ports []uint16) (err er
 		return nil
 	}
 
+	// Each port is redirected to the listening port at the same position.
+	// This is checked first, so that nothing changes if the ports are refused.
+	userRedirectionEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
+	if userRedirectionEnabled && len(ports) > len(s.settings.ListeningPorts) {
+		return fmt.Errorf("cannot set %d ports forwarded with only %d listening ports",
+			len(ports), len(s.settings.ListeningPorts))
+	}
+
 	err = s.cleanup()
 	if err != nil {
 		return fmt.Errorf("cleaning up: %w", err)
