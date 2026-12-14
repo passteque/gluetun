@@ -14,7 +14,7 @@ import (
 // Its zero value is ready to use.
 type vpnDownSignal struct {
 	mutex  sync.Mutex
-	ctx    context.Context //nolint:containedctx
+	ctx    context.Context //nolint:containedctx // shared by goroutines, canceled from another call
 	cancel context.CancelFunc
 }
 
@@ -34,7 +34,6 @@ func (s *vpnDownSignal) record(vpnIsUp *bool) {
 	}
 }
 
-// context returns the context canceled once the VPN is reported down.
 func (s *vpnDownSignal) context() context.Context {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -48,8 +47,12 @@ func (s *vpnDownSignal) context() context.Context {
 // VPN is going down. Only that attempt is canceled: the firewall changes and
 // the up command following it are not interrupted.
 type cancelablePortForwarder struct {
-	service.PortForwarder
-	vpnContext context.Context //nolint:containedctx
+	portForwarder service.PortForwarder
+	vpnContext    context.Context //nolint:containedctx // [service.PortForwarder.PortForward] cannot take it
+}
+
+func (c cancelablePortForwarder) Name() string {
+	return c.portForwarder.Name()
 }
 
 func (c cancelablePortForwarder) PortForward(ctx context.Context,
@@ -59,5 +62,11 @@ func (c cancelablePortForwarder) PortForward(ctx context.Context,
 	defer cancel()
 	stop := context.AfterFunc(c.vpnContext, cancel)
 	defer stop()
-	return c.PortForwarder.PortForward(ctx, objects)
+	return c.portForwarder.PortForward(ctx, objects)
+}
+
+func (c cancelablePortForwarder) KeepPortForward(ctx context.Context,
+	objects utils.PortForwardObjects,
+) (err error) {
+	return c.portForwarder.KeepPortForward(ctx, objects)
 }

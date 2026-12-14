@@ -207,7 +207,7 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 
 		if serviceSettings.PortForwarder != nil {
 			serviceSettings.PortForwarder = cancelablePortForwarder{
-				PortForwarder: serviceSettings.PortForwarder,
+				portForwarder: serviceSettings.PortForwarder,
 				vpnContext:    l.vpnDown.context(),
 			}
 		}
