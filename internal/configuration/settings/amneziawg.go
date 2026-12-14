@@ -468,18 +468,25 @@ func parseUint32Range(value *string) (rangeValue *[2]uint32, err error) {
 	return rangeValue, nil
 }
 
+// parsePersistentKeepaliveRange parses the persistent keepalive interval of an
+// AmneziaWG configuration, in the same formats as the other range parameters
+// (`25` and `25-35`, in seconds), plus the `25s` duration format accepted by
+// the Wireguard setting it replaces. It returns nil for a nil value.
 func parsePersistentKeepaliveRange(value *string) (rangeValue *[2]uint32, err error) {
 	if value == nil {
 		return nil, nil //nolint:nilnil // a nil value means the setting is not set
 	}
 
-	duration, durationErr := time.ParseDuration(*value)
-	if durationErr != nil {
+	duration, err := time.ParseDuration(*value)
+	if err != nil {
+		// Not a duration, it can still be a `number` or `min-max` range of seconds.
 		return parseUint32Range(value)
 	}
 	return persistentKeepaliveDurationToRange(duration)
 }
 
+// persistentKeepaliveDurationToRange converts a duration into a fixed range of
+// seconds, the format used by the AmneziaWG library.
 func persistentKeepaliveDurationToRange(duration time.Duration) (rangeValue *[2]uint32, err error) {
 	if duration < 0 {
 		return nil, fmt.Errorf("duration %s is negative", duration)
