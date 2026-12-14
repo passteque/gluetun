@@ -101,9 +101,8 @@ func Test_parseWireguardInterfaceSection(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		iniData    string
-		privateKey *string
-		addresses  *string
+		iniData  string
+		expected WireguardConfig
 	}{
 		"no_fields": {
 			iniData: `[Interface]`,
@@ -112,7 +111,7 @@ func Test_parseWireguardInterfaceSection(t *testing.T) {
 			iniData: `[Interface]
 PrivateKey = x
 `,
-			privateKey: ptrTo("x"),
+			expected: WireguardConfig{PrivateKey: ptrTo("x")},
 		},
 		"all_fields": {
 			iniData: `
@@ -120,8 +119,10 @@ PrivateKey = x
 PrivateKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
 Address = 10.38.22.35/32
 `,
-			privateKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
-			addresses:  ptrTo("10.38.22.35/32"),
+			expected: WireguardConfig{
+				PrivateKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				Addresses:  ptrTo("10.38.22.35/32"),
+			},
 		},
 	}
 
@@ -137,8 +138,7 @@ Address = 10.38.22.35/32
 			config := WireguardConfig{}
 			parseWireguardInterfaceSection(iniSection, &config)
 
-			assert.Equal(t, testCase.privateKey, config.PrivateKey)
-			assert.Equal(t, testCase.addresses, config.Addresses)
+			assert.Equal(t, testCase.expected, config)
 		})
 	}
 }
@@ -147,35 +147,34 @@ func Test_parseWireguardPeerSection(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		iniData      string
-		preSharedKey *string
-		publicKey    *string
-		endpointIP   *string
-		endpointPort *string
-		allowedIPs   *string
-		keepalive    *string
+		iniData  string
+		expected WireguardConfig
 	}{
 		"public key set": {
 			iniData: `[Peer]
 PublicKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=`,
-			publicKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+			expected: WireguardConfig{PublicKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=")},
 		},
 		"endpoint_only_host": {
 			iniData: `[Peer]
 Endpoint = x`,
-			endpointIP: ptrTo("x"),
+			expected: WireguardConfig{EndpointIP: ptrTo("x")},
 		},
 		"endpoint_no_port": {
 			iniData: `[Peer]
 Endpoint = x:`,
-			endpointIP:   ptrTo("x"),
-			endpointPort: ptrTo(""),
+			expected: WireguardConfig{
+				EndpointIP:   ptrTo("x"),
+				EndpointPort: ptrTo(""),
+			},
 		},
 		"valid_endpoint": {
 			iniData: `[Peer]
 Endpoint = 1.2.3.4:51820`,
-			endpointIP:   ptrTo("1.2.3.4"),
-			endpointPort: ptrTo("51820"),
+			expected: WireguardConfig{
+				EndpointIP:   ptrTo("1.2.3.4"),
+				EndpointPort: ptrTo("51820"),
+			},
 		},
 		"all_set": {
 			iniData: `[Peer]
@@ -183,17 +182,21 @@ PublicKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
 Endpoint = 1.2.3.4:51820
 AllowedIPs = 0.0.0.0/0,::/0
 PersistentKeepalive = 25-35`,
-			publicKey:    ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
-			endpointIP:   ptrTo("1.2.3.4"),
-			endpointPort: ptrTo("51820"),
-			allowedIPs:   ptrTo("0.0.0.0/0,::/0"),
-			keepalive:    ptrTo("25-35"),
+			expected: WireguardConfig{
+				PublicKey:           ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				EndpointIP:          ptrTo("1.2.3.4"),
+				EndpointPort:        ptrTo("51820"),
+				AllowedIPs:          ptrTo("0.0.0.0/0,::/0"),
+				PersistentKeepalive: ptrTo("25-35"),
+			},
 		},
 		"ipv6_endpoint": {
 			iniData: `[Peer]
 Endpoint = [2a02:bbbb:aaaa:8075::10]:51820`,
-			endpointIP:   ptrTo("2a02:bbbb:aaaa:8075::10"),
-			endpointPort: ptrTo("51820"),
+			expected: WireguardConfig{
+				EndpointIP:   ptrTo("2a02:bbbb:aaaa:8075::10"),
+				EndpointPort: ptrTo("51820"),
+			},
 		},
 	}
 
@@ -209,12 +212,7 @@ Endpoint = [2a02:bbbb:aaaa:8075::10]:51820`,
 			config := WireguardConfig{}
 			parseWireguardPeerSection(iniSection, &config)
 
-			assert.Equal(t, testCase.preSharedKey, config.PreSharedKey)
-			assert.Equal(t, testCase.publicKey, config.PublicKey)
-			assert.Equal(t, testCase.endpointIP, config.EndpointIP)
-			assert.Equal(t, testCase.endpointPort, config.EndpointPort)
-			assert.Equal(t, testCase.allowedIPs, config.AllowedIPs)
-			assert.Equal(t, testCase.keepalive, config.PersistentKeepalive)
+			assert.Equal(t, testCase.expected, config)
 		})
 	}
 }
