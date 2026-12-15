@@ -24,6 +24,7 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 			makeServices: func(ctx context.Context, ctrl *gomock.Controller, portFilepath string) (
 				service, expectedService *Service,
 			) {
+				const unchangedUID, unchangedGID = -1, -1
 				portForwarder := NewMockPortForwarder(ctrl)
 				portForwarder.EXPECT().Name().Return("example [not supported]")
 				portAllower := NewMockPortAllower(ctrl)
@@ -39,9 +40,21 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 					Interface:      "tun0",
 					ListeningPorts: []uint16{0},
 				}
-				service = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
-				expectedService = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
-				expectedService.internalToExternalPorts = map[uint16]uint16{40000: 40000, 40001: 40001}
+				service = &Service{
+					settings:    settings,
+					portAllower: portAllower,
+					logger:      logger,
+					puid:        unchangedUID,
+					pgid:        unchangedGID,
+				}
+				expectedService = &Service{
+					internalToExternalPorts: map[uint16]uint16{40000: 40000, 40001: 40001},
+					settings:                settings,
+					portAllower:             portAllower,
+					logger:                  logger,
+					puid:                    unchangedUID,
+					pgid:                    unchangedGID,
+				}
 				return service, expectedService
 			},
 			ports: []uint16{40000, 40001},
@@ -50,6 +63,7 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 			makeServices: func(ctx context.Context, ctrl *gomock.Controller, portFilepath string) (
 				service, expectedService *Service,
 			) {
+				const unchangedUID, unchangedGID = -1, -1
 				portForwarder := NewMockPortForwarder(ctrl)
 				portForwarder.EXPECT().Name().Return("example [not supported]")
 				portAllower := NewMockPortAllower(ctrl)
@@ -67,9 +81,21 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 					Interface:      "tun0",
 					ListeningPorts: []uint16{6881, 6882},
 				}
-				service = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
-				expectedService = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
-				expectedService.internalToExternalPorts = map[uint16]uint16{40000: 40000, 40001: 40001}
+				service = &Service{
+					settings:    settings,
+					portAllower: portAllower,
+					logger:      logger,
+					puid:        unchangedUID,
+					pgid:        unchangedGID,
+				}
+				expectedService = &Service{
+					internalToExternalPorts: map[uint16]uint16{40000: 40000, 40001: 40001},
+					settings:                settings,
+					portAllower:             portAllower,
+					logger:                  logger,
+					puid:                    unchangedUID,
+					pgid:                    unchangedGID,
+				}
 				return service, expectedService
 			},
 			ports: []uint16{40000, 40001},
@@ -78,6 +104,7 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 			makeServices: func(_ context.Context, ctrl *gomock.Controller, portFilepath string) (
 				service, expectedService *Service,
 			) {
+				const unchangedUID, unchangedGID = -1, -1
 				portForwarder := NewMockPortForwarder(ctrl)
 				portForwarder.EXPECT().Name().Return("example [not supported]")
 				settings := Settings{
@@ -86,10 +113,18 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 					Interface:      "tun0",
 					ListeningPorts: []uint16{6881},
 				}
-				service = New(settings, nil, nil, nil, nil, nil, -1, -1)
-				service.internalToExternalPorts = map[uint16]uint16{30000: 30000}
-				expectedService = New(settings, nil, nil, nil, nil, nil, -1, -1)
-				expectedService.internalToExternalPorts = map[uint16]uint16{30000: 30000}
+				service = &Service{
+					internalToExternalPorts: map[uint16]uint16{30000: 30000},
+					settings:                settings,
+					puid:                    unchangedUID,
+					pgid:                    unchangedGID,
+				}
+				expectedService = &Service{
+					internalToExternalPorts: map[uint16]uint16{30000: 30000},
+					settings:                settings,
+					puid:                    unchangedUID,
+					pgid:                    unchangedGID,
+				}
 				return service, expectedService
 			},
 			ports:      []uint16{40000, 40001},
