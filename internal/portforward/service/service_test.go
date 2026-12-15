@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,58 +13,87 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		listeningPorts          []uint16
-		internalToExternalPorts map[uint16]uint16
-		ports                   []uint16
-		makePortAllower         func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower
-		makeLogger              func(ctrl *gomock.Controller, portFilepath string) *MockLogger
-		expectedPorts           []uint16
-		errMessage              string
+		// makeServices returns the service to run the method on, and the
+		// service it is expected to be once the method returned.
+		makeServices func(ctx context.Context, ctrl *gomock.Controller, portFilepath string) (
+			service, expectedService *Service)
+		ports      []uint16
+		errMessage string
 	}{
 		"several_ports_without_redirection": {
-			listeningPorts: []uint16{0},
-			ports:          []uint16{40000, 40001},
-			makePortAllower: func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower {
+			makeServices: func(ctx context.Context, ctrl *gomock.Controller, portFilepath string) (
+				service, expectedService *Service,
+			) {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return("example [not supported]")
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(40000), "tun0").Return(nil)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(40001), "tun0").Return(nil)
-				return portAllower
-			},
-			makeLogger: func(ctrl *gomock.Controller, portFilepath string) *MockLogger {
 				logger := NewMockLogger(ctrl)
 				logger.EXPECT().Info("clearing port file " + portFilepath)
 				logger.EXPECT().Info("ports forwarded are 40000 and 40001")
 				logger.EXPECT().Info("writing port file " + portFilepath)
-				return logger
+				settings := Settings{
+					Filepath:       portFilepath,
+					PortForwarder:  portForwarder,
+					Interface:      "tun0",
+					ListeningPorts: []uint16{0},
+				}
+				service = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
+				expectedService = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
+				expectedService.internalToExternalPorts = map[uint16]uint16{40000: 40000, 40001: 40001}
+				return service, expectedService
 			},
-			expectedPorts: []uint16{40000, 40001},
+			ports: []uint16{40000, 40001},
 		},
 		"as_many_ports_as_listening_ports": {
-			listeningPorts: []uint16{6881, 6882},
-			ports:          []uint16{40000, 40001},
-			makePortAllower: func(ctx context.Context, ctrl *gomock.Controller) *MockPortAllower {
+			makeServices: func(ctx context.Context, ctrl *gomock.Controller, portFilepath string) (
+				service, expectedService *Service,
+			) {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return("example [not supported]")
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(40000), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(40000), uint16(6881)).Return(nil)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(40001), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(40001), uint16(6882)).Return(nil)
-				return portAllower
-			},
-			makeLogger: func(ctrl *gomock.Controller, portFilepath string) *MockLogger {
 				logger := NewMockLogger(ctrl)
 				logger.EXPECT().Info("clearing port file " + portFilepath)
 				logger.EXPECT().Info("ports forwarded are 40000 and 40001")
 				logger.EXPECT().Info("writing port file " + portFilepath)
-				return logger
+				settings := Settings{
+					Filepath:       portFilepath,
+					PortForwarder:  portForwarder,
+					Interface:      "tun0",
+					ListeningPorts: []uint16{6881, 6882},
+				}
+				service = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
+				expectedService = New(settings, nil, nil, portAllower, logger, nil, -1, -1)
+				expectedService.internalToExternalPorts = map[uint16]uint16{40000: 40000, 40001: 40001}
+				return service, expectedService
 			},
-			expectedPorts: []uint16{40000, 40001},
+			ports: []uint16{40000, 40001},
 		},
 		"more_ports_than_listening_ports": {
-			listeningPorts:          []uint16{6881},
-			internalToExternalPorts: map[uint16]uint16{30000: 30000},
-			ports:                   []uint16{40000, 40001},
-			expectedPorts:           []uint16{30000},
-			errMessage:              "cannot set 2 ports forwarded with only 1 listening ports",
+			makeServices: func(_ context.Context, ctrl *gomock.Controller, portFilepath string) (
+				service, expectedService *Service,
+			) {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return("example [not supported]")
+				settings := Settings{
+					Filepath:       portFilepath,
+					PortForwarder:  portForwarder,
+					Interface:      "tun0",
+					ListeningPorts: []uint16{6881},
+				}
+				service = New(settings, nil, nil, nil, nil, nil, -1, -1)
+				service.internalToExternalPorts = map[uint16]uint16{30000: 30000}
+				expectedService = New(settings, nil, nil, nil, nil, nil, -1, -1)
+				expectedService.internalToExternalPorts = map[uint16]uint16{30000: 30000}
+				return service, expectedService
+			},
+			ports:      []uint16{40000, 40001},
+			errMessage: "cannot set 2 ports forwarded with only 1 listening ports",
 		},
 	}
 
@@ -76,26 +104,7 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 			ctx := t.Context()
 			portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
 
-			portForwarder := NewMockPortForwarder(ctrl)
-			portForwarder.EXPECT().Name().Return("example [not supported]")
-			var portAllower PortAllower
-			if testCase.makePortAllower != nil {
-				portAllower = testCase.makePortAllower(ctx, ctrl)
-			}
-			var logger Logger
-			if testCase.makeLogger != nil {
-				logger = testCase.makeLogger(ctrl, portFilepath)
-			}
-
-			settings := Settings{
-				Filepath:       portFilepath,
-				PortForwarder:  portForwarder,
-				Interface:      "tun0",
-				ListeningPorts: testCase.listeningPorts,
-			}
-			service := New(settings, nil, nil, portAllower, logger, nil,
-				os.Getuid(), os.Getgid())
-			service.internalToExternalPorts = testCase.internalToExternalPorts
+			service, expectedService := testCase.makeServices(ctx, ctrl, portFilepath)
 
 			err := service.SetPortsForwarded(ctx, testCase.ports)
 
@@ -104,7 +113,7 @@ func Test_Service_SetPortsForwarded(t *testing.T) {
 			} else {
 				assert.ErrorContains(t, err, testCase.errMessage)
 			}
-			assert.Equal(t, testCase.expectedPorts, service.GetPortsForwarded())
+			assert.Equal(t, expectedService, service)
 		})
 	}
 }
