@@ -864,14 +864,24 @@ func Test_Loop_UpdateWith(t *testing.T) {
 			makeLoop: func(_ *gomock.Controller, portFilepath string, _ chan<- struct{}) (
 				loop *Loop, vpnUpUpdate *Settings,
 			) {
-				loop = NewLoop(settings.PortForwarding{
-					Enabled:        new(true),
-					Filepath:       &portFilepath,
-					UpCommand:      new(""),
-					DownCommand:    new(""),
-					ListeningPorts: []uint16{0},
-					PortsCount:     1,
-				}, nil, nil, nil, nil, nil, nil, -1, -1)
+				const unchangedUID, unchangedGID = -1, -1
+				loop = &Loop{
+					settings: Settings{
+						VPNIsUp: new(false),
+						Service: service.Settings{
+							Enabled:        new(true),
+							Filepath:       portFilepath,
+							ListeningPorts: []uint16{0},
+							PortsCount:     1,
+						},
+					},
+					uid: unchangedUID,
+					gid: unchangedGID,
+					newTimer: func(duration time.Duration) timer {
+						return &timeTimer{timer: time.NewTimer(duration)}
+					},
+					now: time.Now,
+				}
 				return loop, nil
 			},
 			loopStopped: true,
@@ -909,14 +919,26 @@ func Test_Loop_UpdateWith(t *testing.T) {
 						}
 						return nil, ctx.Err()
 					}).Times(2)
-				loop = NewLoop(settings.PortForwarding{
-					Enabled:        new(true),
-					Filepath:       &portFilepath,
-					UpCommand:      new(""),
-					DownCommand:    new(""),
-					ListeningPorts: []uint16{0},
-					PortsCount:     1,
-				}, routing, nil, nil, nil, logger, nil, -1, -1)
+				const unchangedUID, unchangedGID = -1, -1
+				loop = &Loop{
+					settings: Settings{
+						VPNIsUp: new(false),
+						Service: service.Settings{
+							Enabled:        new(true),
+							Filepath:       portFilepath,
+							ListeningPorts: []uint16{0},
+							PortsCount:     1,
+						},
+					},
+					routing: routing,
+					logger:  logger,
+					uid:     unchangedUID,
+					gid:     unchangedGID,
+					newTimer: func(duration time.Duration) timer {
+						return &timeTimer{timer: time.NewTimer(duration)}
+					},
+					now: time.Now,
+				}
 				vpnUpUpdate = &Settings{
 					VPNIsUp: new(true),
 					Service: service.Settings{PortForwarder: portForwarder, Interface: "tun0"},
