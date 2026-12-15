@@ -24,9 +24,15 @@ func (r *Routing) VPNLocalGatewayIP(vpnIntf string) (ip netip.Addr, err error) {
 		}
 
 		switch {
-		case route.Dst.IsValid() && route.Dst.Addr().IsUnspecified() && route.Gw.IsValid(), // OpenVPN
-			// The kernel sends no destination for a default route.
-			!route.Dst.IsValid() && route.Gw.Is4(): // OpenVPN default route
+		case
+			// OpenVPN: route to an unspecified destination address (0.0.0.0 or ::),
+			// with a gateway of either IP family.
+			route.Dst.IsValid() && route.Dst.Addr().IsUnspecified() && route.Gw.IsValid(),
+			// OpenVPN: default route, which the kernel lists without a destination.
+			// The gateway must be IPv4 since an IPv6 default route has no destination
+			// either, and the gateway is only used for IPv4 port forwarding.
+			// [netip.Addr.Is4] is also false for an unset gateway.
+			!route.Dst.IsValid() && route.Gw.Is4():
 			return route.Gw, nil
 		case route.Dst.IsSingleIP() &&
 			route.Dst.Addr().Compare(route.Src.Addr()) == 0 &&
