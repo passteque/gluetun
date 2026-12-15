@@ -19,17 +19,15 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 	testCases := map[string]struct {
 		makeStorage func(ctrl *gomock.Controller) common.Storage
 		objects     utils.PortForwardObjects
-		serverName  string
-		hostname    string
+		expected    utils.PortForwardObjects
 		errMessage  string
 	}{
 		"already_set": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
 				return NewMockStorage(ctrl)
 			},
-			objects:    utils.PortForwardObjects{ServerName: "mine", Hostname: "mine.pvt.site"},
-			serverName: "mine",
-			hostname:   "mine.pvt.site",
+			objects:  utils.PortForwardObjects{ServerName: "mine", Hostname: "mine.pvt.site"},
+			expected: utils.PortForwardObjects{ServerName: "mine", Hostname: "mine.pvt.site"},
 		},
 		"found_by_ip": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
@@ -42,9 +40,13 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 					}, nil).Times(2)
 				return storage
 			},
-			objects:    utils.PortForwardObjects{ServerIP: netip.MustParseAddr("192.0.2.2")},
-			serverName: "shared",
-			hostname:   "second.pvt.site",
+			objects: utils.PortForwardObjects{
+				ServerIP: netip.MustParseAddr("192.0.2.2"),
+			},
+			expected: utils.PortForwardObjects{
+				ServerIP:   netip.MustParseAddr("192.0.2.2"),
+				ServerName: "shared", Hostname: "second.pvt.site",
+			},
 		},
 		"found_by_name": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
@@ -59,8 +61,10 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 			objects: utils.PortForwardObjects{
 				ServerIP: netip.MustParseAddr("192.0.2.9"), ServerName: "name",
 			},
-			serverName: "name",
-			hostname:   "host.pvt.site",
+			expected: utils.PortForwardObjects{
+				ServerIP:   netip.MustParseAddr("192.0.2.9"),
+				ServerName: "name", Hostname: "host.pvt.site",
+			},
 		},
 		"hostname_set_and_name_found": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
@@ -75,8 +79,10 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 			objects: utils.PortForwardObjects{
 				ServerIP: netip.MustParseAddr("192.0.2.1"), Hostname: "mine.pvt.site",
 			},
-			serverName: "name",
-			hostname:   "mine.pvt.site",
+			expected: utils.PortForwardObjects{
+				ServerIP:   netip.MustParseAddr("192.0.2.1"),
+				ServerName: "name", Hostname: "mine.pvt.site",
+			},
 		},
 		"hostname_not_found": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
@@ -91,7 +97,7 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 			objects: utils.PortForwardObjects{
 				ServerIP: netip.MustParseAddr("192.0.2.9"), ServerName: "new",
 			},
-			serverName: "new",
+			expected: utils.PortForwardObjects{ServerIP: netip.MustParseAddr("192.0.2.9"), ServerName: "new"},
 		},
 		"server_name_not_found": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
@@ -103,7 +109,8 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 					}, nil).Times(2)
 				return storage
 			},
-			objects: utils.PortForwardObjects{ServerIP: netip.MustParseAddr("192.0.2.9")},
+			objects:  utils.PortForwardObjects{ServerIP: netip.MustParseAddr("192.0.2.9")},
+			expected: utils.PortForwardObjects{ServerIP: netip.MustParseAddr("192.0.2.9")},
 			errMessage: "server name is not set and cannot be found in the servers data, " +
 				"set it with SERVER_NAMES: " +
 				`no server found for IP address 192.0.2.9 and server name ""`,
@@ -115,8 +122,8 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 					Return(nil, errors.New("no server found"))
 				return storage
 			},
-			objects:    utils.PortForwardObjects{ServerName: "name"},
-			serverName: "name",
+			objects:  utils.PortForwardObjects{ServerName: "name"},
+			expected: utils.PortForwardObjects{ServerName: "name"},
 		},
 		"storage_error_without_server_name": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
@@ -125,6 +132,7 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 					Return(nil, errors.New("no server found"))
 				return storage
 			},
+			expected: utils.PortForwardObjects{},
 			errMessage: "server name is not set and cannot be found in the servers data, " +
 				"set it with SERVER_NAMES: " +
 				"filtering udp servers: no server found",
@@ -143,11 +151,10 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
-				return
+			} else {
+				assert.NoError(t, err)
 			}
-			assert.NoError(t, err)
-			assert.Equal(t, testCase.serverName, objects.ServerName)
-			assert.Equal(t, testCase.hostname, objects.Hostname)
+			assert.Equal(t, testCase.expected, objects)
 		})
 	}
 }

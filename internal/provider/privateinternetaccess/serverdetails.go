@@ -71,7 +71,7 @@ func (p *Provider) findServer(ip netip.Addr, name string) (server models.Server,
 	}
 
 	index := slices.IndexFunc(servers, func(candidate models.Server) bool {
-		return name != "" && strings.EqualFold(candidate.ServerName, name)
+		return strings.EqualFold(candidate.ServerName, name)
 	})
 	if index < 0 {
 		return server, fmt.Errorf("no server found for IP address %s and server name %q", ip, name)

@@ -93,9 +93,9 @@ func Test_Provider_GetConnection(t *testing.T) {
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
-				return
+			} else {
+				assert.NoError(t, err)
 			}
-			assert.NoError(t, err)
 			assert.Equal(t, testCase.connection, connection)
 		})
 	}

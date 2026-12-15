@@ -39,7 +39,7 @@ func (p *Provider) PortForward(ctx context.Context,
 	if err != nil {
 		return nil, fmt.Errorf("setting server details: %w", err)
 	}
-	// Cached for KeepPortForward, which is always called after this method.
+	// Cached for [Provider.KeepPortForward], which is always called after this method.
 	p.serverName = objects.ServerName
 	p.hostname = objects.Hostname
 

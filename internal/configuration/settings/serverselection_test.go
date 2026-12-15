@@ -135,15 +135,34 @@ func Test_validateServerFilters(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		input      ServerSelection
-		errMessage string
+		input         ServerSelection
+		provider      string
+		filterChoices models.FilterChoices
+		makeWarner    func(ctrl *gomock.Controller) *MockWarner
+		errMessage    string
 	}{
-		"custom_without_hostname": {},
+		"custom_without_hostname": {
+			provider:      providers.Custom,
+			filterChoices: models.FilterChoices{},
+			makeWarner: func(*gomock.Controller) *MockWarner {
+				return nil // unused for the custom provider
+			},
+		},
 		"custom_with_one_hostname": {
-			input: ServerSelection{Hostnames: []string{"host.pvt.site"}},
+			input:         ServerSelection{Hostnames: []string{"host.pvt.site"}},
+			provider:      providers.Custom,
+			filterChoices: models.FilterChoices{},
+			makeWarner: func(*gomock.Controller) *MockWarner {
+				return nil // unused for the custom provider
+			},
 		},
 		"custom_with_two_hostnames": {
-			input: ServerSelection{Hostnames: []string{"first.pvt.site", "second.pvt.site"}},
+			input:         ServerSelection{Hostnames: []string{"first.pvt.site", "second.pvt.site"}},
+			provider:      providers.Custom,
+			filterChoices: models.FilterChoices{},
+			makeWarner: func(*gomock.Controller) *MockWarner {
+				return nil // unused for the custom provider
+			},
 			errMessage: "hostname is not valid: " +
 				"2 hostnames specified instead of 0 or 1 for the custom provider",
 		},
@@ -153,9 +172,11 @@ func Test_validateServerFilters(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			var warner Warner // unused for the custom provider
+			ctrl := gomock.NewController(t)
+			warner := testCase.makeWarner(ctrl)
 
-			err := validateServerFilters(testCase.input, models.FilterChoices{}, providers.Custom, warner)
+			err := validateServerFilters(testCase.input, testCase.filterChoices,
+				testCase.provider, warner)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
