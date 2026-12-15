@@ -24,7 +24,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 			makeRouting: func(ctrl *gomock.Controller) *Routing {
 				netLinker := NewMockNetLinker(ctrl)
 				netLinker.EXPECT().LinkByName("tun0").Return(netlink.Link{}, errors.New("no such link"))
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			errMessage: "finding link tun0: no such link",
 		},
@@ -34,7 +34,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 				netLinker := NewMockNetLinker(ctrl)
 				netLinker.EXPECT().LinkByName("tun0").Return(netlink.Link{Index: 7}, nil)
 				netLinker.EXPECT().RouteList(netlink.FamilyAll).Return(nil, errors.New("netlink error"))
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			errMessage: "listing routes: netlink error",
 		},
@@ -54,7 +54,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 						Table:     tableLocal,
 					},
 				}, nil)
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			gateway: netip.MustParseAddr("10.36.12.1"),
 		},
@@ -76,7 +76,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 						Table:     tableLocal,
 					},
 				}, nil)
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			gateway: netip.MustParseAddr("10.36.12.1"),
 		},
@@ -94,7 +94,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 						Table:     tableLocal,
 					},
 				}, nil)
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			gateway: netip.MustParseAddr("10.36.13.1"),
 		},
@@ -111,7 +111,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 						Table:     tableLocal,
 					},
 				}, nil)
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			errMessage: "VPN local gateway IPv6 address not supported: fd00::2/128",
 		},
@@ -129,7 +129,7 @@ func Test_Routing_VPNLocalGatewayIP(t *testing.T) {
 						Table:     tableLocal,
 					},
 				}, nil)
-				return New(netLinker, nil)
+				return &Routing{netLinker: netLinker}
 			},
 			gateway: netip.MustParseAddr("10.36.13.1"),
 		},
