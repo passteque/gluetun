@@ -847,24 +847,41 @@ func Test_Loop_UpdateWith(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		makeMocks func(ctrl *gomock.Controller, started chan<- struct{}) (
-			*MockRouting, *MockLogger, *MockPortForwarder)
+		// makeLoop returns the loop, which starts with the VPN down, so its port
+		// forwarding service is only enabled by a VPN up update. If it returns
+		// that update, it is made while port forwarding starts, and the port
+		// forwarder sends on started once it did.
+		makeLoop func(ctrl *gomock.Controller, portFilepath string, started chan<- struct{}) (
+			loop *Loop, vpnUpUpdate *Settings)
 		loopStopped bool
 		update      Settings
 		// times is how many times the update is made, each one while port
-		// forwarding is starting if makeMocks is set.
+		// forwarding is starting if makeLoop returns a VPN up update.
 		times     int
 		errTarget error
 	}{
 		"loop_stopped": {
+			makeLoop: func(_ *gomock.Controller, portFilepath string, _ chan<- struct{}) (
+				loop *Loop, vpnUpUpdate *Settings,
+			) {
+				loop = NewLoop(settings.PortForwarding{
+					Enabled:        new(true),
+					Filepath:       &portFilepath,
+					UpCommand:      new(""),
+					DownCommand:    new(""),
+					ListeningPorts: []uint16{0},
+					PortsCount:     1,
+				}, nil, nil, nil, nil, nil, nil, -1, -1)
+				return loop, nil
+			},
 			loopStopped: true,
 			update:      Settings{VPNIsUp: new(true)},
 			times:       1,
 			errTarget:   context.Canceled,
 		},
 		"vpn_down_while_port_forwarding_starts": {
-			makeMocks: func(ctrl *gomock.Controller, started chan<- struct{}) (
-				*MockRouting, *MockLogger, *MockPortForwarder,
+			makeLoop: func(ctrl *gomock.Controller, portFilepath string, started chan<- struct{}) (
+				loop *Loop, vpnUpUpdate *Settings,
 			) {
 				gateway := netip.AddrFrom4([4]byte{10, 0, 0, 1})
 				internalIP := netip.AddrFrom4([4]byte{10, 0, 0, 2})
@@ -892,7 +909,19 @@ func Test_Loop_UpdateWith(t *testing.T) {
 						}
 						return nil, ctx.Err()
 					}).Times(2)
-				return routing, logger, portForwarder
+				loop = NewLoop(settings.PortForwarding{
+					Enabled:        new(true),
+					Filepath:       &portFilepath,
+					UpCommand:      new(""),
+					DownCommand:    new(""),
+					ListeningPorts: []uint16{0},
+					PortsCount:     1,
+				}, routing, nil, nil, nil, logger, nil, -1, -1)
+				vpnUpUpdate = &Settings{
+					VPNIsUp: new(true),
+					Service: service.Settings{PortForwarder: portForwarder, Interface: "tun0"},
+				}
+				return loop, vpnUpUpdate
 			},
 			update: Settings{VPNIsUp: new(false)},
 			// Twice to check the next VPN up can be interrupted as well.
@@ -906,25 +935,8 @@ func Test_Loop_UpdateWith(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			started := make(chan struct{})
-			var routing Routing
-			var logger Logger
-			var portForwarder service.PortForwarder
-			if testCase.makeMocks != nil {
-				routing, logger, portForwarder = testCase.makeMocks(ctrl, started)
-			}
-
 			portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
-			// The loop starts with the VPN down, so the port forwarding service is
-			// only enabled by the VPN up update made below.
-			loop := NewLoop(settings.PortForwarding{
-				Enabled:        new(true),
-				Filepath:       &portFilepath,
-				UpCommand:      new(""),
-				DownCommand:    new(""),
-				ListeningPorts: []uint16{0},
-				PortsCount:     1,
-			}, routing, (*http.Client)(nil), PortAllower(nil),
-				PublicIPRefresher(nil), logger, Cmder(nil), os.Getuid(), os.Getgid())
+			loop, vpnUpUpdate := testCase.makeLoop(ctrl, portFilepath, started)
 
 			_, err := loop.Start(t.Context())
 			require.NoError(t, err)
@@ -939,12 +951,9 @@ func Test_Loop_UpdateWith(t *testing.T) {
 			for range testCase.times {
 				var vpnUpErr error
 				vpnUpDone := make(chan struct{})
-				if portForwarder != nil {
+				if vpnUpUpdate != nil {
 					go func() {
-						vpnUpErr = loop.UpdateWith(Settings{
-							VPNIsUp: new(true),
-							Service: service.Settings{PortForwarder: portForwarder, Interface: "tun0"},
-						})
+						vpnUpErr = loop.UpdateWith(*vpnUpUpdate)
 						close(vpnUpDone)
 					}()
 					expectWait(t, started, "port forwarding to start")
@@ -961,7 +970,7 @@ func Test_Loop_UpdateWith(t *testing.T) {
 				expectWait(t, updateDone, "the update to be answered")
 				assert.ErrorIs(t, updateErr, testCase.errTarget)
 
-				if portForwarder != nil {
+				if vpnUpUpdate != nil {
 					expectWait(t, vpnUpDone, "the VPN up update to be answered")
 					assert.ErrorIs(t, vpnUpErr, context.Canceled)
 				}
