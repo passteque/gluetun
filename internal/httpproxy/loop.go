@@ -23,10 +23,11 @@ type Loop struct {
 	start         chan struct{}
 	userTrigger   bool
 	backoffTime   time.Duration
-	// server is the server of the current run, set once serverSet is closed.
-	server      *Server
-	serverSet   chan struct{}
-	serverMutex sync.Mutex
+	// listeningAddress is the address of the current run's server,
+	// set once addressSet is closed.
+	listeningAddress string
+	addressSet       chan struct{}
+	addressMutex     sync.Mutex
 }
 
 const defaultBackoffTime = 10 * time.Second
@@ -51,29 +52,30 @@ func NewLoop(logger Logger, settings settings.HTTPProxy) *Loop {
 		stopped:       stopped,
 		userTrigger:   true,
 		backoffTime:   defaultBackoffTime,
-		serverSet:     make(chan struct{}),
+		addressSet:    make(chan struct{}),
 	}
 }
 
 // GetAddress obtains the address the HTTP proxy server of the current run
-// is listening on. It blocks until the loop started its first server, and
-// then until that server listens, as [Server.GetAddress] does.
+// is listening on. It blocks until the first server of the loop listens,
+// or fails to listen, in which case it returns the empty string.
 func (l *Loop) GetAddress() string {
-	<-l.serverSet
-	l.serverMutex.Lock()
-	server := l.server
-	l.serverMutex.Unlock()
-	return server.GetAddress()
+	<-l.addressSet
+	l.addressMutex.Lock()
+	defer l.addressMutex.Unlock()
+	return l.listeningAddress
 }
 
-func (l *Loop) setServer(server *Server) {
-	l.serverMutex.Lock()
-	defer l.serverMutex.Unlock()
-	l.server = server
+func (l *Loop) setAddress(address string) {
+	l.addressMutex.Lock()
+	defer l.addressMutex.Unlock()
+	l.listeningAddress = address
+	// Called on every run of the loop, and closing the channel again after a
+	// restart or crash would panic, so only close it on the first run.
 	select {
-	case <-l.serverSet:
+	case <-l.addressSet:
 	default:
-		close(l.serverSet)
+		close(l.addressSet)
 	}
 }
 

@@ -39,8 +39,6 @@ func Test_Loop_Run(t *testing.T) {
 		address := loop.GetAddress()
 		assert.Regexp(t, `^127\.0\.0\.1:[1-9][0-9]{0,4}$`, address)
 		cancel()
-
-		// Before the fix, the loop never returned and the test timed out.
 		<-done
 	})
 }
