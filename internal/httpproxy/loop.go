@@ -2,6 +2,7 @@ package httpproxy
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -22,6 +23,10 @@ type Loop struct {
 	start         chan struct{}
 	userTrigger   bool
 	backoffTime   time.Duration
+	// server is the server of the current run, set once serverSet is closed.
+	server      *Server
+	serverSet   chan struct{}
+	serverMutex sync.Mutex
 }
 
 const defaultBackoffTime = 10 * time.Second
@@ -46,6 +51,29 @@ func NewLoop(logger Logger, settings settings.HTTPProxy) *Loop {
 		stopped:       stopped,
 		userTrigger:   true,
 		backoffTime:   defaultBackoffTime,
+		serverSet:     make(chan struct{}),
+	}
+}
+
+// GetAddress obtains the address the HTTP proxy server of the current run
+// is listening on. It blocks until the loop started its first server, and
+// then until that server listens, as [Server.GetAddress] does.
+func (l *Loop) GetAddress() string {
+	<-l.serverSet
+	l.serverMutex.Lock()
+	server := l.server
+	l.serverMutex.Unlock()
+	return server.GetAddress()
+}
+
+func (l *Loop) setServer(server *Server) {
+	l.serverMutex.Lock()
+	defer l.serverMutex.Unlock()
+	l.server = server
+	select {
+	case <-l.serverSet:
+	default:
+		close(l.serverSet)
 	}
 }
 

@@ -27,6 +27,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		server := New(runCtx, settings.ListeningAddress, l.logger,
 			*settings.Stealth, *settings.Log, *settings.User,
 			*settings.Password, settings.ReadHeaderTimeout, *settings.ReadTimeout)
+		l.setServer(server)
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)

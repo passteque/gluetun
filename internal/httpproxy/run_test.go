@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
+	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 )
 
@@ -17,9 +18,7 @@ func Test_Loop_Run(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		logger := NewMockLogger(ctrl)
-		listening := make(chan struct{})
-		logger.EXPECT().Info(gomock.Regex(`^listening on 127\.0\.0\.1:[1-9][0-9]{0,4}$`)).
-			Do(func(string) { close(listening) })
+		logger.EXPECT().Info(gomock.Regex(`^listening on 127\.0\.0\.1:[1-9][0-9]{0,4}$`))
 
 		proxySettings := settings.HTTPProxy{
 			User:              new(""),
@@ -37,7 +36,8 @@ func Test_Loop_Run(t *testing.T) {
 		done := make(chan struct{})
 		go loop.Run(ctx, done)
 
-		<-listening
+		address := loop.GetAddress()
+		assert.Regexp(t, `^127\.0\.0\.1:[1-9][0-9]{0,4}$`, address)
 		cancel()
 
 		// Before the fix, the loop never returned and the test timed out.
