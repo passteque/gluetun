@@ -9,7 +9,10 @@ import (
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
-	if !*l.state.GetSettings().Enabled {
+	if *l.state.GetSettings().Enabled {
+		// Started without [Loop.ApplyStatus], so nothing waits on the running channel.
+		l.userTrigger = false
+	} else {
 		select {
 		case <-l.start:
 		case <-ctx.Done():
