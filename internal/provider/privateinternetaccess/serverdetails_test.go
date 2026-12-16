@@ -48,22 +48,41 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 				ServerName: "shared", Hostname: "second.pvt.site",
 			},
 		},
-		"found_by_name": {
+		"found_by_ip_preferring_server_name": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {
 				storage := NewMockStorage(ctrl)
 				// The servers data is read once for each of UDP and TCP.
 				storage.EXPECT().FilterServers(providers.PrivateInternetAccess, gomock.Any()).
 					Return([]models.Server{
-						{ServerName: "name", Hostname: "host.pvt.site", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}},
+						{ServerName: "first", Hostname: "first.pvt.site", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}},
+						{ServerName: "second", Hostname: "second.pvt.site", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}},
 					}, nil).Times(2)
 				return storage
 			},
 			objects: utils.PortForwardObjects{
-				ServerIP: netip.MustParseAddr("192.0.2.9"), ServerName: "name",
+				ServerIP: netip.MustParseAddr("192.0.2.1"), ServerName: "second",
 			},
 			expected: utils.PortForwardObjects{
-				ServerIP:   netip.MustParseAddr("192.0.2.9"),
-				ServerName: "name", Hostname: "host.pvt.site",
+				ServerIP:   netip.MustParseAddr("192.0.2.1"),
+				ServerName: "second", Hostname: "second.pvt.site",
+			},
+		},
+		"found_by_ip_with_other_server_name": {
+			makeStorage: func(ctrl *gomock.Controller) common.Storage {
+				storage := NewMockStorage(ctrl)
+				// The servers data is read once for each of UDP and TCP.
+				storage.EXPECT().FilterServers(providers.PrivateInternetAccess, gomock.Any()).
+					Return([]models.Server{
+						{ServerName: "other", Hostname: "other.pvt.site", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}},
+					}, nil).Times(2)
+				return storage
+			},
+			objects: utils.PortForwardObjects{
+				ServerIP: netip.MustParseAddr("192.0.2.1"), ServerName: "mine",
+			},
+			expected: utils.PortForwardObjects{
+				ServerIP:   netip.MustParseAddr("192.0.2.1"),
+				ServerName: "mine", Hostname: "other.pvt.site",
 			},
 		},
 		"hostname_set_and_name_found": {
@@ -113,7 +132,7 @@ func Test_Provider_setServerDetailsAsNeeded(t *testing.T) {
 			expected: utils.PortForwardObjects{ServerIP: netip.MustParseAddr("192.0.2.9")},
 			errMessage: "server name is not set and cannot be found in the servers data, " +
 				"set it with SERVER_NAMES: " +
-				`no server found for IP address 192.0.2.9 and server name ""`,
+				"no server found for IP address 192.0.2.9",
 		},
 		"storage_error_with_server_name": {
 			makeStorage: func(ctrl *gomock.Controller) common.Storage {

@@ -24,24 +24,27 @@ func (p *Provider) setServerDetailsAsNeeded(objects *utils.PortForwardObjects) (
 	}
 
 	server, err := p.findServer(objects.ServerIP, objects.ServerName)
-	switch {
-	case err == nil:
-		// Note all servers in the servers data have their server name set.
+	if err != nil {
 		if objects.ServerName == "" {
-			objects.ServerName = server.ServerName
+			return fmt.Errorf("server name is not set and cannot be found in the servers data, "+
+				"set it with SERVER_NAMES: %w", err)
 		}
-		if objects.Hostname == "" {
-			objects.Hostname = server.Hostname
-		}
-	case objects.ServerName == "":
-		return fmt.Errorf("server name is not set and cannot be found in the servers data, "+
-			"set it with SERVER_NAMES: %w", err)
+		return nil // only the hostname can be missing
 	}
-	return nil // only the hostname can be missing
+
+	// Note all servers in the servers data have their server name set.
+	if objects.ServerName == "" {
+		objects.ServerName = server.ServerName
+	}
+	if objects.Hostname == "" {
+		objects.Hostname = server.Hostname
+	}
+	return nil
 }
 
-// findServer finds a server in the servers data, by IP address first, since it is
-// narrower than the server name, and then by server name.
+// findServer finds a server in the servers data using its IP address. An IP address
+// can be listed with several server names, so the server with the given server name
+// is preferred, if any, otherwise the first server with this IP address is returned.
 func (p *Provider) findServer(ip netip.Addr, name string) (server models.Server, err error) {
 	var servers []models.Server
 	for _, protocol := range []string{constants.UDP, constants.TCP} {
@@ -56,25 +59,20 @@ func (p *Provider) findServer(ip netip.Addr, name string) (server models.Server,
 		servers = append(servers, protocolServers...)
 	}
 
-	found := false
+	var serversOtherName []models.Server
 	for _, candidate := range servers {
-		if !slices.Contains(candidate.IPs, ip) {
+		switch {
+		case !slices.Contains(candidate.IPs, ip):
 			continue
+		case name == "" || strings.EqualFold(candidate.ServerName, name):
+			return candidate, nil
+		default:
+			serversOtherName = append(serversOtherName, candidate)
 		}
-		// An IP address can be listed with several server names, prefer the one given.
-		if !found || strings.EqualFold(candidate.ServerName, name) {
-			server, found = candidate, true
-		}
-	}
-	if found {
-		return server, nil
 	}
 
-	index := slices.IndexFunc(servers, func(candidate models.Server) bool {
-		return strings.EqualFold(candidate.ServerName, name)
-	})
-	if index < 0 {
-		return server, fmt.Errorf("no server found for IP address %s and server name %q", ip, name)
+	if len(serversOtherName) == 0 {
+		return server, fmt.Errorf("no server found for IP address %s", ip)
 	}
-	return servers[index], nil
+	return serversOtherName[0], nil
 }

@@ -142,26 +142,23 @@ func Test_validateServerFilters(t *testing.T) {
 		errMessage    string
 	}{
 		"custom_without_hostname": {
-			provider:      providers.Custom,
-			filterChoices: models.FilterChoices{},
+			provider: providers.Custom,
 			makeWarner: func(*gomock.Controller) *MockWarner {
-				return nil // unused for the custom provider
+				return nil
 			},
 		},
 		"custom_with_one_hostname": {
-			input:         ServerSelection{Hostnames: []string{"host.pvt.site"}},
-			provider:      providers.Custom,
-			filterChoices: models.FilterChoices{},
+			input:    ServerSelection{Hostnames: []string{"host.pvt.site"}},
+			provider: providers.Custom,
 			makeWarner: func(*gomock.Controller) *MockWarner {
-				return nil // unused for the custom provider
+				return nil
 			},
 		},
 		"custom_with_two_hostnames": {
-			input:         ServerSelection{Hostnames: []string{"first.pvt.site", "second.pvt.site"}},
-			provider:      providers.Custom,
-			filterChoices: models.FilterChoices{},
+			input:    ServerSelection{Hostnames: []string{"first.pvt.site", "second.pvt.site"}},
+			provider: providers.Custom,
 			makeWarner: func(*gomock.Controller) *MockWarner {
-				return nil // unused for the custom provider
+				return nil
 			},
 			errMessage: "hostname is not valid: " +
 				"2 hostnames specified instead of 0 or 1 for the custom provider",
