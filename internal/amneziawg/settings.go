@@ -193,20 +193,28 @@ func (s Settings) Check() error {
 	return nil
 }
 
-// headerProtectionKeyToHex parses a 32-byte standard base64 encoded header
-// protection key and returns its canonical hexadecimal form for the UAPI.
+// headerProtectionKeyToHex parses a 32-byte header protection key and returns
+// its canonical hexadecimal form for the UAPI. The key is accepted base64
+// encoded, as exported by the AmneziaWG applications, and hexadecimal encoded.
 // An empty key disables header protection and is returned unchanged.
+//
+// TODO v4: drop support of the hexadecimal format.
 func headerProtectionKeyToHex(key string) (hexadecimalKey string, err error) {
 	if key == "" {
 		return "", nil
 	}
 
-	parsedKey, err := wgtypes.ParseKey(key)
-	if err != nil {
-		return "", fmt.Errorf("must be a 32-byte base64 encoded key: %w", err)
+	parsedKey, base64Err := wgtypes.ParseKey(key)
+	if base64Err == nil {
+		return hex.EncodeToString(parsedKey[:]), nil
 	}
 
-	return hex.EncodeToString(parsedKey[:]), nil
+	hexadecimalBytes, err := hex.DecodeString(key)
+	if err != nil || len(hexadecimalBytes) != wgtypes.KeyLen {
+		return "", fmt.Errorf("must be a 32-byte base64 encoded key: %w", base64Err)
+	}
+
+	return hex.EncodeToString(hexadecimalBytes), nil
 }
 
 // uint32RangeToString returns a range in the `number` or `min-max` format used

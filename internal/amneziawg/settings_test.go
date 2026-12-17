@@ -164,8 +164,12 @@ func Test_headerProtectionKeyToHex(t *testing.T) {
 			errMessage: "must be a 32-byte base64 encoded key",
 		},
 		"hexadecimal": {
-			key:        hexadecimalKey,
-			errMessage: "must be a 32-byte base64 encoded key: wgtypes: incorrect key size: 48",
+			key:            hexadecimalKey,
+			hexadecimalKey: hexadecimalKey,
+		},
+		"hexadecimal_invalid_size": {
+			key:        "a8e67cbcdda62b8a",
+			errMessage: "must be a 32-byte base64 encoded key",
 		},
 		"invalid_base64_size": {
 			key:        base64.StdEncoding.EncodeToString([]byte("too short")),

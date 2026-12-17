@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/netip"
 	"testing"
 	"time"
@@ -50,7 +51,7 @@ func Test_AmneziaWg_validate(t *testing.T) {
 				settings.HeaderProtectionKey = new("abcd")
 				return settings
 			},
-			errMessage: "header protection key: wgtypes: incorrect key size: 3",
+			errMessage: "header protection key: must be a 32-byte base64 encoded key: wgtypes: incorrect key size: 3",
 		},
 		"header_protection_key_hexadecimal": {
 			makeSettings: func() AmneziaWg {
@@ -58,7 +59,14 @@ func Test_AmneziaWg_validate(t *testing.T) {
 				settings.HeaderProtectionKey = new("a8e67cbcdda62b8a4bef0475b58eae237a0fe5a4bd745d201fc8cada53389c1d")
 				return settings
 			},
-			errMessage: "header protection key: wgtypes: incorrect key size: 48",
+		},
+		"header_protection_key_hexadecimal_invalid_size": {
+			makeSettings: func() AmneziaWg {
+				settings := newSettings()
+				settings.HeaderProtectionKey = new("a8e67cbcdda62b8a")
+				return settings
+			},
+			errMessage: "header protection key: must be a 32-byte base64 encoded key",
 		},
 		"header_protection_key_valid_base64": {
 			makeSettings: func() AmneziaWg {
@@ -243,13 +251,13 @@ func Test_AmneziaWg_overrideWith(t *testing.T) {
 		expected  AmneziaWg
 	}{
 		"nothing_to_override": {
-			amneziaWg: AmneziaWg{PersistentKeepaliveInterval: new([2]uint32{})},
-			expected:  AmneziaWg{PersistentKeepaliveInterval: new([2]uint32{})},
+			amneziaWg: amneziaWgFields(1),
+			expected:  amneziaWgFields(1),
 		},
-		"keepalive_range": {
-			amneziaWg: AmneziaWg{PersistentKeepaliveInterval: new([2]uint32{})},
-			other:     AmneziaWg{PersistentKeepaliveInterval: new([2]uint32{25, 35})},
-			expected:  AmneziaWg{PersistentKeepaliveInterval: new([2]uint32{25, 35})},
+		"all_fields_overridden": {
+			amneziaWg: amneziaWgFields(1),
+			other:     amneziaWgFields(2),
+			expected:  amneziaWgFields(2),
 		},
 	}
 
@@ -276,6 +284,19 @@ func Test_AmneziaWg_setDefaults(t *testing.T) {
 			amneziaWg: AmneziaWg{},
 			expected:  expectedDefaults(new([2]uint32{})),
 		},
+		"user_values_are_kept": {
+			amneziaWg: AmneziaWg{
+				RekeyAfterTime:              new([2]uint32{200, 300}),
+				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+				RandomTrailers:              new(true),
+			},
+			expected: func() AmneziaWg {
+				expected := expectedDefaults(new([2]uint32{25, 35}))
+				expected.RekeyAfterTime = new([2]uint32{200, 300})
+				expected.RandomTrailers = new(true)
+				return expected
+			}(),
+		},
 	}
 
 	for name, testCase := range testCases {
@@ -287,6 +308,41 @@ func Test_AmneziaWg_setDefaults(t *testing.T) {
 
 			assert.Equal(t, testCase.expected, amneziaWg)
 		})
+	}
+}
+
+// amneziaWgFields returns AmneziaWG settings with every field derived from the
+// provided number, so that overriding all of them can be checked at once.
+func amneziaWgFields(number uint16) AmneziaWg {
+	value := fmt.Sprintf("value-%d", number)
+	return AmneziaWg{
+		Wireguard:                   Wireguard{PrivateKey: new(value)},
+		JunkPacketCount:             new(number),
+		JunkPacketMin:               new(number + 1),
+		JunkPacketMax:               new(number + 2),
+		PaddingS1:                   new(number + 3),
+		PaddingS2:                   new(number + 4),
+		PaddingS3:                   new(number + 5),
+		PaddingS4:                   new(number + 6),
+		HeaderH1:                    new(value),
+		HeaderH2:                    new(value),
+		HeaderH3:                    new(value),
+		HeaderH4:                    new(value),
+		InitPacketI1:                new(value),
+		InitPacketI2:                new(value),
+		InitPacketI3:                new(value),
+		InitPacketI4:                new(value),
+		InitPacketI5:                new(value),
+		HeaderProtectionKey:         new(value),
+		ContentPaddingAddition:      new([2]uint32{uint32(number), uint32(number + 1)}),
+		RekeyAfterTime:              new([2]uint32{uint32(number + 2), uint32(number + 3)}),
+		RekeyTimeout:                new([2]uint32{uint32(number + 4), uint32(number + 5)}),
+		RejectAfterTime:             new([2]uint32{uint32(number + 6), uint32(number + 7)}),
+		KeepaliveTimeout:            new([2]uint32{uint32(number + 8), uint32(number + 9)}),
+		MaxHandshakeAttempts:        new([2]uint32{uint32(number + 10), uint32(number + 11)}),
+		PersistentKeepaliveInterval: new([2]uint32{uint32(number + 12), uint32(number + 13)}),
+		RandomTrailers:              new(number%2 == 0),
+		DisableCookies:              new(number%2 != 0),
 	}
 }
 

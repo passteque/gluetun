@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"strconv"
@@ -66,10 +67,7 @@ type AmneziaWg struct {
 	// from which a random value is picked.
 	MaxHandshakeAttempts *[2]uint32 `json:"max_handshake_attempts"`
 	// PersistentKeepaliveInterval is the range, in seconds, from which the
-	// interval between persistent keepalive packets is selected. It is read
-	// from the `25` and `25-35` formats, plus the `25s` duration format of
-	// WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL, which this setting replaces for
-	// AmneziaWG. TODO v4: drop the duration format.
+	// interval between persistent keepalive packets is selected.
 	PersistentKeepaliveInterval *[2]uint32 `json:"persistent_keep_alive_interval"`
 	// RandomTrailers controls whether random trailers are added to packets.
 	RandomTrailers *bool `json:"random_trailers"`
@@ -446,14 +444,15 @@ func parseUint32Range(value *string) (rangeValue *[2]uint32, err error) {
 }
 
 // parsePersistentKeepaliveRange parses the persistent keepalive interval of an
-// AmneziaWG configuration, in the same formats as the other range parameters
-// (`25` and `25-35`, in seconds), plus the `25s` duration format accepted by
-// the Wireguard setting it replaces. It returns nil for a nil value.
+// AmneziaWG configuration, in the same formats as the other range parameters,
+// `25` and `25-35`, in seconds. It returns nil for a nil value.
 func parsePersistentKeepaliveRange(value *string) (rangeValue *[2]uint32, err error) {
 	if value == nil {
 		return nil, nil //nolint:nilnil // a nil value means the setting is not set
 	}
 
+	// TODO v4: drop the duration format, accepted for backward compatibility
+	// with the Wireguard setting this one replaces.
 	duration, err := time.ParseDuration(*value)
 	if err != nil {
 		// Not a duration, it can still be a `number` or `min-max` range of seconds.
@@ -490,16 +489,26 @@ func readAmneziaWGBool(r *reader.Reader, key string) (value *bool, err error) {
 	}
 }
 
-// validateHeaderProtectionKey checks the base64 encoded header protection key,
-// only used by AmneziaWG 3 and onwards. An empty key disables it.
+// validateHeaderProtectionKey checks the header protection key, only used by
+// AmneziaWG 3 and onwards. An empty key disables it. The key is 32 bytes,
+// accepted base64 encoded, as exported by the AmneziaWG applications, and
+// hexadecimal encoded.
+//
+// TODO v4: drop support of the hexadecimal format.
 func validateHeaderProtectionKey(key string) error {
 	if key == "" {
 		return nil
 	}
 
-	_, err := wgtypes.ParseKey(key)
-	if err != nil {
-		return err
+	_, base64Err := wgtypes.ParseKey(key)
+	if base64Err == nil {
+		return nil
 	}
+
+	hexadecimalBytes, err := hex.DecodeString(key)
+	if err != nil || len(hexadecimalBytes) != wgtypes.KeyLen {
+		return fmt.Errorf("must be a 32-byte base64 encoded key: %w", base64Err)
+	}
+
 	return nil
 }

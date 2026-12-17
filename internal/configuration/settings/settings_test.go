@@ -166,6 +166,25 @@ func Test_Settings_Read(t *testing.T) {
 				},
 			},
 		},
+		"amneziawg_zero_persistent_keepalive": {
+			environ: []string{
+				"VPN_TYPE=" + constvpn.AmneziaWg,
+				"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL=0",
+			},
+			expected: Settings{
+				VPN: VPN{
+					Type: constvpn.AmneziaWg,
+					Provider: Provider{
+						ServerSelection: ServerSelection{
+							VPN: constvpn.AmneziaWg,
+						},
+					},
+					AmneziaWg: AmneziaWg{
+						PersistentKeepaliveInterval: new([2]uint32{0, 0}),
+					},
+				},
+			},
+		},
 		"amneziawg_duration_persistent_keepalive": {
 			environ: []string{
 				"VPN_TYPE=" + constvpn.AmneziaWg,
