@@ -2,6 +2,7 @@ package portforward
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -93,9 +94,23 @@ func (s *retryState) failure(failed error) (giveUp bool, reported error) {
 // armed and the error goes back to the program, which has to restart the whole
 // thing: only a new VPN session asks the provider for another server, which is
 // what a server refusing to forward a port needs. The run loop is told to end.
+// An interruption of the first port forward by the VPN going down books nothing,
+// since nothing failed, and answers the waiting caller the way an outcome does.
 func reportFailure(runCtx context.Context, logger Logger, retries *retryState, failed error,
 	updateReceived bool, updateResult chan<- error, runErrorCh chan<- error,
 ) (endRun bool) {
+	if errors.Is(failed, errAbortedVPNDown) {
+		// The VPN went down while the service was starting, and the update saying so
+		// is on its way to the loop, which will ask for a service without port
+		// forwarding. No retry is booked, and none is needed either.
+		if updateReceived {
+			// Every accepted update is answered exactly once, and the caller of the
+			// update being started waits for the service to start.
+			sendUnlessRunOver(runCtx, updateResult, failed)
+		}
+		return false
+	}
+
 	giveUp, reported := retries.failure(failed)
 	switch {
 	case updateReceived:

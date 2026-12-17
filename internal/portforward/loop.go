@@ -49,6 +49,15 @@ type Loop struct {
 	runDone       <-chan struct{}
 	updateTrigger chan<- Settings
 	updatedResult <-chan error
+	// startAbort interrupts the first port forward of the service being started,
+	// and is nil while no service is starting. abortAsked keeps a request to
+	// interrupt which found no service starting, so the next start is interrupted
+	// as soon as it arms. The run goroutine arms one abort per service start, and
+	// [Loop.UpdateWith] asks for it from the goroutine of the caller asking for
+	// the update, hence the mutex.
+	startAbort context.CancelCauseFunc
+	abortAsked bool
+	abortMutex sync.Mutex
 }
 
 func NewLoop(settings settings.PortForwarding, routing Routing,
@@ -122,6 +131,48 @@ func (l *Loop) stopPreviousService() (err error) {
 		return fmt.Errorf("stopping previous service: %w", err)
 	}
 	return nil
+}
+
+// startService starts a port forwarding service with the settings of the loop,
+// and gives back the error of the start, wrapped the way the run loop reports it.
+// Its first port forward only is armed for the VPN going down, and an interrupted
+// start says so with [errAbortedVPNDown], which the run loop tells apart from a
+// failure of the provider.
+func (l *Loop) startService(runCtx context.Context) (serviceRunError <-chan error, err error) {
+	serviceSettings := l.settings.Service.Copy()
+	// Only enable port forward if the VPN tunnel is up
+	*serviceSettings.Enabled = *serviceSettings.Enabled && *l.settings.VPNIsUp
+
+	// The first port forward waits for the gateway of the VPN server to answer,
+	// which takes minutes when it does not, and the loop takes no update before
+	// the service is started. Only that call is armed for the VPN going down: the
+	// firewall changes and the up command are quick, and interrupting them halfway
+	// would leave firewall rules behind, since a service cleans up only the ports
+	// it recorded, which happens once they have all been allowed.
+	vpnDown, standDown := l.armStartAbort(runCtx)
+	if serviceSettings.PortForwarder != nil {
+		serviceSettings.PortForwarder = abortOnVPNDown{
+			portForwarder: serviceSettings.PortForwarder,
+			vpnDown:       vpnDown,
+		}
+	}
+
+	newService := service.New(serviceSettings, l.routing, l.client,
+		l.portAllower, l.logger, l.cmder, l.uid, l.gid)
+	l.setService(newService)
+
+	serviceRunError, err = newService.Start(runCtx)
+	standDown()
+	if err == nil {
+		return serviceRunError, nil
+	}
+	if errors.Is(context.Cause(vpnDown), errAbortedVPNDown) {
+		// The error the provider gives back is the one of the interrupted call, and
+		// says nothing about the VPN going down, which is no failure of the provider
+		// either: the update announcing it is on its way to the loop.
+		return nil, fmt.Errorf("starting port forwarding service: %w", errAbortedVPNDown)
+	}
+	return nil, fmt.Errorf("starting port forwarding service: %w", err)
 }
 
 func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
@@ -199,22 +250,13 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 			return
 		}
 
-		serviceSettings := l.settings.Service.Copy()
-		// Only enable port forward if the VPN tunnel is up
-		*serviceSettings.Enabled = *serviceSettings.Enabled && *l.settings.VPNIsUp
-
-		newService := service.New(serviceSettings, l.routing, l.client,
-			l.portAllower, l.logger, l.cmder, l.uid, l.gid)
-		l.setService(newService)
-
 		// Taken before the start call, so the time it takes to start a service
 		// counts in its run time, which is what tells a service crashing as fast
 		// as it started from one which ran for a while.
 		serviceStartedAt = l.now()
-		serviceRunError, err = newService.Start(runCtx)
+		serviceRunError, err = l.startService(runCtx)
 		if err != nil {
-			if reportFailure(runCtx, l.logger, &retries,
-				fmt.Errorf("starting port forwarding service: %w", err),
+			if reportFailure(runCtx, l.logger, &retries, err,
 				updateReceived, updateResult, runErrorCh) {
 				return
 			}
@@ -244,7 +286,53 @@ func sendUnlessRunOver(runCtx context.Context, messageCh chan<- error, message e
 	}
 }
 
+// armStartAbort gives the service about to start the context to interrupt its
+// first port forward with, canceled by the next [Loop.askAbortStart] announcing
+// the VPN is down. A fresh context is armed per service start, so nothing has to
+// be re-armed once the VPN is up again, and an interruption asked for before the
+// arm is applied right away, the request being spent by the arm taking it. The
+// function given back stands the arm down, which the run loop calls once the
+// service has started or failed to start, so a later VPN going down finds no
+// service start to interrupt, and asks again instead.
+func (l *Loop) armStartAbort(runCtx context.Context) (vpnDown context.Context, standDown func()) {
+	vpnDown, abort := context.WithCancelCause(runCtx)
+	l.abortMutex.Lock()
+	asked := l.abortAsked
+	l.startAbort, l.abortAsked = abort, false
+	l.abortMutex.Unlock()
+	if asked {
+		abort(errAbortedVPNDown)
+	}
+
+	return vpnDown, func() {
+		l.abortMutex.Lock()
+		l.startAbort = nil
+		l.abortMutex.Unlock()
+		abort(nil)
+	}
+}
+
+// askAbortStart interrupts the first port forward of the service the run loop is
+// starting, since a gateway which does not answer keeps the loop busy for
+// minutes, out of reach of the update asking it to stop. If no service is
+// starting the request waits for the start about to arm instead, so a VPN going
+// down while the loop is between two starts is not missed.
+func (l *Loop) askAbortStart() {
+	l.abortMutex.Lock()
+	abort := l.startAbort
+	l.abortAsked = true
+	l.abortMutex.Unlock()
+	if abort == nil {
+		return
+	}
+	abort(errAbortedVPNDown)
+}
+
 func (l *Loop) UpdateWith(partialUpdate Settings) (err error) {
+	if partialUpdate.VPNIsUp != nil && !*partialUpdate.VPNIsUp {
+		l.askAbortStart()
+	}
+
 	select {
 	case l.updateTrigger <- partialUpdate:
 		select {

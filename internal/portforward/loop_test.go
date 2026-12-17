@@ -840,36 +840,227 @@ func Test_Loop_SetPortsForwarded(t *testing.T) {
 	})
 }
 
-// Test_Loop_UpdateWith checks an update asked once the loop has stopped is
-// answered at once, instead of waiting for a run which is over: stopping the
-// loop cancels the context every waiting UpdateWith call listens on.
+// Test_Loop_UpdateWith checks [Loop.UpdateWith] whatever the run loop is busy
+// with: an update asked once the loop has stopped is answered at once instead of
+// waiting for a run which is over, and the VPN going down interrupts the first
+// port forward of the service being started, which otherwise waits for minutes
+// for a gateway which does not answer.
 func Test_Loop_UpdateWith(t *testing.T) {
 	t.Parallel()
 
-	portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
-	// The loop starts with the VPN down, so the port forwarding service is
-	// never enabled and none of the injected objects is ever used.
-	loop := NewLoop(settings.PortForwarding{
-		Enabled:        new(true),
-		Filepath:       &portFilepath,
-		UpCommand:      new(""),
-		DownCommand:    new(""),
-		ListeningPorts: []uint16{0},
-		PortsCount:     1,
-	}, Routing(nil), (*http.Client)(nil), PortAllower(nil),
-		PublicIPRefresher(nil), Logger(nil), Cmder(nil), os.Getuid(), os.Getgid())
+	t.Run("loop_stopped", func(t *testing.T) {
+		t.Parallel()
 
-	_, err := loop.Start(t.Context())
-	require.NoError(t, err)
-	// Stopped even if an assertion below fails this goroutine and leaves the
-	// run context alive. A second stop is a no-op.
-	t.Cleanup(func() { _ = loop.Stop() })
+		portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
+		// The loop starts with the VPN down, so the port forwarding service is
+		// never enabled and none of the injected objects is ever used.
+		loop := NewLoop(settings.PortForwarding{
+			Enabled:        new(true),
+			Filepath:       &portFilepath,
+			UpCommand:      new(""),
+			DownCommand:    new(""),
+			ListeningPorts: []uint16{0},
+			PortsCount:     1,
+		}, Routing(nil), (*http.Client)(nil), PortAllower(nil),
+			PublicIPRefresher(nil), Logger(nil), Cmder(nil), os.Getuid(), os.Getgid())
 
-	err = loop.Stop()
-	require.NoError(t, err)
+		_, err := loop.Start(t.Context())
+		require.NoError(t, err)
+		// Stopped even if an assertion below fails this goroutine and leaves the
+		// run context alive. A second stop is a no-op.
+		t.Cleanup(func() { _ = loop.Stop() })
 
-	err = loop.UpdateWith(Settings{VPNIsUp: new(true)})
-	assert.ErrorIs(t, err, context.Canceled)
+		err = loop.Stop()
+		require.NoError(t, err)
+
+		// Stopping the loop cancels the context every waiting UpdateWith call
+		// listens on, and no update can be done anymore.
+		err = loop.UpdateWith(Settings{VPNIsUp: new(true)})
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("vpn_down_during_the_first_port_forward", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+
+		const vpnInterface = "tun0"
+		gateway := netip.MustParseAddr("10.2.0.1")
+		internalIP := netip.MustParseAddr("10.2.0.2")
+		portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
+		client := &http.Client{}
+
+		routing := NewMockRouting(ctrl)
+		logger := NewMockLogger(ctrl)
+		portForwarder := NewMockPortForwarder(ctrl)
+		objects := utils.PortForwardObjects{
+			Logger:     logger,
+			Gateway:    gateway,
+			InternalIP: internalIP,
+			Client:     client,
+			PortsCount: 1,
+		}
+		// The gateway of the VPN server never answers, so the first port forward
+		// waits for as long as the service gives it, which is minutes, and the loop
+		// takes no update before the service it starts has been started.
+		routing.EXPECT().VPNLocalGatewayIP(vpnInterface).Return(gateway, nil).Times(2)
+		routing.EXPECT().AssignedIP(vpnInterface, netlink.FamilyV4).Return(internalIP, nil).Times(2)
+		logger.EXPECT().Info("starting").Times(2)
+		forwardStarted := make(chan struct{})
+		portForwarder.EXPECT().PortForward(runningContext{}, objects).Times(2).
+			DoAndReturn(func(ctx context.Context, _ utils.PortForwardObjects) (map[uint16]uint16, error) {
+				forwardStarted <- struct{}{}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+		// The VPN down update is validated with the settings the loop holds, the
+		// tunnel being up at that point, which asks for the port forwarder name.
+		portForwarder.EXPECT().Name().Return(providers.Protonvpn).Times(2)
+
+		loop := NewLoop(settings.PortForwarding{
+			Enabled:        new(true),
+			Filepath:       &portFilepath,
+			UpCommand:      new(""),
+			DownCommand:    new(""),
+			ListeningPorts: []uint16{0},
+			PortsCount:     1,
+		}, routing, client, PortAllower(nil), PublicIPRefresher(nil),
+			logger, Cmder(nil), os.Getuid(), os.Getgid())
+
+		_, err := loop.Start(t.Context())
+		require.NoError(t, err)
+		// Stopped even if an assertion below fails this goroutine and leaves the
+		// run context alive. A second stop is a no-op.
+		t.Cleanup(func() { _ = loop.Stop() })
+
+		vpnUp := Settings{
+			VPNIsUp: new(true),
+			Service: service.Settings{
+				PortForwarder: portForwarder,
+				Interface:     vpnInterface,
+			},
+		}
+		// The two rounds check a service started after the VPN went down is armed
+		// for it too: the loop arms a fresh context per service started, and has
+		// nothing to re-arm once the VPN is up again.
+		for range 2 {
+			// Asking for port forwarding blocks until the service has started, which
+			// never happens while the gateway does not answer.
+			upUpdateErr := updateInBackground(loop, vpnUp)
+			expectWait(t, forwardStarted, "the first port forward to begin")
+
+			// The VPN going down must not wait for that port forward to give up on
+			// its own: the update interrupts it, and the loop answers it with a
+			// service disabled for as long as the tunnel is down.
+			downErr := expectAnswer(t, updateInBackground(loop,
+				Settings{VPNIsUp: new(false)}), "the VPN down update to be answered")
+			require.NoError(t, downErr)
+
+			// The update asking for port forwarding is answered too, and not left
+			// waiting for a service which never starts.
+			upErr := expectAnswer(t, upUpdateErr, "the port forwarding update to be answered")
+			assert.ErrorIs(t, upErr, errAbortedVPNDown)
+		}
+
+		// The service the loop keeps is the disabled one: it forwards no port, and
+		// neither the firewall nor the port file were ever touched, since both
+		// happen once the first port forward has answered.
+		assert.Empty(t, loop.GetPortsForwarded())
+		err = loop.Stop()
+		require.NoError(t, err)
+	})
+}
+
+// updateInBackground asks for an update from a goroutine of its own, and gives
+// back the channel the error it comes back with is carried on, so the wait on it
+// can be bounded by [expectAnswer] rather than by the test binary timeout.
+func updateInBackground(loop *Loop, update Settings) (updateErr <-chan error) {
+	// Buffered, so the goroutine is not left blocked on the send when the test
+	// fails before reading the answer.
+	errCh := make(chan error, 1)
+	go func() { errCh <- loop.UpdateWith(update) }()
+	return errCh
+}
+
+// expectAnswer waits for the answer of an update, on the same watchdog as
+// [expectWait], so a loop which keeps a caller waiting fails with a message
+// naming the update instead of running until the test binary times out.
+func expectAnswer(t *testing.T, updateErr <-chan error, description string) (err error) {
+	t.Helper()
+	select {
+	case err = <-updateErr:
+		return err
+	case <-hangContext(t).Done():
+		t.Fatalf("timed out waiting for %s", description)
+		return nil
+	}
+}
+
+// Test_Loop_askAbortStart checks which service start an interruption asked for by
+// [Loop.UpdateWith] reaches. The run goroutine arms one interruption per service
+// start, and the loop is between two arms for as long as it takes to stop the
+// previous service, so an interruption asked for then waits for the next arm
+// rather than being lost.
+func Test_Loop_askAbortStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ask_before_any_arm_reaches_the_next_start", func(t *testing.T) {
+		t.Parallel()
+
+		loop := &Loop{}
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		t.Cleanup(cancelRun)
+
+		loop.askAbortStart()
+		vpnDown, standDown := loop.armStartAbort(runCtx)
+		t.Cleanup(standDown)
+
+		assert.ErrorIs(t, context.Cause(vpnDown), errAbortedVPNDown)
+	})
+
+	t.Run("ask_while_a_start_is_armed_reaches_it", func(t *testing.T) {
+		t.Parallel()
+
+		loop := &Loop{}
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		t.Cleanup(cancelRun)
+
+		vpnDown, standDown := loop.armStartAbort(runCtx)
+		t.Cleanup(standDown)
+		loop.askAbortStart()
+
+		assert.ErrorIs(t, context.Cause(vpnDown), errAbortedVPNDown)
+	})
+
+	t.Run("ask_is_spent_by_the_start_it_reached", func(t *testing.T) {
+		t.Parallel()
+
+		loop := &Loop{}
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		t.Cleanup(cancelRun)
+
+		loop.askAbortStart()
+		firstDown, standDownFirst := loop.armStartAbort(runCtx)
+		t.Cleanup(standDownFirst)
+		vpnDown, standDown := loop.armStartAbort(runCtx)
+		t.Cleanup(standDown)
+
+		assert.ErrorIs(t, context.Cause(firstDown), errAbortedVPNDown)
+		assert.NoError(t, vpnDown.Err())
+	})
+
+	t.Run("no_ask_leaves_the_armed_start_alone", func(t *testing.T) {
+		t.Parallel()
+
+		loop := &Loop{}
+		runCtx, cancelRun := context.WithCancel(t.Context())
+		t.Cleanup(cancelRun)
+
+		vpnDown, standDown := loop.armStartAbort(runCtx)
+		t.Cleanup(standDown)
+
+		assert.NoError(t, vpnDown.Err())
+	})
 }
 
 // Test_Loop_publicIPRefresh checks when the loop asks the public IP loop for the
