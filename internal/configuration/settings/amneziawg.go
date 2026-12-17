@@ -2,10 +2,8 @@ package settings
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/qdm12/gosettings"
 	"github.com/qdm12/gosettings/reader"
@@ -66,9 +64,9 @@ type AmneziaWg struct {
 	// from which a random value is picked.
 	MaxHandshakeAttempts *[2]uint32 `json:"max_handshake_attempts"`
 	// PersistentKeepaliveInterval is the range, in seconds, from which the
-	// interval between persistent keepalive packets is selected. It is the
-	// source of truth for AmneziaWG; the nested Wireguard duration is only
-	// accepted as legacy input and normalized into this range.
+	// interval between persistent keepalive packets is selected. It replaces
+	// the WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL duration, which is not read
+	// for AmneziaWG.
 	PersistentKeepaliveInterval *[2]uint32 `json:"persistent_keep_alive_interval"`
 	// RandomTrailers controls whether random trailers are added to packets.
 	RandomTrailers *bool `json:"random_trailers"`
@@ -116,24 +114,19 @@ func (a *AmneziaWg) read(r *reader.Reader) (err error) {
 	}
 
 	rangeFields := map[string]**[2]uint32{
-		"AMNEZIAWG_CONTENT_PADDING_ADDITION": &a.ContentPaddingAddition,
-		"AMNEZIAWG_REKEY_AFTER_TIME":         &a.RekeyAfterTime,
-		"AMNEZIAWG_REKEY_TIMEOUT":            &a.RekeyTimeout,
-		"AMNEZIAWG_REJECT_AFTER_TIME":        &a.RejectAfterTime,
-		"AMNEZIAWG_KEEPALIVE_TIMEOUT":        &a.KeepaliveTimeout,
-		"AMNEZIAWG_MAX_HANDSHAKE_ATTEMPTS":   &a.MaxHandshakeAttempts,
+		"AMNEZIAWG_CONTENT_PADDING_ADDITION":      &a.ContentPaddingAddition,
+		"AMNEZIAWG_REKEY_AFTER_TIME":              &a.RekeyAfterTime,
+		"AMNEZIAWG_REKEY_TIMEOUT":                 &a.RekeyTimeout,
+		"AMNEZIAWG_REJECT_AFTER_TIME":             &a.RejectAfterTime,
+		"AMNEZIAWG_KEEPALIVE_TIMEOUT":             &a.KeepaliveTimeout,
+		"AMNEZIAWG_MAX_HANDSHAKE_ATTEMPTS":        &a.MaxHandshakeAttempts,
+		"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL": &a.PersistentKeepaliveInterval,
 	}
 	for key, dst := range rangeFields {
 		*dst, err = parseUint32Range(r.Get(key, opt))
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
-	}
-
-	a.PersistentKeepaliveInterval, err = parsePersistentKeepaliveRange(
-		r.Get("AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL", opt))
-	if err != nil {
-		return fmt.Errorf("AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL: %w", err)
 	}
 
 	a.RandomTrailers, err = readAmneziaWGBool(r, "AMNEZIAWG_RANDOM_TRAILERS")
@@ -206,8 +199,8 @@ func (a *AmneziaWg) overrideWith(other AmneziaWg) {
 	a.RejectAfterTime = gosettings.OverrideWithPointer(a.RejectAfterTime, other.RejectAfterTime)
 	a.KeepaliveTimeout = gosettings.OverrideWithPointer(a.KeepaliveTimeout, other.KeepaliveTimeout)
 	a.MaxHandshakeAttempts = gosettings.OverrideWithPointer(a.MaxHandshakeAttempts, other.MaxHandshakeAttempts)
-	a.PersistentKeepaliveInterval = gosettings.OverrideWithPointer(a.PersistentKeepaliveInterval,
-		persistentKeepaliveRange(other.PersistentKeepaliveInterval, other.Wireguard.PersistentKeepaliveInterval))
+	a.PersistentKeepaliveInterval = gosettings.OverrideWithPointer(
+		a.PersistentKeepaliveInterval, other.PersistentKeepaliveInterval)
 	a.RandomTrailers = gosettings.OverrideWithPointer(a.RandomTrailers, other.RandomTrailers)
 	a.DisableCookies = gosettings.OverrideWithPointer(a.DisableCookies, other.DisableCookies)
 }
@@ -252,35 +245,10 @@ func (a *AmneziaWg) setDefaults(vpnProvider string) {
 
 	const defaultMaxHandshakeAttempts = 18
 	a.MaxHandshakeAttempts = gosettings.DefaultPointer(a.MaxHandshakeAttempts, uint32Range(defaultMaxHandshakeAttempts))
-	// The nested Wireguard duration is legacy input only, and the range always
-	// takes precedence over it.
-	a.PersistentKeepaliveInterval = gosettings.DefaultPointer(
-		persistentKeepaliveRange(a.PersistentKeepaliveInterval, a.Wireguard.PersistentKeepaliveInterval),
-		[2]uint32{},
-	)
+	// An empty range means no persistent keepalive packet is sent.
+	a.PersistentKeepaliveInterval = gosettings.DefaultPointer(a.PersistentKeepaliveInterval, [2]uint32{})
 	a.RandomTrailers = gosettings.DefaultPointer(a.RandomTrailers, false)
 	a.DisableCookies = gosettings.DefaultPointer(a.DisableCookies, false)
-}
-
-// persistentKeepaliveRange returns the persistent keepalive interval range of
-// the provided range, or the one converted from the legacy Wireguard duration
-// when the range is unset. It returns nil when neither is set.
-func persistentKeepaliveRange(interval *[2]uint32, legacyInterval *time.Duration) (rangeValue *[2]uint32) {
-	switch {
-	case interval != nil:
-		return interval
-	case legacyInterval == nil:
-		return nil
-	default:
-		// A negative legacy duration, or one which is not a whole number of
-		// seconds, is rejected by validate: use no keepalive here rather than a
-		// range which does not match the legacy duration.
-		legacyRange, err := persistentKeepaliveDurationToRange(*legacyInterval)
-		if err != nil {
-			return new([2]uint32)
-		}
-		return legacyRange
-	}
 }
 
 func (a AmneziaWg) toLinesNode() (node *gotree.Node) {
@@ -374,13 +342,6 @@ func (a AmneziaWg) validate(vpnProvider string, ipv6Supported bool) error {
 		return fmt.Errorf("persistent keepalive maximum %d must be greater than or equal to minimum %d",
 			persistentKeepaliveMaximum, persistentKeepaliveMinimum)
 	}
-	if *a.Wireguard.PersistentKeepaliveInterval != 0 {
-		_, err = persistentKeepaliveDurationToRange(*a.Wireguard.PersistentKeepaliveInterval)
-		if err != nil {
-			return fmt.Errorf("legacy persistent keepalive interval: %w", err)
-		}
-	}
-
 	err = validateHeaderProtectionKey(*a.HeaderProtectionKey)
 	if err != nil {
 		return fmt.Errorf("header protection key: %w", err)
@@ -474,40 +435,6 @@ func parseUint32Range(value *string) (rangeValue *[2]uint32, err error) {
 	rangeValue[1] = uint32(maximum)
 
 	return rangeValue, nil
-}
-
-// parsePersistentKeepaliveRange parses the persistent keepalive interval of an
-// AmneziaWG configuration, in the same formats as the other range parameters
-// (`25` and `25-35`, in seconds), plus the `25s` duration format accepted by
-// the Wireguard setting it replaces. It returns nil for a nil value.
-func parsePersistentKeepaliveRange(value *string) (rangeValue *[2]uint32, err error) {
-	if value == nil {
-		return nil, nil //nolint:nilnil // a nil value means the setting is not set
-	}
-
-	duration, err := time.ParseDuration(*value)
-	if err != nil {
-		// Not a duration, it can still be a `number` or `min-max` range of seconds.
-		return parseUint32Range(value)
-	}
-	return persistentKeepaliveDurationToRange(duration)
-}
-
-// persistentKeepaliveDurationToRange converts a duration into a fixed range of
-// seconds, the format used by the AmneziaWG library.
-func persistentKeepaliveDurationToRange(duration time.Duration) (rangeValue *[2]uint32, err error) {
-	if duration < 0 {
-		return nil, fmt.Errorf("duration %s is negative", duration)
-	}
-	if duration%time.Second != 0 {
-		return nil, fmt.Errorf("duration %s must be a whole number of seconds", duration)
-	}
-	seconds := duration / time.Second
-	if seconds > math.MaxUint32 {
-		return nil, fmt.Errorf("duration %s exceeds %d seconds", duration, uint64(math.MaxUint32))
-	}
-
-	return new([2]uint32{uint32(seconds), uint32(seconds)}), nil
 }
 
 func readAmneziaWGBool(r *reader.Reader, key string) (value *bool, err error) {
