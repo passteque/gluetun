@@ -23,8 +23,9 @@ type Loop struct {
 	start         chan struct{}
 	userTrigger   bool
 	backoffTime   time.Duration
-	// listeningAddress is the address of the current run's server,
-	// set once addressSet is closed.
+	// listeningAddress is the address of the current run's server, set
+	// once addressSet is closed. Each run of the loop after the first makes
+	// a new addressSet, so that a restart does not return the previous address.
 	listeningAddress string
 	addressSet       chan struct{}
 	addressMutex     sync.Mutex
@@ -57,26 +58,31 @@ func NewLoop(logger Logger, settings settings.HTTPProxy) *Loop {
 }
 
 // GetAddress obtains the address the HTTP proxy server of the current run
-// is listening on. It blocks until the first server of the loop listens,
-// or fails to listen, in which case it returns the empty string.
+// is listening on. It blocks until that server listens, or fails to
+// listen, in which case it returns the empty string.
 func (l *Loop) GetAddress() string {
-	<-l.addressSet
+	l.addressMutex.Lock()
+	addressSet := l.addressSet
+	l.addressMutex.Unlock()
+	<-addressSet
 	l.addressMutex.Lock()
 	defer l.addressMutex.Unlock()
 	return l.listeningAddress
+}
+
+// resetAddress makes GetAddress block until the new run's server listens.
+func (l *Loop) resetAddress() {
+	l.addressMutex.Lock()
+	defer l.addressMutex.Unlock()
+	l.listeningAddress = ""
+	l.addressSet = make(chan struct{})
 }
 
 func (l *Loop) setAddress(address string) {
 	l.addressMutex.Lock()
 	defer l.addressMutex.Unlock()
 	l.listeningAddress = address
-	// Called on every run of the loop, and closing the channel again after a
-	// restart or crash would panic, so only close it on the first run.
-	select {
-	case <-l.addressSet:
-	default:
-		close(l.addressSet)
-	}
+	close(l.addressSet)
 }
 
 func (l *Loop) logAndWait(ctx context.Context, err error) {

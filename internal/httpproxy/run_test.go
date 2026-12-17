@@ -3,7 +3,6 @@ package httpproxy
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/stretchr/testify/assert"
@@ -21,15 +20,10 @@ func Test_Loop_Run(t *testing.T) {
 		logger.EXPECT().Info(gomock.Regex(`^listening on 127\.0\.0\.1:[1-9][0-9]{0,4}$`))
 
 		proxySettings := settings.HTTPProxy{
-			User:              new(""),
-			Password:          new(""),
-			ListeningAddress:  "127.0.0.1:0",
-			Enabled:           new(true),
-			Stealth:           new(false),
-			Log:               new(false),
-			ReadHeaderTimeout: time.Second,
-			ReadTimeout:       new(time.Duration(0)),
+			ListeningAddress: "127.0.0.1:0",
+			Enabled:          new(true),
 		}
+		proxySettings.SetDefaults()
 		loop := NewLoop(logger, proxySettings)
 
 		ctx, cancel := context.WithCancel(t.Context())

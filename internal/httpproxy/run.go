@@ -20,7 +20,12 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		}
 	}
 
-	for ctx.Err() == nil {
+	for firstRun := true; ctx.Err() == nil; firstRun = false {
+		if !firstRun {
+			// Right before the next server, so that every addressSet made
+			// is closed by setAddress below.
+			l.resetAddress()
+		}
 		runCtx, runCancel := context.WithCancel(ctx)
 
 		settings := l.state.GetSettings()
