@@ -10,11 +10,11 @@ import (
 	"github.com/qdm12/gluetun/internal/pmtud/ip"
 )
 
-func startRawSockets(families []int, excludeMark int) (familyToSocket map[int]fileDescriptor, stop func(), err error) {
+func startRawSockets(families []int) (familyToSocket map[int]fileDescriptor, stop func(), err error) {
 	familyToSocket = make(map[int]fileDescriptor, len(families))
 	stops := make([]func(), 0, len(families))
 	for _, family := range families {
-		fd, stop, err := startRawSocket(family, excludeMark)
+		fd, stop, err := startRawSocket(family)
 		if err != nil {
 			for _, stop := range stops {
 				stop()
@@ -33,7 +33,7 @@ func startRawSockets(families []int, excludeMark int) (familyToSocket map[int]fi
 	return familyToSocket, stop, nil
 }
 
-func startRawSocket(family, excludeMark int) (fd fileDescriptor, stop func(), err error) {
+func startRawSocket(family int) (fd fileDescriptor, stop func(), err error) {
 	fdPlatform, err := socket(family, constants.SOCK_RAW, constants.IPPROTO_TCP)
 	if err != nil {
 		return 0, nil, fmt.Errorf("creating raw socket: %w", err)
@@ -74,6 +74,12 @@ func startRawSocket(family, excludeMark int) (fd fileDescriptor, stop func(), er
 	}
 	return fileDescriptor(fdPlatform), stop, nil
 }
+
+// errPacketLost is returned when the server answers with a second SYN-ACK,
+// proving the ACK carrying the MTU-test payload never reached it. This is a
+// property of the path to the server rather than of the code under test, and it
+// is unexported because callers only need to know the probe did not succeed.
+var errPacketLost = errors.New("TCP packet was lost: server responded with second SYN-ACK packet")
 
 // Craft and send a raw TCP packet to test the MTU.
 // It expects either an RST reply (if no server is listening)
@@ -187,7 +193,7 @@ func runTest(ctx context.Context, dst netip.AddrPort, mtu uint32,
 		}
 		return nil
 	case packetTypeSYNACK: // server never received our MTU-test ACK packet
-		return errors.New("TCP packet was lost: server responded with second SYN-ACK packet")
+		return fmt.Errorf("%w", errPacketLost)
 	default:
 		_ = sendRST(fd, src, dst, finalPacketHeader.ack)
 		return fmt.Errorf("final TCP packet type is unexpected: %s", finalPacketHeader.typ)

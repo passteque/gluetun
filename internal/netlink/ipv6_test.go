@@ -87,25 +87,27 @@ func Test_isIPv6SupportEvidence(t *testing.T) {
 			expected: true,
 		},
 		"link_local_destination": {
+			// Only route of a container of an IPv4-only network, see
+			// https://github.com/passteque/gluetun/issues/3586
 			route: Route{
 				Dst:  netip.MustParsePrefix("fe80::/64"),
 				Type: typeUnicast,
 			},
-			expected: false,
+			expected: true,
 		},
 		"link_local_address_destination": {
 			route: Route{
 				Dst:  netip.MustParsePrefix("fe80::42:acff:fe11:2/128"),
 				Type: typeLocal,
 			},
-			expected: false,
+			expected: true,
 		},
 		"multicast_destination": {
 			route: Route{
 				Dst:  netip.MustParsePrefix("ff00::/8"),
 				Type: typeMulticast,
 			},
-			expected: false,
+			expected: true,
 		},
 		"loopback_destination": {
 			route: Route{
@@ -132,6 +134,35 @@ func Test_isIPv6SupportEvidence(t *testing.T) {
 			route: Route{
 				Dst:  netip.MustParsePrefix("2a01:4f8:1234::/64"),
 				Type: routeTypeUnreachable,
+			},
+			expected: false,
+		},
+		"prohibit_type": {
+			route: Route{
+				Dst:  netip.MustParsePrefix("2a01:4f8:1234::/64"),
+				Type: routeTypeProhibit,
+			},
+			expected: false,
+		},
+		"blackhole_type": {
+			route: Route{
+				Dst:  netip.MustParsePrefix("2a01:4f8:1234::/64"),
+				Type: routeTypeBlackhole,
+			},
+			expected: false,
+		},
+		"link_local_destination_unreachable_type": {
+			route: Route{
+				Dst:  netip.MustParsePrefix("fe80::/64"),
+				Type: routeTypeUnreachable,
+			},
+			expected: false,
+		},
+		"ipv4_source_ipv6_destination": {
+			route: Route{
+				Src:  netip.MustParsePrefix("172.20.0.2/32"),
+				Dst:  netip.MustParsePrefix("2a01:4f8:1234::/64"),
+				Type: typeUnicast,
 			},
 			expected: false,
 		},

@@ -32,7 +32,7 @@ func PathMTUDiscover(ctx context.Context, dsts []netip.AddrPort,
 	firewall Firewall, logger Logger,
 ) (mtu uint32, err error) {
 	families := ip.GetFamilies(dsts)
-	familyToFD, stop, err := startRawSockets(families, excludeMark)
+	familyToFD, stop, err := startRawSockets(families)
 	if err != nil {
 		return 0, fmt.Errorf("starting raw sockets: %w", err)
 	}

@@ -60,6 +60,11 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 			vpnType, vpnType, vpnType)
 	}
 
+	ipv6 := l.tunnelRoutesIPv6(ctx, data.vpnIntf, vpnSettings)
+	if !ipv6 {
+		l.blackholeTunnelIPv6Route(data.vpnIntf, vpnSettings)
+	}
+
 	l.client.CloseIdleConnections()
 
 	for _, vpnPort := range l.vpnInputPorts {
@@ -71,7 +76,6 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 
 	if data.pmtud.enabled {
 		mtuLogger := l.logger.New(log.SetComponent("MTU discovery"))
-		ipv6 := l.isIPv6Used(vpnSettings)
 		err := updateToMaxMTU(ctx, data.vpnIntf, data.pmtud.vpnType,
 			data.pmtud.network, ipv6, data.pmtud.icmpAddrs, data.pmtud.tcpAddrs,
 			l.netLinker, l.routing, l.fw, mtuLogger)

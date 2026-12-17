@@ -25,7 +25,7 @@ func Test_addRoute(t *testing.T) {
 	testCases := map[string]struct {
 		dst           netip.Prefix
 		expectedRoute netlink.Route
-		routeAddErr   error
+		routeErr      error
 		err           error
 	}{
 		"success": {
@@ -40,7 +40,7 @@ func Test_addRoute(t *testing.T) {
 				Proto:     netlink.ProtoStatic,
 			},
 		},
-		"route add error": {
+		"route replace error": {
 			dst: ipPrefix,
 			expectedRoute: netlink.Route{
 				LinkIndex: linkIndex,
@@ -51,8 +51,8 @@ func Test_addRoute(t *testing.T) {
 				Scope:     netlink.ScopeUniverse,
 				Proto:     netlink.ProtoStatic,
 			},
-			routeAddErr: errDummy,
-			err:         errors.New("adding route for link with index 88, destination 1.2.3.4/32 and table 51820: dummy"), //nolint:lll
+			routeErr: errDummy,
+			err:      errors.New("replacing route for link with index 88, destination 1.2.3.4/32 and table 51820: dummy"), //nolint:lll
 		},
 	}
 
@@ -63,8 +63,8 @@ func Test_addRoute(t *testing.T) {
 
 			netLinker := NewMockNetLinker(ctrl)
 			netLinker.EXPECT().
-				RouteAdd(testCase.expectedRoute).
-				Return(testCase.routeAddErr)
+				RouteReplace(testCase.expectedRoute).
+				Return(testCase.routeErr)
 
 			err := addRoute(linkIndex, testCase.dst, firewallMark, netLinker)
 

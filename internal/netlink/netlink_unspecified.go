@@ -25,8 +25,12 @@ const (
 
 	// RouteTypeUnicast is a placeholder only and should not be used.
 	RouteTypeUnicast = 0
+	// RouteTypeUnreachable is a placeholder only and should not be used.
+	RouteTypeUnreachable = 0
 	// ScopeUniverse is a placeholder only and should not be used.
 	ScopeUniverse = 0
+	// ScopeNowhere is a placeholder only and should not be used.
+	ScopeNowhere = 0
 	// ProtoStatic is a placeholder only and should not be used.
 	ProtoStatic = 0
 

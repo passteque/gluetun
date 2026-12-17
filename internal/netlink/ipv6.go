@@ -14,7 +14,9 @@ const (
 	IPv6Unsupported IPv6SupportLevel = iota
 	// IPv6Supported indicates the host supports IPv6 but has no access to the
 	// Internet via IPv6. It is true if one IPv6 route is found and no default
-	// IPv6 route is found.
+	// IPv6 route is found. The route can be a link local one, in which case
+	// IPv6 connectivity only exists once a tunnel brings it, which is what the
+	// VPN interface does for containers of an IPv4-only network.
 	IPv6Supported
 	// IPv6Internet indicates the host has access to the Internet via IPv6,
 	// which is detected when a default IPv6 route is found.
@@ -70,12 +72,23 @@ func (n *NetLink) FindIPv6SupportLevel(ctx context.Context,
 	return level, nil
 }
 
-// isIPv6SupportEvidence reports whether a route is an evidence that the host
-// can deliver IPv6 packets to a remote host. The kernel adds a link local
-// fe80::/64 route and a ff00::/8 multicast route on every IPv6 enabled
-// interface, and these say nothing about IPv6 connectivity. Configuring IPv6
-// on such a host black-holes IPv6 traffic, instead of making it fail fast.
-// See https://github.com/passteque/gluetun/issues/3561
+// isIPv6SupportEvidence reports whether a route is an evidence that the IPv6
+// stack is enabled, and therefore that IPv6 addresses can be configured on the
+// VPN interface. The kernel adds a link local fe80::/64 route and a ff00::/8
+// multicast route on every IPv6 enabled interface: they say nothing about IPv6
+// connectivity, but they are the only IPv6 routes available to a container of
+// an IPv4-only network, for which the VPN tunnel is what brings IPv6
+// connectivity. Not counting them makes gluetun discard the IPv6 address of
+// the tunnel, leaving IPv6 unusable although the provider routes it, see
+// https://github.com/passteque/gluetun/issues/3586
+//
+// They are not an evidence of IPv6 access to the Internet either: only a
+// default IPv6 route, followed by a successful query to an IPv6 check address,
+// gives [IPv6Internet].
+//
+// Routes of every routing table are given, including the local one, so the
+// loopback guard below is what keeps the `local ::1 dev lo table local` route
+// from being counted as evidence.
 func isIPv6SupportEvidence(route Route) bool {
 	sourceIsIPv4 := route.Src.IsValid() && route.Src.Addr().Is4()
 	if sourceIsIPv4 {
@@ -103,9 +116,7 @@ func isIPv6SupportEvidence(route Route) bool {
 	destination := route.Dst.Addr()
 	switch {
 	case !destination.Is6(),
-		destination.IsLoopback(),
-		destination.IsLinkLocalUnicast(),
-		destination.IsMulticast():
+		destination.IsLoopback():
 		return false
 	default:
 		return true

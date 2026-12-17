@@ -443,9 +443,11 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// connected yet, to get dynamic information such as the default ports.
 	// The client is only used by a provider when the user allows API access
 	// without the VPN tunnel, which is off by default.
+	// Note IPv6 is only used when the host has an IPv6 internet access, because
+	// the requests go through the host network and not through the tunnel.
 	restrictedNetClient := restrictednet.New(restrictednet.Settings{
 		DefaultInterface: defaultRoutes[0].NetInterface,
-		IPv6Supported:    new(ipv6Supported),
+		IPv6Supported:    new(ipv6SupportLevel == netlink.IPv6Internet),
 		Firewall:         firewallConf,
 		UpstreamResolvers: []dnsprovider.Provider{
 			dnsprovider.Cloudflare(), dnsprovider.Google(),
@@ -463,7 +465,8 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	boringPoll := boringpoll.New(httpClient, boringPollLogger, allSettings.BoringPoll)
 
 	vpnLogger := logger.New(log.SetComponent("vpn"))
-	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel, allSettings.Firewall.VPNInputPorts,
+	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel,
+		allSettings.IPv6.CheckAddresses, allSettings.Firewall.VPNInputPorts,
 		providers, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
 		ovpnConf, netLinker, firewallConf, routingConf, portForwardLooper, cmder, publicIPLooper,
 		dnsLooper, vpnLogger, httpClient, buildInfo, *allSettings.Version.Enabled)

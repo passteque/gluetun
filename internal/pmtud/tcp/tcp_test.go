@@ -27,12 +27,10 @@ func Test_runTest(t *testing.T) {
 	netlinker := netlink.New(noopLogger)
 	loopbackMTU, err := findLoopbackMTU(netlinker)
 	require.NoError(t, err, "finding loopback IPv4 MTU")
-	defaultMTU, err := findDefaultRouteMTU(netlinker)
-	require.NoError(t, err, "finding default route MTU")
 
 	ctx, cancel := context.WithCancel(t.Context())
 
-	familyToFD, stop, err := startRawSockets([]int{constants.AF_INET, constants.AF_INET6}, excludeMark)
+	familyToFD, stop, err := startRawSockets([]int{constants.AF_INET, constants.AF_INET6})
 	require.NoError(t, err)
 
 	tracker := newTracker(familyToFD)
@@ -41,13 +39,6 @@ func Test_runTest(t *testing.T) {
 		trackerCh <- tracker.listen(ctx)
 	}()
 
-	// Our local ethernet MTU could be 1500, and the server could advertise
-	// an MSS of 1400, but the real link to the server could have an MTU of 1300,
-	// so we need to adjust our test so it passes. We are not actually path MTU
-	// discovering here, just testing that we can receive the expected TCP packets
-	// for a given MTU.
-	const mtuSafetyBuffer = 200
-
 	t.Cleanup(func() {
 		stop()
 		cancel() // stop listening
@@ -55,6 +46,10 @@ func Test_runTest(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	// Only the loopback probe belongs here. The probes against public servers are
+	// in Test_runTest_remote (-tags=integration), because a single packet dropped
+	// by the Internet path makes them fail and that is no fault of the code under
+	// test.
 	testCases := map[string]struct {
 		timeout time.Duration
 		server  netip.AddrPort
@@ -65,29 +60,6 @@ func Test_runTest(t *testing.T) {
 			timeout: time.Hour,
 			server:  netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), localNonListenPort),
 			mtu:     loopbackMTU,
-			success: true,
-		},
-		"remote_not_listening": {
-			timeout: 50 * time.Millisecond,
-			server:  netip.AddrPortFrom(netip.AddrFrom4([4]byte{1, 1, 1, 1}), 12345),
-			mtu:     defaultMTU - mtuSafetyBuffer,
-		},
-		"1.1.1.1:443": {
-			timeout: 5 * time.Second,
-			server:  netip.AddrPortFrom(netip.AddrFrom4([4]byte{1, 1, 1, 1}), 443),
-			mtu:     defaultMTU - mtuSafetyBuffer,
-			success: true,
-		},
-		"1.1.1.1:80": {
-			timeout: 5 * time.Second,
-			server:  netip.AddrPortFrom(netip.AddrFrom4([4]byte{1, 1, 1, 1}), 80),
-			mtu:     defaultMTU - mtuSafetyBuffer,
-			success: true,
-		},
-		"8.8.8.8:443": {
-			timeout: 5 * time.Second,
-			server:  netip.AddrPortFrom(netip.AddrFrom4([4]byte{8, 8, 8, 8}), 443),
-			mtu:     defaultMTU - mtuSafetyBuffer,
 			success: true,
 		},
 	}

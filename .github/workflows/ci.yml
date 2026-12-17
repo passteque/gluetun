@@ -70,9 +70,9 @@ jobs:
 
       - name: Run integration tests in test container
         run: |
-          docker run --rm --cap-add=NET_ADMIN --entrypoint go test-container test -tags=integration \
+          docker run --rm --cap-add=NET_ADMIN --cap-add=NET_RAW --entrypoint go test-container test -tags=integration \
           ./internal/restrictednet ./internal/configuration/settings \
-          ./internal/provider/privateinternetaccess
+          ./internal/provider/privateinternetaccess ./internal/pmtud/tcp
 
       - name: Verify dev cross platform compatibility
         run: docker build --target xcompile .

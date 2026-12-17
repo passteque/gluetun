@@ -26,7 +26,7 @@ func Test_findHighestMSSDestination(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 
 	families := []int{constants.AF_INET, constants.AF_INET6}
-	familyToFD, stop, err := startRawSockets(families, excludeMark)
+	familyToFD, stop, err := startRawSockets(families)
 	require.NoError(t, err)
 
 	tracker := newTracker(familyToFD)

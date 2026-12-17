@@ -292,10 +292,21 @@ func unpackPayload(payload string) (port uint16, token string, expiration time.T
 }
 
 func packPayload(port uint16, token string, expiration time.Time) (payload string, err error) {
-	payloadData := piaPayload{
+	// PIA signs the exact payload bytes it returns from the signature API.
+	// Its timestamps always carry 9 fractional digits, whereas time.Time's
+	// JSON marshaler uses RFC3339Nano and drops trailing zeros, which changes
+	// the bytes and invalidates the signature. Format the expiration explicitly
+	// to keep the payload byte-identical, including for saved data written by
+	// older versions with dropped trailing zeros.
+	const expirationFormat = "2006-01-02T15:04:05.000000000Z07:00"
+	payloadData := struct {
+		Token      string `json:"token"`
+		Port       uint16 `json:"port"`
+		Expiration string `json:"expires_at"`
+	}{
 		Token:      token,
 		Port:       port,
-		Expiration: expiration,
+		Expiration: expiration.Format(expirationFormat),
 	}
 
 	b, err := json.Marshal(&payloadData)
