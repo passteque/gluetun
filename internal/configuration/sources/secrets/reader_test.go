@@ -15,14 +15,16 @@ func Test_Source_Get(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		makeSource func(t *testing.T, tempDir string) (source *Source)
+		makeSource func(t *testing.T) (source *Source)
 		key        string
 		value      string
 		isSet      bool
 	}{
 		"empty_key": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				return &Source{
 					rootDirectory: tempDir,
@@ -32,8 +34,10 @@ func Test_Source_Get(t *testing.T) {
 			},
 		},
 		"no_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				return &Source{
 					rootDirectory: tempDir,
@@ -44,8 +48,10 @@ func Test_Source_Get(t *testing.T) {
 			key: "test_file",
 		},
 		"empty_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				secretFilepath := filepath.Join(tempDir, "test_file")
 				const permission = fs.FileMode(0o600)
@@ -61,8 +67,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"default_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				secretFilepath := filepath.Join(tempDir, "test_file")
 				const permission = fs.FileMode(0o600)
@@ -79,8 +87,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"env_specified_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				secretFilepath := filepath.Join(tempDir, "test_file_custom")
 				const permission = fs.FileMode(0o600)
@@ -99,8 +109,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_unset": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				return &Source{
 					rootDirectory: tempDir,
@@ -111,8 +123,10 @@ func Test_Source_Get(t *testing.T) {
 			key: "amneziawg_persistent_keepalive_interval",
 		},
 		"amneziawg_persistent_keepalive_interval_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				secretFilepath := filepath.Join(tempDir, "amneziawg_persistent_keepalive_interval")
 				const permission = fs.FileMode(0o600)
@@ -129,8 +143,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_custom_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				secretFilepath := filepath.Join(tempDir, "custom_keepalive")
 				const permission = fs.FileMode(0o600)
@@ -149,8 +165,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_missing_config_field": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				const permission = fs.FileMode(0o600)
 				err := os.Mkdir(filepath.Join(tempDir, "amneziawg"), fs.FileMode(0o700))
@@ -172,8 +190,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_config_takes_precedence": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				const permission = fs.FileMode(0o600)
 				err := os.Mkdir(filepath.Join(tempDir, "amneziawg"), fs.FileMode(0o700))
@@ -195,8 +215,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_zero_config_value_takes_precedence": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				const permission = fs.FileMode(0o600)
 				err := os.Mkdir(filepath.Join(tempDir, "amneziawg"), fs.FileMode(0o700))
@@ -223,10 +245,9 @@ func Test_Source_Get(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			source := testCase.makeSource(t, t.TempDir())
+			source := testCase.makeSource(t)
 
 			value, isSet := source.Get(testCase.key)
-
 			assert.Equal(t, testCase.value, value)
 			assert.Equal(t, testCase.isSet, isSet)
 		})

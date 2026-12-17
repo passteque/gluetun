@@ -18,14 +18,16 @@ func Test_Source_Get(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		makeSource func(t *testing.T, tempDir string) (source *Source)
+		makeSource func(t *testing.T) (source *Source)
 		key        string
 		value      string
 		isSet      bool
 	}{
 		"empty_key": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				return &Source{
 					rootDirectory: tempDir,
@@ -35,8 +37,10 @@ func Test_Source_Get(t *testing.T) {
 			},
 		},
 		"no_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				return &Source{
 					rootDirectory: tempDir,
@@ -47,8 +51,10 @@ func Test_Source_Get(t *testing.T) {
 			key: "test_file",
 		},
 		"secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				err := os.WriteFile(filepath.Join(tempDir, "test_file"), []byte("A"), 0o600)
 				require.NoError(t, err)
@@ -63,8 +69,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"custom_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				customFilepath := filepath.Join(tempDir, "custom_file")
 				err := os.WriteFile(customFilepath, []byte("A"), 0o600)
@@ -82,8 +90,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_allowed_ips": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -102,8 +112,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -122,8 +134,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_random_trailers": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -142,8 +156,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_disable_cookies": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -162,8 +178,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_unset": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				return &Source{
 					rootDirectory: tempDir,
@@ -174,8 +192,10 @@ func Test_Source_Get(t *testing.T) {
 			key: "amneziawg_persistent_keepalive_interval",
 		},
 		"amneziawg_persistent_keepalive_interval_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				err := os.WriteFile(filepath.Join(tempDir, "amneziawg_persistent_keepalive_interval"),
 					[]byte("25s"), 0o600)
@@ -191,8 +211,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_custom_secret_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				customFilepath := filepath.Join(tempDir, "custom_keepalive")
 				err := os.WriteFile(customFilepath, []byte("25s"), 0o600)
@@ -210,8 +232,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_missing_config_field": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -233,8 +257,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_config_takes_precedence": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -256,8 +282,10 @@ func Test_Source_Get(t *testing.T) {
 			isSet: true,
 		},
 		"amneziawg_persistent_keepalive_interval_zero_config_value_takes_precedence": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
+
+				tempDir := t.TempDir()
 
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
@@ -284,7 +312,7 @@ func Test_Source_Get(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			source := testCase.makeSource(t, t.TempDir())
+			source := testCase.makeSource(t)
 
 			value, isSet := source.Get(testCase.key)
 
@@ -298,18 +326,19 @@ func Test_Source_Read(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		makeSource func(t *testing.T, tempDir string) (source *Source)
+		makeSource func(t *testing.T) (source *Source)
 		environ    []string
-		check      func(t *testing.T, configuration settings.Settings)
+		expected   settings.Settings
 	}{
 		"amneziawg_conf_file": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
 
+				tempDir := t.TempDir()
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
 				require.NoError(t, err)
-				config := `[Interface]
+				const config = `[Interface]
 PrivateKey = qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0=
 Address = 10.0.0.2/32
 Jc = 4
@@ -361,59 +390,69 @@ PersistentKeepalive = 25-35
 				"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL=0",
 				"AMNEZIAWG_ALLOWED_IPS=10.0.0.0/8",
 			},
-			check: func(t *testing.T, configuration settings.Settings) {
-				t.Helper()
-
-				amneziaWG := configuration.VPN.AmneziaWg
-				assert.Equal(t, "qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0=",
-					*amneziaWG.Wireguard.PrivateKey)
-				assert.Equal(t, "YJ680VN+dGrdsWNjSFqZ6vvwuiNhbq502ZL3G7Q3o3g=",
-					*amneziaWG.Wireguard.PreSharedKey)
-				assert.Equal(t, []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")},
-					amneziaWG.Wireguard.Addresses)
-				assert.Equal(t, []netip.Prefix{
-					netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0"),
-				}, amneziaWG.Wireguard.AllowedIPs)
-				assert.Equal(t, uint16(4), *amneziaWG.JunkPacketCount)
-				assert.Equal(t, uint16(20), *amneziaWG.JunkPacketMin)
-				assert.Equal(t, uint16(60), *amneziaWG.JunkPacketMax)
-				assert.Equal(t, [4]uint16{64, 65, 66, 67}, [4]uint16{
-					*amneziaWG.PaddingS1, *amneziaWG.PaddingS2, *amneziaWG.PaddingS3, *amneziaWG.PaddingS4,
-				})
-				assert.Equal(t, [4]string{"101-109", "201-209", "301-309", "401-409"}, [4]string{
-					*amneziaWG.HeaderH1, *amneziaWG.HeaderH2, *amneziaWG.HeaderH3, *amneziaWG.HeaderH4,
-				})
-				assert.Equal(t, [5]string{"<b 0x1234>", "<r 8>", "<rd 8>", "<rc 8>", "<t>"}, [5]string{
-					*amneziaWG.InitPacketI1, *amneziaWG.InitPacketI2, *amneziaWG.InitPacketI3,
-					*amneziaWG.InitPacketI4, *amneziaWG.InitPacketI5,
-				})
-				assert.Equal(t, "B3FQ5cFvE6sJm5xqs0C0PzWm5sQ8mGvQe4U5cUv0M=",
-					*amneziaWG.HeaderProtectionKey)
-				assert.Equal(t, [2]uint32{64, 128}, *amneziaWG.ContentPaddingAddition)
-				assert.Equal(t, [2]uint32{110, 126}, *amneziaWG.RekeyAfterTime)
-				assert.Equal(t, [2]uint32{5, 5}, *amneziaWG.RekeyTimeout)
-				assert.Equal(t, [2]uint32{170, 182}, *amneziaWG.RejectAfterTime)
-				assert.Equal(t, [2]uint32{12, 17}, *amneziaWG.KeepaliveTimeout)
-				assert.Equal(t, [2]uint32{3, 3}, *amneziaWG.MaxHandshakeAttempts)
-				assert.Equal(t, [2]uint32{25, 35}, *amneziaWG.PersistentKeepaliveInterval)
-				assert.Zero(t, *amneziaWG.Wireguard.PersistentKeepaliveInterval)
-				assert.True(t, *amneziaWG.RandomTrailers)
-				assert.True(t, *amneziaWG.DisableCookies)
-
-				selection := configuration.VPN.Provider.ServerSelection.Wireguard
-				assert.Equal(t, "yGh7mT0FQpV3sJm5xqs0C0PzWm5sQ8mGvQe4U5cUv0M=", selection.PublicKey)
-				assert.Equal(t, netip.MustParseAddr("198.51.100.2"), selection.EndpointIP)
-				assert.Equal(t, uint16(51820), *selection.EndpointPort)
+			expected: settings.Settings{
+				VPN: settings.VPN{
+					Type: "amneziawg",
+					Provider: settings.Provider{
+						Name: "custom",
+						ServerSelection: settings.ServerSelection{
+							VPN: "amneziawg",
+							Wireguard: settings.WireguardSelection{
+								PublicKey:    "yGh7mT0FQpV3sJm5xqs0C0PzWm5sQ8mGvQe4U5cUv0M=",
+								EndpointIP:   netip.MustParseAddr("198.51.100.2"),
+								EndpointPort: new(uint16(51820)),
+							},
+						},
+					},
+					AmneziaWg: settings.AmneziaWg{
+						Wireguard: settings.Wireguard{
+							PrivateKey:   new("qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0="),
+							PreSharedKey: new("YJ680VN+dGrdsWNjSFqZ6vvwuiNhbq502ZL3G7Q3o3g="),
+							Addresses:    []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")},
+							AllowedIPs: []netip.Prefix{
+								netip.MustParsePrefix("0.0.0.0/0"),
+								netip.MustParsePrefix("::/0"),
+							},
+						},
+						JunkPacketCount:             new(uint16(4)),
+						JunkPacketMin:               new(uint16(20)),
+						JunkPacketMax:               new(uint16(60)),
+						PaddingS1:                   new(uint16(64)),
+						PaddingS2:                   new(uint16(65)),
+						PaddingS3:                   new(uint16(66)),
+						PaddingS4:                   new(uint16(67)),
+						HeaderH1:                    new("101-109"),
+						HeaderH2:                    new("201-209"),
+						HeaderH3:                    new("301-309"),
+						HeaderH4:                    new("401-409"),
+						InitPacketI1:                new("<b 0x1234>"),
+						InitPacketI2:                new("<r 8>"),
+						InitPacketI3:                new("<rd 8>"),
+						InitPacketI4:                new("<rc 8>"),
+						InitPacketI5:                new("<t>"),
+						HeaderProtectionKey:         new("B3FQ5cFvE6sJm5xqs0C0PzWm5sQ8mGvQe4U5cUv0M="),
+						ContentPaddingAddition:      new([2]uint32{64, 128}),
+						RekeyAfterTime:              new([2]uint32{110, 126}),
+						RekeyTimeout:                new([2]uint32{5, 5}),
+						RejectAfterTime:             new([2]uint32{170, 182}),
+						KeepaliveTimeout:            new([2]uint32{12, 17}),
+						MaxHandshakeAttempts:        new([2]uint32{3, 3}),
+						PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+						RandomTrailers:              new(true),
+						DisableCookies:              new(true),
+					},
+				},
 			},
 		},
 		"amneziawg_conf_file_flags_off": {
-			makeSource: func(t *testing.T, tempDir string) (source *Source) {
+			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
 
+				tempDir := t.TempDir()
 				amneziawgDirectory := filepath.Join(tempDir, "amneziawg")
 				err := os.Mkdir(amneziawgDirectory, 0o700)
 				require.NoError(t, err)
-				config := `[Interface]
+				const config = `[Interface]
 RandomTrailers = off
 DisableCookies = off
 `
@@ -429,12 +468,20 @@ DisableCookies = off
 				"VPN_TYPE=amneziawg",
 				"VPN_SERVICE_PROVIDER=custom",
 			},
-			check: func(t *testing.T, configuration settings.Settings) {
-				t.Helper()
-
-				amneziaWG := configuration.VPN.AmneziaWg
-				assert.False(t, *amneziaWG.RandomTrailers)
-				assert.False(t, *amneziaWG.DisableCookies)
+			expected: settings.Settings{
+				VPN: settings.VPN{
+					Type: "amneziawg",
+					Provider: settings.Provider{
+						Name: "custom",
+						ServerSelection: settings.ServerSelection{
+							VPN: "amneziawg",
+						},
+					},
+					AmneziaWg: settings.AmneziaWg{
+						RandomTrailers: new(false),
+						DisableCookies: new(false),
+					},
+				},
 			},
 		},
 	}
@@ -443,18 +490,18 @@ DisableCookies = off
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			source := testCase.makeSource(t, t.TempDir())
+			source := testCase.makeSource(t)
 			settingsReader := reader.New(reader.Settings{Sources: []reader.Source{
 				source,
 				env.New(env.Settings{Environ: testCase.environ}),
 			}})
+			warner := settings.Warner(nil)
 			configuration := settings.Settings{}
 
-			err := configuration.Read(settingsReader, nil)
+			err := configuration.Read(settingsReader, warner)
 			require.NoError(t, err)
-			configuration.SetDefaults()
 
-			testCase.check(t, configuration)
+			assert.Equal(t, testCase.expected, configuration)
 		})
 	}
 }

@@ -2,11 +2,11 @@ package settings
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/stretchr/testify/assert"
@@ -232,64 +232,59 @@ func Test_AmneziaWg_overrideWith(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		json          string
-		expectedRange [2]uint32
+		amneziaWg AmneziaWg
+		other     AmneziaWg
+		expected  AmneziaWg
 	}{
-		"legacy_duration": {
-			json:          `{"wireguard":{"persistent_keep_alive_interval":25000000000}}`,
-			expectedRange: [2]uint32{25, 25},
-		},
-		"keepalive_range": {
-			json:          `{"persistent_keep_alive_interval":[25,35]}`,
-			expectedRange: [2]uint32{25, 35},
-		},
-		"range_takes_precedence": {
-			json: `{"wireguard":{"persistent_keep_alive_interval":10000000000},` +
-				`"persistent_keep_alive_interval":[25,35]}`,
-			expectedRange: [2]uint32{25, 35},
-		},
-	}
-
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			other := AmneziaWg{}
-			err := json.Unmarshal([]byte(testCase.json), &other)
-			require.NoError(t, err)
-			amneziaWg := AmneziaWg{
+		"nothing_to_override": {
+			amneziaWg: AmneziaWg{
 				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
 				PersistentKeepaliveInterval: new([2]uint32{}),
-			}
-			amneziaWg.overrideWith(other)
-
-			assert.Equal(t, testCase.expectedRange, *amneziaWg.PersistentKeepaliveInterval)
-			assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
-		})
-	}
-}
-
-func Test_AmneziaWg_setDefaults(t *testing.T) {
-	t.Parallel()
-
-	testCases := map[string]struct {
-		amneziaWg     AmneziaWg
-		keepalive     [2]uint32
-		rekeyAfter    [2]uint32
-		randomTrailrs bool
-	}{
-		"library_defaults": {
-			amneziaWg:     AmneziaWg{},
-			keepalive:     [2]uint32{},
-			rekeyAfter:    [2]uint32{120, 120},
-			randomTrailrs: false,
+			},
+			expected: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{}),
+			},
 		},
-		"legacy_persistent_keepalive": {
+		"legacy_duration": {
 			amneziaWg: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{}),
+			},
+			other: AmneziaWg{
 				Wireguard: Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
 			},
-			keepalive:  [2]uint32{25, 25},
-			rekeyAfter: [2]uint32{120, 120},
+			expected: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{25, 25}),
+			},
+		},
+		"keepalive_range": {
+			amneziaWg: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{}),
+			},
+			other: AmneziaWg{
+				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+			},
+			expected: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+			},
+		},
+		"range_takes_precedence": {
+			amneziaWg: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{}),
+			},
+			other: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(10 * time.Second)},
+				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+			},
+			expected: AmneziaWg{
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+			},
 		},
 	}
 
@@ -298,14 +293,84 @@ func Test_AmneziaWg_setDefaults(t *testing.T) {
 			t.Parallel()
 
 			amneziaWg := testCase.amneziaWg
-			amneziaWg.setDefaults("custom")
+			amneziaWg.overrideWith(testCase.other)
 
-			assert.Equal(t, testCase.keepalive, *amneziaWg.PersistentKeepaliveInterval)
-			assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
-			assert.Equal(t, testCase.rekeyAfter, *amneziaWg.RekeyAfterTime)
-			assert.False(t, *amneziaWg.RandomTrailers)
-			assert.False(t, *amneziaWg.DisableCookies)
+			assert.Equal(t, testCase.expected, amneziaWg)
 		})
+	}
+}
+
+func Test_AmneziaWg_setDefaults(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		amneziaWg AmneziaWg
+		expected  AmneziaWg
+	}{
+		"library_defaults": {
+			amneziaWg: AmneziaWg{},
+			expected:  expectedDefaults(new([2]uint32{})),
+		},
+		"legacy_persistent_keepalive": {
+			amneziaWg: AmneziaWg{
+				Wireguard: Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
+			},
+			expected: expectedDefaults(new([2]uint32{25, 25})),
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			amneziaWg := testCase.amneziaWg
+			amneziaWg.setDefaults(providers.Custom)
+
+			assert.Equal(t, testCase.expected, amneziaWg)
+		})
+	}
+}
+
+// expectedDefaults returns the AmneziaWg settings obtained from an empty
+// configuration and the provided persistent keepalive interval range.
+func expectedDefaults(persistentKeepaliveInterval *[2]uint32) AmneziaWg {
+	return AmneziaWg{
+		Wireguard: Wireguard{
+			PrivateKey:                  new(""),
+			PreSharedKey:                new(""),
+			AllowedIPs:                  []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
+			Interface:                   "wg0",
+			PersistentKeepaliveInterval: new(time.Duration(0)),
+			MTU:                         new(uint32(0)),
+			Implementation:              "userspace",
+			GSO:                         new(true),
+		},
+		JunkPacketCount:             new(uint16(0)),
+		JunkPacketMin:               new(uint16(0)),
+		JunkPacketMax:               new(uint16(0)),
+		PaddingS1:                   new(uint16(0)),
+		PaddingS2:                   new(uint16(0)),
+		PaddingS3:                   new(uint16(0)),
+		PaddingS4:                   new(uint16(0)),
+		HeaderH1:                    new(""),
+		HeaderH2:                    new(""),
+		HeaderH3:                    new(""),
+		HeaderH4:                    new(""),
+		InitPacketI1:                new(""),
+		InitPacketI2:                new(""),
+		InitPacketI3:                new(""),
+		InitPacketI4:                new(""),
+		InitPacketI5:                new(""),
+		HeaderProtectionKey:         new(""),
+		ContentPaddingAddition:      new([2]uint32{}),
+		RekeyAfterTime:              new([2]uint32{120, 120}),
+		RekeyTimeout:                new([2]uint32{5, 5}),
+		RejectAfterTime:             new([2]uint32{180, 180}),
+		KeepaliveTimeout:            new([2]uint32{10, 10}),
+		MaxHandshakeAttempts:        new([2]uint32{18, 18}),
+		PersistentKeepaliveInterval: persistentKeepaliveInterval,
+		RandomTrailers:              new(false),
+		DisableCookies:              new(false),
 	}
 }
 
@@ -315,22 +380,24 @@ func Test_AmneziaWg_normalizePersistentKeepalive(t *testing.T) {
 	testCases := map[string]struct {
 		interval       *[2]uint32
 		legacyInterval *time.Duration
-		updated        *[2]uint32
+		expected       AmneziaWg
 		panicsMessage  string
 	}{
-		"nothing_set": {},
+		"nothing_set": {
+			expected: expectedNormalized(nil),
+		},
 		"range": {
 			interval: new([2]uint32{25, 35}),
-			updated:  new([2]uint32{25, 35}),
+			expected: expectedNormalized(new([2]uint32{25, 35})),
 		},
 		"range_over_legacy": {
 			interval:       new([2]uint32{25, 35}),
 			legacyInterval: new(10 * time.Second),
-			updated:        new([2]uint32{25, 35}),
+			expected:       expectedNormalized(new([2]uint32{25, 35})),
 		},
 		"legacy_duration": {
 			legacyInterval: new(25 * time.Second),
-			updated:        new([2]uint32{25, 25}),
+			expected:       expectedNormalized(new([2]uint32{25, 25})),
 		},
 		"legacy_negative_duration": {
 			legacyInterval: new(-time.Second),
@@ -359,9 +426,18 @@ func Test_AmneziaWg_normalizePersistentKeepalive(t *testing.T) {
 			}
 
 			normalize()
-			assert.Equal(t, testCase.updated, amneziaWg.PersistentKeepaliveInterval)
-			assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
+			assert.Equal(t, testCase.expected, amneziaWg)
 		})
+	}
+}
+
+// expectedNormalized returns the AmneziaWg settings of a configuration only
+// holding a Wireguard persistent keepalive interval, once normalized into the
+// provided range.
+func expectedNormalized(persistentKeepaliveInterval *[2]uint32) AmneziaWg {
+	return AmneziaWg{
+		Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+		PersistentKeepaliveInterval: persistentKeepaliveInterval,
 	}
 }
 
@@ -373,14 +449,18 @@ func Test_readAmneziaWGBool(t *testing.T) {
 		value      *bool
 		errMessage string
 	}{
-		"unset":         {},
-		"zero":          {input: "0", value: new(false)},
-		"one":           {input: "1", value: new(true)},
-		"on":            {input: "on", value: new(true)},
-		"off":           {input: "off", value: new(false)},
-		"true":          {input: "true", value: new(true)},
-		"false":         {input: "false", value: new(false)},
-		"invalid_value": {input: "not_a_boolean", errMessage: "AMNEZIAWG_RANDOM_TRAILERS"},
+		"unset": {},
+		"zero":  {input: "0", value: new(false)},
+		"one":   {input: "1", value: new(true)},
+		"on":    {input: "on", value: new(true)},
+		"off":   {input: "off", value: new(false)},
+		"true":  {input: "true", value: new(true)},
+		"false": {input: "false", value: new(false)},
+		"invalid_value": {
+			input:      "not_a_boolean",
+			value:      new(false),
+			errMessage: "AMNEZIAWG_RANDOM_TRAILERS",
+		},
 	}
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
@@ -393,11 +473,12 @@ func Test_readAmneziaWGBool(t *testing.T) {
 				})},
 			})
 			value, err := readAmneziaWGBool(settingsReader, key)
+
 			if testCase.errMessage != "" {
 				assert.ErrorContains(t, err, testCase.errMessage)
-				return
+			} else {
+				assert.NoError(t, err)
 			}
-			require.NoError(t, err)
 			assert.Equal(t, testCase.value, value)
 		})
 	}

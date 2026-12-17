@@ -131,8 +131,8 @@ func Test_Settings_Read(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		environ []string
-		check   func(t *testing.T, settings Settings)
+		environ  []string
+		expected Settings
 	}{
 		"amneziawg_configuration_fields": {
 			environ: []string{
@@ -142,18 +142,26 @@ func Test_Settings_Read(t *testing.T) {
 				"AMNEZIAWG_RANDOM_TRAILERS=on",
 				"AMNEZIAWG_DISABLE_COOKIES=on",
 			},
-			check: func(t *testing.T, settings Settings) {
-				t.Helper()
-
-				amneziaWg := settings.VPN.AmneziaWg
-				assert.Equal(t, []netip.Prefix{
-					netip.MustParsePrefix("0.0.0.0/0"),
-					netip.MustParsePrefix("::/0"),
-				}, amneziaWg.Wireguard.AllowedIPs)
-				assert.Equal(t, [2]uint32{25, 35}, *amneziaWg.PersistentKeepaliveInterval)
-				assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
-				assert.True(t, *amneziaWg.RandomTrailers)
-				assert.True(t, *amneziaWg.DisableCookies)
+			expected: Settings{
+				VPN: VPN{
+					Type: constvpn.AmneziaWg,
+					Provider: Provider{
+						ServerSelection: ServerSelection{
+							VPN: constvpn.AmneziaWg,
+						},
+					},
+					AmneziaWg: AmneziaWg{
+						Wireguard: Wireguard{
+							AllowedIPs: []netip.Prefix{
+								netip.MustParsePrefix("0.0.0.0/0"),
+								netip.MustParsePrefix("::/0"),
+							},
+						},
+						PersistentKeepaliveInterval: new([2]uint32{25, 35}),
+						RandomTrailers:              new(true),
+						DisableCookies:              new(true),
+					},
+				},
 			},
 		},
 		"amneziawg_legacy_duration_persistent_keepalive": {
@@ -161,12 +169,18 @@ func Test_Settings_Read(t *testing.T) {
 				"VPN_TYPE=" + constvpn.AmneziaWg,
 				"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL=25s",
 			},
-			check: func(t *testing.T, settings Settings) {
-				t.Helper()
-
-				amneziaWg := settings.VPN.AmneziaWg
-				assert.Equal(t, [2]uint32{25, 25}, *amneziaWg.PersistentKeepaliveInterval)
-				assert.Zero(t, *amneziaWg.Wireguard.PersistentKeepaliveInterval)
+			expected: Settings{
+				VPN: VPN{
+					Type: constvpn.AmneziaWg,
+					Provider: Provider{
+						ServerSelection: ServerSelection{
+							VPN: constvpn.AmneziaWg,
+						},
+					},
+					AmneziaWg: AmneziaWg{
+						PersistentKeepaliveInterval: new([2]uint32{25, 25}),
+					},
+				},
 			},
 		},
 		"wireguard_duration_persistent_keepalive": {
@@ -174,10 +188,18 @@ func Test_Settings_Read(t *testing.T) {
 				"VPN_TYPE=" + constvpn.Wireguard,
 				"WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL=25s",
 			},
-			check: func(t *testing.T, settings Settings) {
-				t.Helper()
-
-				assert.Equal(t, 25*time.Second, *settings.VPN.Wireguard.PersistentKeepaliveInterval)
+			expected: Settings{
+				VPN: VPN{
+					Type: constvpn.Wireguard,
+					Provider: Provider{
+						ServerSelection: ServerSelection{
+							VPN: constvpn.Wireguard,
+						},
+					},
+					Wireguard: Wireguard{
+						PersistentKeepaliveInterval: new(25 * time.Second),
+					},
+				},
 			},
 		},
 	}
@@ -195,9 +217,8 @@ func Test_Settings_Read(t *testing.T) {
 
 			err := settings.Read(settingsReader, warner)
 			require.NoError(t, err)
-			settings.SetDefaults()
 
-			testCase.check(t, settings)
+			assert.Equal(t, testCase.expected, settings)
 		})
 	}
 }

@@ -7,7 +7,6 @@ import (
 
 	"github.com/qdm12/gluetun/internal/wireguard"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func Test_Settings_uapiConfig(t *testing.T) {
@@ -16,8 +15,9 @@ func Test_Settings_uapiConfig(t *testing.T) {
 	const defaults = "jc=0\njmin=0\njmax=0\ns1=0\ns2=0\ns3=0\ns4=0"
 
 	testCases := map[string]struct {
-		settings Settings
-		config   string
+		settings   Settings
+		config     string
+		errMessage string
 	}{
 		"defaults": {
 			settings: Settings{},
@@ -86,7 +86,11 @@ func Test_Settings_uapiConfig(t *testing.T) {
 
 			config, err := testCase.settings.uapiConfig()
 
-			require.NoError(t, err)
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
+			}
 			assert.Equal(t, testCase.config, config)
 		})
 	}
@@ -96,9 +100,9 @@ func Test_Settings_peerUAPIConfig(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		settings Settings
-		config   string
-		errMsg   string
+		settings   Settings
+		config     string
+		errMessage string
 	}{
 		"disabled": {},
 		"range": {
@@ -116,7 +120,7 @@ func Test_Settings_peerUAPIConfig(t *testing.T) {
 				Wireguard:                   wireguard.Settings{PublicKey: "invalid"},
 				PersistentKeepaliveInterval: [2]uint32{25, 35},
 			},
-			errMsg: "parsing public key",
+			errMessage: "parsing public key",
 		},
 	}
 
@@ -126,11 +130,11 @@ func Test_Settings_peerUAPIConfig(t *testing.T) {
 
 			config, err := testCase.settings.peerUAPIConfig()
 
-			if testCase.errMsg != "" {
-				assert.ErrorContains(t, err, testCase.errMsg)
-				return
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
 			}
-			require.NoError(t, err)
 			assert.Equal(t, testCase.config, config)
 		})
 	}
@@ -179,9 +183,9 @@ func Test_headerProtectionKeyToHex(t *testing.T) {
 
 			if testCase.errMessage != "" {
 				assert.ErrorContains(t, err, testCase.errMessage)
-				return
+			} else {
+				assert.NoError(t, err)
 			}
-			require.NoError(t, err)
 			assert.Equal(t, testCase.hexadecimalKey, hexadecimalKey)
 		})
 	}
