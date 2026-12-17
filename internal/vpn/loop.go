@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -50,12 +51,16 @@ type Loop struct {
 	running     chan<- models.LoopStatus
 	userTrigger bool
 	healthDone  <-chan struct{}
-	// Internal constant values
-	backoffTime time.Duration
+	// Backoff configuration and state
+	backoffMu          sync.Mutex
+	backoffTime        time.Duration
+	initialBackoffTime time.Duration
+	maxBackoffTime     time.Duration
 }
 
 const (
-	defaultBackoffTime = 15 * time.Second
+	defaultBackoffTime    = 15 * time.Second
+	defaultMaxBackoffTime = 5 * time.Minute
 )
 
 func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel,
@@ -80,6 +85,15 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 	// we call <-l.healthDone it does not block
 	healthDone := make(chan struct{})
 	close(healthDone)
+
+	initialBackoffTime := defaultBackoffTime
+	if healthSettings.RestartDelayInitial != nil {
+		initialBackoffTime = *healthSettings.RestartDelayInitial
+	}
+	maxBackoffTime := defaultMaxBackoffTime
+	if healthSettings.RestartDelayMax != nil {
+		maxBackoffTime = *healthSettings.RestartDelayMax
+	}
 
 	return &Loop{
 		statusManager:      statusManager,
@@ -112,6 +126,26 @@ func NewLoop(vpnSettings settings.VPN, ipv6SupportLevel netlink.IPv6SupportLevel
 		stopped:            stopped,
 		userTrigger:        true,
 		healthDone:         healthDone,
-		backoffTime:        defaultBackoffTime,
+		backoffTime:        initialBackoffTime,
+		initialBackoffTime: initialBackoffTime,
+		maxBackoffTime:     maxBackoffTime,
 	}
+}
+
+func (l *Loop) resetBackoff() {
+	l.backoffMu.Lock()
+	defer l.backoffMu.Unlock()
+	l.backoffTime = l.initialBackoffTime
+}
+
+func (l *Loop) getAndAdvanceBackoff() (backoff time.Duration) {
+	l.backoffMu.Lock()
+	defer l.backoffMu.Unlock()
+	backoff = l.backoffTime
+	nextBackoff := l.backoffTime * 2
+	if nextBackoff > l.maxBackoffTime {
+		nextBackoff = l.maxBackoffTime
+	}
+	l.backoffTime = nextBackoff
+	return backoff
 }
