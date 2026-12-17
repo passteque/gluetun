@@ -2,8 +2,10 @@ package settings
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/qdm12/gosettings"
 	"github.com/qdm12/gosettings/reader"
@@ -64,9 +66,10 @@ type AmneziaWg struct {
 	// from which a random value is picked.
 	MaxHandshakeAttempts *[2]uint32 `json:"max_handshake_attempts"`
 	// PersistentKeepaliveInterval is the range, in seconds, from which the
-	// interval between persistent keepalive packets is selected. It replaces
-	// the WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL duration, which is not read
-	// for AmneziaWG.
+	// interval between persistent keepalive packets is selected. It is read
+	// from the `25` and `25-35` formats, plus the `25s` duration format of
+	// WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL, which this setting replaces for
+	// AmneziaWG. TODO v4: drop the duration format.
 	PersistentKeepaliveInterval *[2]uint32 `json:"persistent_keep_alive_interval"`
 	// RandomTrailers controls whether random trailers are added to packets.
 	RandomTrailers *bool `json:"random_trailers"`
@@ -114,19 +117,24 @@ func (a *AmneziaWg) read(r *reader.Reader) (err error) {
 	}
 
 	rangeFields := map[string]**[2]uint32{
-		"AMNEZIAWG_CONTENT_PADDING_ADDITION":      &a.ContentPaddingAddition,
-		"AMNEZIAWG_REKEY_AFTER_TIME":              &a.RekeyAfterTime,
-		"AMNEZIAWG_REKEY_TIMEOUT":                 &a.RekeyTimeout,
-		"AMNEZIAWG_REJECT_AFTER_TIME":             &a.RejectAfterTime,
-		"AMNEZIAWG_KEEPALIVE_TIMEOUT":             &a.KeepaliveTimeout,
-		"AMNEZIAWG_MAX_HANDSHAKE_ATTEMPTS":        &a.MaxHandshakeAttempts,
-		"AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL": &a.PersistentKeepaliveInterval,
+		"AMNEZIAWG_CONTENT_PADDING_ADDITION": &a.ContentPaddingAddition,
+		"AMNEZIAWG_REKEY_AFTER_TIME":         &a.RekeyAfterTime,
+		"AMNEZIAWG_REKEY_TIMEOUT":            &a.RekeyTimeout,
+		"AMNEZIAWG_REJECT_AFTER_TIME":        &a.RejectAfterTime,
+		"AMNEZIAWG_KEEPALIVE_TIMEOUT":        &a.KeepaliveTimeout,
+		"AMNEZIAWG_MAX_HANDSHAKE_ATTEMPTS":   &a.MaxHandshakeAttempts,
 	}
 	for key, dst := range rangeFields {
 		*dst, err = parseUint32Range(r.Get(key, opt))
 		if err != nil {
 			return fmt.Errorf("%s: %w", key, err)
 		}
+	}
+
+	a.PersistentKeepaliveInterval, err = parsePersistentKeepaliveRange(
+		r.Get("AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL", opt))
+	if err != nil {
+		return fmt.Errorf("AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL: %w", err)
 	}
 
 	a.RandomTrailers, err = readAmneziaWGBool(r, "AMNEZIAWG_RANDOM_TRAILERS")
@@ -435,6 +443,40 @@ func parseUint32Range(value *string) (rangeValue *[2]uint32, err error) {
 	rangeValue[1] = uint32(maximum)
 
 	return rangeValue, nil
+}
+
+// parsePersistentKeepaliveRange parses the persistent keepalive interval of an
+// AmneziaWG configuration, in the same formats as the other range parameters
+// (`25` and `25-35`, in seconds), plus the `25s` duration format accepted by
+// the Wireguard setting it replaces. It returns nil for a nil value.
+func parsePersistentKeepaliveRange(value *string) (rangeValue *[2]uint32, err error) {
+	if value == nil {
+		return nil, nil //nolint:nilnil // a nil value means the setting is not set
+	}
+
+	duration, err := time.ParseDuration(*value)
+	if err != nil {
+		// Not a duration, it can still be a `number` or `min-max` range of seconds.
+		return parseUint32Range(value)
+	}
+	return persistentKeepaliveDurationToRange(duration)
+}
+
+// persistentKeepaliveDurationToRange converts a duration into a fixed range of
+// seconds, the format used by the AmneziaWG library.
+func persistentKeepaliveDurationToRange(duration time.Duration) (rangeValue *[2]uint32, err error) {
+	if duration < 0 {
+		return nil, fmt.Errorf("duration %s is negative", duration)
+	}
+	if duration%time.Second != 0 {
+		return nil, fmt.Errorf("duration %s must be a whole number of seconds", duration)
+	}
+	seconds := duration / time.Second
+	if seconds > math.MaxUint32 {
+		return nil, fmt.Errorf("duration %s exceeds %d seconds", duration, uint64(math.MaxUint32))
+	}
+
+	return new([2]uint32{uint32(seconds), uint32(seconds)}), nil
 }
 
 func readAmneziaWGBool(r *reader.Reader, key string) (value *bool, err error) {

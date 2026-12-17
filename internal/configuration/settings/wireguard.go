@@ -282,7 +282,8 @@ func (w *Wireguard) read(r *reader.Reader, amneziaWG bool) (err error) {
 
 	if !amneziaWG {
 		// AmneziaWG has its own AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL setting,
-		// a range of seconds, read by the AmneziaWG settings instead.
+		// read by the AmneziaWG settings instead, which accepts a range of seconds
+		// and, for backward compatibility, the duration format used here.
 		w.PersistentKeepaliveInterval, err = r.DurationPtr(prefix + "_PERSISTENT_KEEPALIVE_INTERVAL")
 		if err != nil {
 			return err

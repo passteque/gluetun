@@ -173,6 +173,67 @@ func Test_parseUint32Range(t *testing.T) {
 	}
 }
 
+func Test_parsePersistentKeepaliveRange(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		value      *string
+		rangeValue *[2]uint32
+		errMessage string
+	}{
+		"nil": {
+			value: nil,
+		},
+		"single_number": {
+			value:      new("25"),
+			rangeValue: new([2]uint32{25, 25}),
+		},
+		"range": {
+			value:      new("25-35"),
+			rangeValue: new([2]uint32{25, 35}),
+		},
+		"duration": {
+			value:      new("25s"),
+			rangeValue: new([2]uint32{25, 25}),
+		},
+		"duration_compound": {
+			value:      new("1m30s"),
+			rangeValue: new([2]uint32{90, 90}),
+		},
+		"duration_fraction_of_second": {
+			value:      new("2500ms"),
+			errMessage: "must be a whole number of seconds",
+		},
+		"duration_negative": {
+			value:      new("-5s"),
+			errMessage: "duration -5s is negative",
+		},
+		"duration_out_of_range": {
+			value:      new("4294967296s"),
+			errMessage: "exceeds 4294967295 seconds",
+		},
+		"not_a_number": {
+			value:      new("abc"),
+			errMessage: `minimum "abc" is not a valid 32 bits unsigned integer`,
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			rangeValue, err := parsePersistentKeepaliveRange(testCase.value)
+
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, testCase.rangeValue, rangeValue)
+		})
+	}
+}
+
 func Test_AmneziaWg_overrideWith(t *testing.T) {
 	t.Parallel()
 
