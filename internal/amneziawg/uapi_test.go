@@ -51,20 +51,23 @@ func Test_Settings_uapiConfig_device(t *testing.T) {
 	}
 	deviceConfig, err := configuration.uapiConfig()
 	require.NoError(t, err)
-	require.NoError(t, engine.IpcSet(deviceConfig))
-	require.NoError(t, engine.IpcSet("replace_peers=true\n"+
-		"public_key=a0c3527ffcc9d29b75722cbea88464f119727ecf5a71cc2e44b9ca77ce589754\n"+
-		"endpoint=198.51.100.2:51820\nreplace_allowed_ips=true\nallowed_ip=0.0.0.0/0\nallowed_ip=::/0\n"))
+
+	err = engine.IpcSet(deviceConfig)
+	require.NoError(t, err)
+
 	peerConfig, err := configuration.peerUAPIConfig()
 	require.NoError(t, err)
-	require.NoError(t, engine.IpcSet(peerConfig))
+
+	err = engine.IpcSet(peerConfig)
+	require.NoError(t, err)
+
 	actual, err := engine.IpcGet()
 	require.NoError(t, err)
-	for line := range strings.SplitSeq(deviceConfig, "\n") {
+
+	appliedConfig := deviceConfig + "\n" + peerConfig
+	actualLines := strings.Split(actual, "\n")
+	for line := range strings.SplitSeq(appliedConfig, "\n") {
 		line = strings.ReplaceAll(line, "=true", "=1")
-		assert.Contains(t, actual, line+"\n")
+		assert.Contains(t, actualLines, line)
 	}
-	assert.Contains(t, actual, "persistent_keepalive_interval=25-35\n")
-	assert.Contains(t, actual, "endpoint=198.51.100.2:51820\n")
-	assert.Contains(t, actual, "allowed_ip=0.0.0.0/0\n")
 }

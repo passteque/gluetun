@@ -2,11 +2,13 @@ package amneziawg
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"net/netip"
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/wireguard"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_Settings_uapiConfig(t *testing.T) {
@@ -143,13 +145,9 @@ func Test_Settings_peerUAPIConfig(t *testing.T) {
 func Test_headerProtectionKeyToHex(t *testing.T) {
 	t.Parallel()
 
-	keyBytes := []byte{
-		0xa8, 0xe6, 0x7c, 0xbc, 0xdd, 0xa6, 0x2b, 0x8a,
-		0x4b, 0xef, 0x04, 0x75, 0xb5, 0x8e, 0xae, 0x23,
-		0x7a, 0x0f, 0xe5, 0xa4, 0xbd, 0x74, 0x5d, 0x20,
-		0x1f, 0xc8, 0xca, 0xda, 0x53, 0x38, 0x9c, 0x1d,
-	}
 	const hexadecimalKey = "a8e67cbcdda62b8a4bef0475b58eae237a0fe5a4bd745d201fc8cada53389c1d"
+	keyBytes, err := hex.DecodeString(hexadecimalKey)
+	require.NoError(t, err)
 
 	testCases := map[string]struct {
 		key            string

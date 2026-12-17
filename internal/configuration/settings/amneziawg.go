@@ -206,8 +206,8 @@ func (a *AmneziaWg) overrideWith(other AmneziaWg) {
 	a.RejectAfterTime = gosettings.OverrideWithPointer(a.RejectAfterTime, other.RejectAfterTime)
 	a.KeepaliveTimeout = gosettings.OverrideWithPointer(a.KeepaliveTimeout, other.KeepaliveTimeout)
 	a.MaxHandshakeAttempts = gosettings.OverrideWithPointer(a.MaxHandshakeAttempts, other.MaxHandshakeAttempts)
-	a.normalizePersistentKeepalive(other.PersistentKeepaliveInterval,
-		other.Wireguard.PersistentKeepaliveInterval)
+	a.PersistentKeepaliveInterval = gosettings.OverrideWithPointer(a.PersistentKeepaliveInterval,
+		persistentKeepaliveRange(other.PersistentKeepaliveInterval, other.Wireguard.PersistentKeepaliveInterval))
 	a.RandomTrailers = gosettings.OverrideWithPointer(a.RandomTrailers, other.RandomTrailers)
 	a.DisableCookies = gosettings.OverrideWithPointer(a.DisableCookies, other.DisableCookies)
 }
@@ -252,26 +252,34 @@ func (a *AmneziaWg) setDefaults(vpnProvider string) {
 
 	const defaultMaxHandshakeAttempts = 18
 	a.MaxHandshakeAttempts = gosettings.DefaultPointer(a.MaxHandshakeAttempts, uint32Range(defaultMaxHandshakeAttempts))
-	a.normalizePersistentKeepalive(a.PersistentKeepaliveInterval,
-		a.Wireguard.PersistentKeepaliveInterval)
+	// The nested Wireguard duration is legacy input only, and the range always
+	// takes precedence over it.
+	a.PersistentKeepaliveInterval = gosettings.DefaultPointer(
+		persistentKeepaliveRange(a.PersistentKeepaliveInterval, a.Wireguard.PersistentKeepaliveInterval),
+		[2]uint32{},
+	)
 	a.RandomTrailers = gosettings.DefaultPointer(a.RandomTrailers, false)
 	a.DisableCookies = gosettings.DefaultPointer(a.DisableCookies, false)
 }
 
-func (a *AmneziaWg) normalizePersistentKeepalive(interval *[2]uint32,
-	legacyInterval *time.Duration,
-) {
+// persistentKeepaliveRange returns the persistent keepalive interval range of
+// the provided range, or the one converted from the legacy Wireguard duration
+// when the range is unset. It returns nil when neither is set.
+func persistentKeepaliveRange(interval *[2]uint32, legacyInterval *time.Duration) (rangeValue *[2]uint32) {
 	switch {
 	case interval != nil:
-		a.PersistentKeepaliveInterval = gosettings.CopyPointer(interval)
-		a.Wireguard.PersistentKeepaliveInterval = new(time.Duration)
-	case legacyInterval != nil:
-		persistentKeepaliveInterval, err := persistentKeepaliveDurationToRange(*legacyInterval)
+		return interval
+	case legacyInterval == nil:
+		return nil
+	default:
+		// A negative legacy duration, or one which is not a whole number of
+		// seconds, is rejected by validate: use no keepalive here rather than a
+		// range which does not match the legacy duration.
+		legacyRange, err := persistentKeepaliveDurationToRange(*legacyInterval)
 		if err != nil {
-			panic(err)
+			return new([2]uint32)
 		}
-		a.PersistentKeepaliveInterval = persistentKeepaliveInterval
-		a.Wireguard.PersistentKeepaliveInterval = new(time.Duration)
+		return legacyRange
 	}
 }
 

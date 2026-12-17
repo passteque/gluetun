@@ -255,7 +255,7 @@ func Test_AmneziaWg_overrideWith(t *testing.T) {
 				Wireguard: Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
 			},
 			expected: AmneziaWg{
-				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
 				PersistentKeepaliveInterval: new([2]uint32{25, 25}),
 			},
 		},
@@ -282,7 +282,7 @@ func Test_AmneziaWg_overrideWith(t *testing.T) {
 				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
 			},
 			expected: AmneziaWg{
-				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
+				Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(10 * time.Second)},
 				PersistentKeepaliveInterval: new([2]uint32{25, 35}),
 			},
 		},
@@ -309,13 +309,13 @@ func Test_AmneziaWg_setDefaults(t *testing.T) {
 	}{
 		"library_defaults": {
 			amneziaWg: AmneziaWg{},
-			expected:  expectedDefaults(new([2]uint32{})),
+			expected:  expectedDefaults(new([2]uint32{}), new(time.Duration(0))),
 		},
 		"legacy_persistent_keepalive": {
 			amneziaWg: AmneziaWg{
 				Wireguard: Wireguard{PersistentKeepaliveInterval: new(25 * time.Second)},
 			},
-			expected: expectedDefaults(new([2]uint32{25, 25})),
+			expected: expectedDefaults(new([2]uint32{25, 25}), new(25*time.Second)),
 		},
 	}
 
@@ -332,15 +332,18 @@ func Test_AmneziaWg_setDefaults(t *testing.T) {
 }
 
 // expectedDefaults returns the AmneziaWg settings obtained from an empty
-// configuration and the provided persistent keepalive interval range.
-func expectedDefaults(persistentKeepaliveInterval *[2]uint32) AmneziaWg {
+// configuration, the provided persistent keepalive interval range and legacy
+// Wireguard persistent keepalive duration.
+func expectedDefaults(persistentKeepaliveInterval *[2]uint32,
+	legacyPersistentKeepaliveInterval *time.Duration,
+) AmneziaWg {
 	return AmneziaWg{
 		Wireguard: Wireguard{
 			PrivateKey:                  new(""),
 			PreSharedKey:                new(""),
 			AllowedIPs:                  []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
 			Interface:                   "wg0",
-			PersistentKeepaliveInterval: new(time.Duration(0)),
+			PersistentKeepaliveInterval: legacyPersistentKeepaliveInterval,
 			MTU:                         new(uint32(0)),
 			Implementation:              "userspace",
 			GSO:                         new(true),
@@ -374,38 +377,27 @@ func expectedDefaults(persistentKeepaliveInterval *[2]uint32) AmneziaWg {
 	}
 }
 
-func Test_AmneziaWg_normalizePersistentKeepalive(t *testing.T) {
+func Test_persistentKeepaliveRange(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
 		interval       *[2]uint32
 		legacyInterval *time.Duration
-		expected       AmneziaWg
-		panicsMessage  string
+		expected       *[2]uint32
 	}{
-		"nothing_set": {
-			expected: expectedNormalized(nil),
-		},
+		"nothing_set": {},
 		"range": {
 			interval: new([2]uint32{25, 35}),
-			expected: expectedNormalized(new([2]uint32{25, 35})),
+			expected: new([2]uint32{25, 35}),
 		},
 		"range_over_legacy": {
 			interval:       new([2]uint32{25, 35}),
 			legacyInterval: new(10 * time.Second),
-			expected:       expectedNormalized(new([2]uint32{25, 35})),
+			expected:       new([2]uint32{25, 35}),
 		},
 		"legacy_duration": {
 			legacyInterval: new(25 * time.Second),
-			expected:       expectedNormalized(new([2]uint32{25, 25})),
-		},
-		"legacy_negative_duration": {
-			legacyInterval: new(-time.Second),
-			panicsMessage:  "duration -1s is negative",
-		},
-		"legacy_fractional_second_duration": {
-			legacyInterval: new(1500 * time.Millisecond),
-			panicsMessage:  "duration 1.5s must be a whole number of seconds",
+			expected:       new([2]uint32{25, 25}),
 		},
 	}
 
@@ -413,31 +405,10 @@ func Test_AmneziaWg_normalizePersistentKeepalive(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			amneziaWg := AmneziaWg{
-				Wireguard: Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
-			}
-			normalize := func() {
-				amneziaWg.normalizePersistentKeepalive(testCase.interval, testCase.legacyInterval)
-			}
+			rangeValue := persistentKeepaliveRange(testCase.interval, testCase.legacyInterval)
 
-			if testCase.panicsMessage != "" {
-				assert.PanicsWithError(t, testCase.panicsMessage, normalize)
-				return
-			}
-
-			normalize()
-			assert.Equal(t, testCase.expected, amneziaWg)
+			assert.Equal(t, testCase.expected, rangeValue)
 		})
-	}
-}
-
-// expectedNormalized returns the AmneziaWg settings of a configuration only
-// holding a Wireguard persistent keepalive interval, once normalized into the
-// provided range.
-func expectedNormalized(persistentKeepaliveInterval *[2]uint32) AmneziaWg {
-	return AmneziaWg{
-		Wireguard:                   Wireguard{PersistentKeepaliveInterval: new(time.Duration(0))},
-		PersistentKeepaliveInterval: persistentKeepaliveInterval,
 	}
 }
 
