@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
 	"github.com/stretchr/testify/assert"
@@ -49,7 +50,7 @@ func Test_findHighestMSSDestination(t *testing.T) {
 		netip.AddrPortFrom(netip.MustParseAddr("2001:4860:4860::8888"), 443),
 	}
 	const timeout = time.Second
-	fw := getFirewall(t)
+	fw := firewalltest.New(t)
 	logger := &noopLogger{}
 
 	dst, mss, err := findHighestMSSDestination(t.Context(), familyToFD, dsts,

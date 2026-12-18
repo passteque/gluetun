@@ -10,15 +10,18 @@ import (
 // SaveAndRestore saves the current iptables and ip6tables rules and
 // returns a restore function that can be called to restore the saved rules.
 func (c *Config) SaveAndRestore(ctx context.Context) (restore func(context.Context), err error) {
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err = c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	return c.saveAndRestore(ctx)
 }
 
-// Callers of saveAndRestore MUST always lock the [Config] iptablesMutex
-// before calling this function. Note the restore function does not interact with mutexes
-// so the caller must make sure the mutex is locked when calling the restore function.
+// Callers of saveAndRestore MUST always lock [rulesetLock]
+// before calling this function. Note the restore function does not interact with the lock
+// so the caller must make sure the lock is held when calling the restore function.
 func (c *Config) saveAndRestore(ctx context.Context) (restore func(context.Context), err error) {
 	restoreIPv4, err := c.saveAndRestoreIPv4(ctx)
 	if err != nil {
@@ -38,7 +41,7 @@ func (c *Config) saveAndRestore(ctx context.Context) (restore func(context.Conte
 	return restore, nil
 }
 
-// Callers of saveAndRestoreIPv4 MUST always lock the [Config] iptablesMutex
+// Callers of saveAndRestoreIPv4 MUST always lock [rulesetLock]
 // before calling this function.
 func (c *Config) saveAndRestoreIPv4(ctx context.Context) (restore func(context.Context), err error) {
 	data, err := saveData(ctx, c.ipTables)
@@ -57,7 +60,7 @@ func (c *Config) saveAndRestoreIPv4(ctx context.Context) (restore func(context.C
 	return restore, nil
 }
 
-// Callers of saveAndRestoreIPv6 MUST always lock the [Config] iptablesMutex
+// Callers of saveAndRestoreIPv6 MUST always lock [rulesetLock]
 // before calling this function.
 func (c *Config) saveAndRestoreIPv6(ctx context.Context) (restore func(context.Context), err error) {
 	if c.ip6Tables == "" {

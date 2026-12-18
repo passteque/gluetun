@@ -8,8 +8,7 @@ import (
 	"time"
 
 	dnsprovider "github.com/qdm12/dns/v2/pkg/provider"
-	"github.com/qdm12/gluetun/internal/command"
-	"github.com/qdm12/gluetun/internal/firewall"
+	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/restrictednet"
 	"github.com/qdm12/gluetun/internal/routing"
@@ -49,15 +48,7 @@ func Test_Provider_apiConnectionDefaults_live(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, defaultRoutes)
 
-	localNetworks, err := routingConf.LocalNetworks()
-	require.NoError(t, err)
-
-	cmder := command.New()
-	firewallConf, err := firewall.NewConfig(ctx,
-		logger.New(log.SetComponent("firewall")),
-		logger.New(log.SetComponent("iptables")),
-		cmder, netLinker, defaultRoutes, localNetworks)
-	require.NoError(t, err)
+	firewallConf := firewalltest.New(t)
 
 	restrictedNetClient := restrictednet.New(restrictednet.Settings{
 		DefaultInterface:  defaultRoutes[0].NetInterface,

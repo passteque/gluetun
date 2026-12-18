@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
 	"github.com/qdm12/gluetun/internal/pmtud/ip"
@@ -72,7 +73,7 @@ func Test_runTest(t *testing.T) {
 			dst := testCase.server
 			fd := familyToFD[ip.GetFamily(dst)]
 
-			fw := getFirewall(t)
+			fw := firewalltest.New(t)
 			logger := NewMockLogger(ctrl)
 
 			ctx, cancel := context.WithTimeout(t.Context(), testCase.timeout)
