@@ -28,6 +28,7 @@ func (l *Loop) startPortForwarding(data tunnelUpData) (err error) {
 		Service: service.Settings{
 			PortForwarder:  data.portForwarder,
 			Interface:      data.vpnIntf,
+			ServerIP:       data.serverIP,
 			ServerName:     data.serverName,
 			Hostname:       data.hostname,
 			CanPortForward: data.canPortForward,
