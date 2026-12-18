@@ -47,6 +47,9 @@ func getOpenVPNConnection(extractor Extractor,
 		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
 	}
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
+	}
 
 	return connection, nil
 }
@@ -66,6 +69,9 @@ func getWireguardConnection(selection settings.ServerSelection) (
 		// Set the server name for PIA port forwarding code used
 		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
+	}
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
 	}
 	return connection
 }

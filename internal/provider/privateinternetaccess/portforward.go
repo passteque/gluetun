@@ -29,10 +29,6 @@ func (p *Provider) PortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (ports []uint16, err error) {
 	switch {
-	case objects.ServerName == "":
-		panic("server name cannot be empty")
-	case objects.Hostname == "":
-		panic("hostname cannot be empty")
 	case !objects.Gateway.IsValid():
 		panic("gateway is not set")
 	case objects.Username == "":
@@ -41,9 +37,23 @@ func (p *Provider) PortForward(ctx context.Context,
 		panic("password is not set")
 	}
 
+	err = p.setServerDetailsAsNeeded(&objects)
+	if err != nil {
+		return nil, fmt.Errorf("setting server details: %w", err)
+	}
+	// Cached for [Provider.KeepPortForward], which can only be called after this method.
+	p.serverName = objects.ServerName
+	p.hostname = objects.Hostname
+
 	serverName := objects.ServerName
 	hostname := objects.Hostname
 	logger := objects.Logger
+
+	if hostname == "" {
+		logger.Warn("port forwarding might not work since Private Internet Access now verifies " +
+			"TLS certificates using hostnames instead of server names, and no hostname is known " +
+			"for server " + serverName + ": update the servers data or set SERVER_HOSTNAMES")
+	}
 
 	if !objects.CanPortForward {
 		return nil, fmt.Errorf("%w: for server %s", ErrServerNameNotFound, serverName)
@@ -115,18 +125,11 @@ var ErrPortForwardedExpired = errors.New("port forwarded data expired")
 func (p *Provider) KeepPortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (err error) {
-	switch {
-	case objects.ServerName == "":
-		panic("server name cannot be empty")
-	case objects.Hostname == "":
-		panic("hostname cannot be empty")
-	case !objects.Gateway.IsValid():
+	if !objects.Gateway.IsValid() {
 		panic("gateway is not set")
 	}
 
-	serverName := objects.ServerName
-	hostname := objects.Hostname
-	privateIPClient, err := newHTTPClient(serverName, hostname, objects.Client)
+	privateIPClient, err := newHTTPClient(p.serverName, p.hostname, objects.Client)
 	if err != nil {
 		return fmt.Errorf("creating custom HTTP client: %w", err)
 	}

@@ -3,7 +3,9 @@ package settings
 import (
 	"testing"
 
+	"github.com/golang/mock/gomock"
 	"github.com/qdm12/gluetun/internal/constants/providers"
+	"github.com/qdm12/gluetun/internal/models"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -46,6 +48,59 @@ func Test_validateFeatureFilters(t *testing.T) {
 			} else {
 				assert.ErrorContains(t, err, testCase.errMessage)
 			}
+		})
+	}
+}
+
+func Test_validateServerFilters(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		input         ServerSelection
+		provider      string
+		filterChoices models.FilterChoices
+		makeWarner    func(ctrl *gomock.Controller) *MockWarner
+		errMessage    string
+	}{
+		"custom_without_hostname": {
+			provider: providers.Custom,
+			makeWarner: func(*gomock.Controller) *MockWarner {
+				return nil
+			},
+		},
+		"custom_with_one_hostname": {
+			input:    ServerSelection{Hostnames: []string{"host.pvt.site"}},
+			provider: providers.Custom,
+			makeWarner: func(*gomock.Controller) *MockWarner {
+				return nil
+			},
+		},
+		"custom_with_two_hostnames": {
+			input:    ServerSelection{Hostnames: []string{"first.pvt.site", "second.pvt.site"}},
+			provider: providers.Custom,
+			makeWarner: func(*gomock.Controller) *MockWarner {
+				return nil
+			},
+			errMessage: "hostname is not valid: " +
+				"2 hostnames specified instead of 0 or 1 for the custom provider",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			warner := testCase.makeWarner(ctrl)
+
+			err := validateServerFilters(testCase.input, testCase.filterChoices,
+				testCase.provider, warner)
+
+			if testCase.errMessage != "" {
+				assert.EqualError(t, err, testCase.errMessage)
+				return
+			}
+			assert.NoError(t, err)
 		})
 	}
 }

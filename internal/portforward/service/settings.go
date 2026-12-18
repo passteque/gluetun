@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gosettings"
@@ -14,10 +15,11 @@ type Settings struct {
 	Filepath       string
 	UpCommand      string
 	DownCommand    string
-	Interface      string // needed for PIA, PrivateVPN and ProtonVPN, tun0 for example
-	ServerName     string // needed for PIA
-	Hostname       string // needed for PIA
-	CanPortForward bool   // needed for PIA
+	Interface      string     // needed for PIA, PrivateVPN and ProtonVPN, tun0 for example
+	ServerIP       netip.Addr // VPN server IP address, needed for PIA
+	ServerName     string     // optional for PIA, found from the servers data if not set
+	Hostname       string     // optional for PIA, found from the servers data if not set
+	CanPortForward bool       // needed for PIA
 	ListeningPort  uint16
 	Username       string // needed for PIA
 	Password       string // needed for PIA
@@ -30,6 +32,7 @@ func (s Settings) Copy() (copied Settings) {
 	copied.UpCommand = s.UpCommand
 	copied.DownCommand = s.DownCommand
 	copied.Interface = s.Interface
+	copied.ServerIP = s.ServerIP
 	copied.ServerName = s.ServerName
 	copied.Hostname = s.Hostname
 	copied.CanPortForward = s.CanPortForward
@@ -46,6 +49,7 @@ func (s *Settings) OverrideWith(update Settings) {
 	s.UpCommand = gosettings.OverrideWithComparable(s.UpCommand, update.UpCommand)
 	s.DownCommand = gosettings.OverrideWithComparable(s.DownCommand, update.DownCommand)
 	s.Interface = gosettings.OverrideWithComparable(s.Interface, update.Interface)
+	s.ServerIP = gosettings.OverrideWithComparable(s.ServerIP, update.ServerIP)
 	s.ServerName = gosettings.OverrideWithComparable(s.ServerName, update.ServerName)
 	s.Hostname = gosettings.OverrideWithComparable(s.Hostname, update.Hostname)
 	s.CanPortForward = gosettings.OverrideWithComparable(s.CanPortForward, update.CanPortForward)
@@ -56,8 +60,6 @@ func (s *Settings) OverrideWith(update Settings) {
 
 var (
 	ErrPortForwarderNotSet = errors.New("port forwarder not set")
-	ErrServerNameNotSet    = errors.New("server name not set")
-	ErrHostnameNotSet      = errors.New("hostname not set")
 	ErrUsernameNotSet      = errors.New("username not set")
 	ErrPasswordNotSet      = errors.New("password not set")
 	ErrFilepathNotSet      = errors.New("file path not set")
@@ -84,10 +86,6 @@ func (s *Settings) Validate(forStartup bool) (err error) {
 		return fmt.Errorf("%w", ErrInterfaceNotSet)
 	case s.PortForwarder.Name() == providers.PrivateInternetAccess:
 		switch {
-		case s.ServerName == "":
-			return fmt.Errorf("%w", ErrServerNameNotSet)
-		case s.Hostname == "":
-			return fmt.Errorf("%w", ErrHostnameNotSet)
 		case s.Username == "":
 			return fmt.Errorf("%w", ErrUsernameNotSet)
 		case s.Password == "":

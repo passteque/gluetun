@@ -19,6 +19,8 @@ type Provider struct {
 	// Port forwarding
 	portForwardPath string
 	apiIP           netip.Addr
+	serverName      string
+	hostname        string
 }
 
 func New(storage common.Storage, randSource rand.Source,
