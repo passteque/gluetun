@@ -9,7 +9,10 @@ import (
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
-	if !*l.state.GetSettings().Enabled {
+	if *l.state.GetSettings().Enabled {
+		// Started without [Loop.ApplyStatus], so nothing waits on the running channel.
+		l.userTrigger = false
+	} else {
 		select {
 		case <-l.start:
 		case <-ctx.Done():
@@ -17,7 +20,12 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		}
 	}
 
-	for ctx.Err() == nil {
+	for firstRun := true; ctx.Err() == nil; firstRun = false {
+		if !firstRun {
+			// Right before the next server, so that every addressSet made
+			// is closed by setAddress below.
+			l.resetAddress()
+		}
 		runCtx, runCancel := context.WithCancel(ctx)
 
 		settings := l.state.GetSettings()
@@ -27,6 +35,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)
+		l.setAddress(server.GetAddress())
 
 		// TODO stable timer, check Shadowsocks
 		if l.userTrigger {

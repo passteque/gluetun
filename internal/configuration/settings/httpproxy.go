@@ -82,7 +82,7 @@ func (h *HTTPProxy) overrideWith(other HTTPProxy) {
 	h.ReadTimeout = gosettings.OverrideWithPointer(h.ReadTimeout, other.ReadTimeout)
 }
 
-func (h *HTTPProxy) setDefaults() {
+func (h *HTTPProxy) SetDefaults() {
 	h.User = gosettings.DefaultPointer(h.User, "")
 	h.Password = gosettings.DefaultPointer(h.Password, "")
 	h.ListeningAddress = gosettings.DefaultComparable(h.ListeningAddress, ":8888")
