@@ -58,8 +58,18 @@ func (c *Config) Version(ctx context.Context) (string, error) {
 }
 
 func (c *Config) runIptablesInstructions(ctx context.Context, instructions []string) error {
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
+
+	return c.runIptablesInstructionsNoSave(ctx, instructions)
+}
+
+func (c *Config) runIptablesInstructionsNoSave(ctx context.Context, instructions []string) error {
 	for _, instruction := range instructions {
-		if err := c.runIptablesInstruction(ctx, instruction); err != nil {
+		if err := c.runIptablesInstructionNoSave(ctx, instruction); err != nil {
 			return err
 		}
 	}
@@ -67,9 +77,16 @@ func (c *Config) runIptablesInstructions(ctx context.Context, instructions []str
 }
 
 func (c *Config) runIptablesInstruction(ctx context.Context, instruction string) error {
-	c.iptablesMutex.Lock() // only one iptables command at once
-	defer c.iptablesMutex.Unlock()
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
+	return c.runIptablesInstructionNoSave(ctx, instruction)
+}
+
+func (c *Config) runIptablesInstructionNoSave(ctx context.Context, instruction string) error {
 	if isDeleteMatchInstruction(instruction) {
 		return deleteIPTablesRule(ctx, c.ipTables, instruction,
 			c.runner, c.logger)
@@ -232,10 +249,13 @@ func (c *Config) redirectPort(ctx context.Context, intf string,
 		interfaceFlag = ""
 	}
 
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err = c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
-	err = c.runIptablesInstructions(ctx, []string{
+	err = c.runIptablesInstructionsNoSave(ctx, []string{
 		fmt.Sprintf("-t nat %s PREROUTING %s -p tcp --dport %d -j REDIRECT --to-ports %d",
 			appendOrDelete(remove), interfaceFlag, sourcePort, destinationPort),
 		fmt.Sprintf("%s INPUT %s -p tcp -m tcp --dport %d -j ACCEPT",
@@ -250,7 +270,7 @@ func (c *Config) redirectPort(ctx context.Context, intf string,
 			sourcePort, destinationPort, intf, err)
 	}
 
-	err = c.runIP6tablesInstructions(ctx, []string{
+	err = c.runIP6tablesInstructionsNoSave(ctx, []string{
 		fmt.Sprintf("-t nat %s PREROUTING %s -p tcp --dport %d -j REDIRECT --to-ports %d",
 			appendOrDelete(remove), interfaceFlag, sourcePort, destinationPort),
 		fmt.Sprintf("%s INPUT %s -p tcp -m tcp --dport %d -j ACCEPT",

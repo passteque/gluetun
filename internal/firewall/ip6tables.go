@@ -24,8 +24,18 @@ func findIP6tablesSupported(ctx context.Context, runner CmdRunner) (
 }
 
 func (c *Config) runIP6tablesInstructions(ctx context.Context, instructions []string) error {
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
+
+	return c.runIP6tablesInstructionsNoSave(ctx, instructions)
+}
+
+func (c *Config) runIP6tablesInstructionsNoSave(ctx context.Context, instructions []string) error {
 	for _, instruction := range instructions {
-		if err := c.runIP6tablesInstruction(ctx, instruction); err != nil {
+		if err := c.runIP6tablesInstructionNoSave(ctx, instruction); err != nil {
 			return err
 		}
 	}
@@ -33,11 +43,19 @@ func (c *Config) runIP6tablesInstructions(ctx context.Context, instructions []st
 }
 
 func (c *Config) runIP6tablesInstruction(ctx context.Context, instruction string) error {
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
+
+	return c.runIP6tablesInstructionNoSave(ctx, instruction)
+}
+
+func (c *Config) runIP6tablesInstructionNoSave(ctx context.Context, instruction string) error {
 	if c.ip6Tables == "" {
 		return nil
 	}
-	c.iptablesMutex.Lock() // only one ip6tables command at once
-	defer c.iptablesMutex.Unlock()
 
 	if isDeleteMatchInstruction(instruction) {
 		return deleteIPTablesRule(ctx, c.ip6Tables, instruction,

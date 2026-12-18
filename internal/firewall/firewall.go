@@ -12,7 +12,6 @@ import (
 type Config struct {
 	runner        CmdRunner
 	logger        Logger
-	iptablesMutex sync.Mutex
 	defaultRoutes []routing.DefaultRoute
 	localNetworks []routing.LocalNetwork
 
@@ -20,6 +19,7 @@ type Config struct {
 	ipTables        string
 	ip6Tables       string
 	customRulesPath string
+	rulesetLock     rulesetLocker
 
 	// State
 	enabled           bool
@@ -32,10 +32,14 @@ type Config struct {
 }
 
 // NewConfig creates a new Config instance and returns an error
-// if no iptables implementation is available.
+// if no iptables implementation is available. The ruleset is serialized against
+// the goroutines of the current process; lockFilePath, when not empty, is the
+// path of an advisory file lock shared with the other processes modifying the
+// same ruleset, for example the test binaries of separate packages running in
+// parallel on a shared host.
 func NewConfig(ctx context.Context, logger Logger,
 	runner CmdRunner, defaultRoutes []routing.DefaultRoute,
-	localNetworks []routing.LocalNetwork,
+	localNetworks []routing.LocalNetwork, lockFilePath string,
 ) (config *Config, err error) {
 	iptables, err := checkIptablesSupport(ctx, runner, "iptables", "iptables-nft", "iptables-legacy")
 	if err != nil {
@@ -47,12 +51,21 @@ func NewConfig(ctx context.Context, logger Logger,
 		return nil, err
 	}
 
+	var rulesetLock rulesetLocker = &mutexLocker{}
+	if lockFilePath != "" {
+		rulesetLock, err = newFileLock(lockFilePath)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &Config{
 		runner:            runner,
 		logger:            logger,
 		allowedInputPorts: make(map[uint16]map[string]struct{}),
 		ipTables:          iptables,
 		ip6Tables:         ip6tables,
+		rulesetLock:       rulesetLock,
 		customRulesPath:   "/iptables/post-rules.txt",
 		// Obtained from routing
 		defaultRoutes: defaultRoutes,
