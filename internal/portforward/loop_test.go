@@ -840,36 +840,165 @@ func Test_Loop_SetPortsForwarded(t *testing.T) {
 	})
 }
 
-// Test_Loop_UpdateWith checks an update asked once the loop has stopped is
-// answered at once, instead of waiting for a run which is over: stopping the
-// loop cancels the context every waiting UpdateWith call listens on.
+// Test_Loop_UpdateWith checks [Loop.UpdateWith] does not leave its caller
+// waiting on a run which is over, nor on a port forwarding service starting
+// against a server which does not answer.
 func Test_Loop_UpdateWith(t *testing.T) {
 	t.Parallel()
 
-	portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
-	// The loop starts with the VPN down, so the port forwarding service is
-	// never enabled and none of the injected objects is ever used.
-	loop := NewLoop(settings.PortForwarding{
-		Enabled:        new(true),
-		Filepath:       &portFilepath,
-		UpCommand:      new(""),
-		DownCommand:    new(""),
-		ListeningPorts: []uint16{0},
-		PortsCount:     1,
-	}, Routing(nil), (*http.Client)(nil), PortAllower(nil),
-		PublicIPRefresher(nil), Logger(nil), Cmder(nil), os.Getuid(), os.Getgid())
+	testCases := map[string]struct {
+		// makeLoop returns the loop, which starts with the VPN down, so its port
+		// forwarding service is only enabled by a VPN up update. If it returns
+		// that update, it is made while port forwarding starts, and the port
+		// forwarder sends on started once it did.
+		makeLoop func(ctrl *gomock.Controller, portFilepath string, started chan<- struct{}) (
+			loop *Loop, vpnUpUpdate *Settings)
+		loopStopped bool
+		update      Settings
+		// times is how many times the update is made, each one while port
+		// forwarding is starting if makeLoop returns a VPN up update.
+		times     int
+		errTarget error
+	}{
+		"loop_stopped": {
+			makeLoop: func(_ *gomock.Controller, portFilepath string, _ chan<- struct{}) (
+				loop *Loop, vpnUpUpdate *Settings,
+			) {
+				const unchangedUID, unchangedGID = -1, -1
+				loop = &Loop{
+					settings: Settings{
+						VPNIsUp: new(false),
+						Service: service.Settings{
+							Enabled:        new(true),
+							Filepath:       portFilepath,
+							ListeningPorts: []uint16{0},
+							PortsCount:     1,
+						},
+					},
+					uid: unchangedUID,
+					gid: unchangedGID,
+					newTimer: func(duration time.Duration) timer {
+						return &timeTimer{timer: time.NewTimer(duration)}
+					},
+					now: time.Now,
+				}
+				return loop, nil
+			},
+			loopStopped: true,
+			update:      Settings{VPNIsUp: new(true)},
+			times:       1,
+			errTarget:   context.Canceled,
+		},
+		"vpn_down_while_port_forwarding_starts": {
+			makeLoop: func(ctrl *gomock.Controller, portFilepath string, started chan<- struct{}) (
+				loop *Loop, vpnUpUpdate *Settings,
+			) {
+				gateway := netip.AddrFrom4([4]byte{10, 0, 0, 1})
+				internalIP := netip.AddrFrom4([4]byte{10, 0, 0, 2})
+				routing := NewMockRouting(ctrl)
+				routing.EXPECT().VPNLocalGatewayIP("tun0").Return(gateway, nil).Times(2)
+				routing.EXPECT().AssignedIP("tun0", netlink.FamilyV4).Return(internalIP, nil).Times(2)
+				logger := NewMockLogger(ctrl)
+				logger.EXPECT().Info("starting").Times(2)
+				portForwarder := NewMockPortForwarder(ctrl)
+				// Asked by the validation of the VPN down update.
+				portForwarder.EXPECT().Name().Return("example").Times(2)
+				objects := utils.PortForwardObjects{
+					Logger:     logger,
+					Gateway:    gateway,
+					InternalIP: internalIP,
+					PortsCount: 1,
+				}
+				// As against a silent server, it only returns once its context is canceled.
+				portForwarder.EXPECT().PortForward(runningContext{}, objects).DoAndReturn(
+					func(ctx context.Context, _ utils.PortForwardObjects) (map[uint16]uint16, error) {
+						select {
+						case started <- struct{}{}:
+							<-ctx.Done()
+						case <-ctx.Done(): // the test gave up waiting and stopped the loop
+						}
+						return nil, ctx.Err()
+					}).Times(2)
+				const unchangedUID, unchangedGID = -1, -1
+				loop = &Loop{
+					settings: Settings{
+						VPNIsUp: new(false),
+						Service: service.Settings{
+							Enabled:        new(true),
+							Filepath:       portFilepath,
+							ListeningPorts: []uint16{0},
+							PortsCount:     1,
+						},
+					},
+					routing: routing,
+					logger:  logger,
+					uid:     unchangedUID,
+					gid:     unchangedGID,
+					newTimer: func(duration time.Duration) timer {
+						return &timeTimer{timer: time.NewTimer(duration)}
+					},
+					now: time.Now,
+				}
+				vpnUpUpdate = &Settings{
+					VPNIsUp: new(true),
+					Service: service.Settings{PortForwarder: portForwarder, Interface: "tun0"},
+				}
+				return loop, vpnUpUpdate
+			},
+			update: Settings{VPNIsUp: new(false)},
+			// Twice to check the next VPN up can be interrupted as well.
+			times: 2,
+		},
+	}
 
-	_, err := loop.Start(t.Context())
-	require.NoError(t, err)
-	// Stopped even if an assertion below fails this goroutine and leaves the
-	// run context alive. A second stop is a no-op.
-	t.Cleanup(func() { _ = loop.Stop() })
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
 
-	err = loop.Stop()
-	require.NoError(t, err)
+			started := make(chan struct{})
+			portFilepath := filepath.Join(t.TempDir(), "forwarded_port")
+			loop, vpnUpUpdate := testCase.makeLoop(ctrl, portFilepath, started)
 
-	err = loop.UpdateWith(Settings{VPNIsUp: new(true)})
-	assert.ErrorIs(t, err, context.Canceled)
+			_, err := loop.Start(t.Context())
+			require.NoError(t, err)
+			// Stopped even if an assertion below fails this goroutine and leaves the
+			// run context alive. A second stop is a no-op.
+			t.Cleanup(func() { _ = loop.Stop() })
+			if testCase.loopStopped {
+				err = loop.Stop()
+				require.NoError(t, err)
+			}
+
+			for range testCase.times {
+				var vpnUpErr error
+				vpnUpDone := make(chan struct{})
+				if vpnUpUpdate != nil {
+					go func() {
+						vpnUpErr = loop.UpdateWith(*vpnUpUpdate)
+						close(vpnUpDone)
+					}()
+					expectWait(t, started, "port forwarding to start")
+					// Not interrupted already by an earlier VPN down update.
+					assert.NoError(t, loop.vpnDown.context().Err())
+				}
+
+				var updateErr error
+				updateDone := make(chan struct{})
+				go func() {
+					updateErr = loop.UpdateWith(testCase.update)
+					close(updateDone)
+				}()
+				expectWait(t, updateDone, "the update to be answered")
+				assert.ErrorIs(t, updateErr, testCase.errTarget)
+
+				if vpnUpUpdate != nil {
+					expectWait(t, vpnUpDone, "the VPN up update to be answered")
+					assert.ErrorIs(t, vpnUpErr, context.Canceled)
+				}
+			}
+		})
+	}
 }
 
 // Test_Loop_publicIPRefresh checks when the loop asks the public IP loop for the
