@@ -2,6 +2,7 @@ package testcapabilities
 
 import (
 	"errors"
+	"fmt"
 	"syscall"
 	"testing"
 
@@ -86,6 +87,104 @@ func SkipWithoutTun(t *testing.T) {
 		t.Skipf("skipping test: creating a TUN device requires the CAP_NET_ADMIN capability, "+
 			"which the process does not have: %s", err)
 	}
+}
+
+// SkipWithoutRawNetworking skips the test when the environment cannot carry the
+// raw IP packets path MTU discovery is made of. There are two distinct reasons:
+// the CAP_NET_RAW capability is missing, as in a container started without it,
+// and the network path is not an Ethernet one - the tap device of a userspace
+// network stack, pasta or slirp4netns, advertises an MTU far above an Ethernet
+// frame, and it relays the packets of the connections it knows about while
+// silently dropping the handcrafted data-bearing packets of an MTU test.
+//
+// The capability is detected by creating a raw TCP socket, the very socket the
+// skipped tests use, and the path by reading the MTU of the link of the default
+// routes: no program can tell a userspace stack from a driver, but no real
+// Ethernet link advertises more than 1500 bytes.
+func SkipWithoutRawNetworking(t *testing.T) {
+	t.Helper()
+
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_TCP)
+	switch {
+	case errors.Is(err, unix.EPERM):
+		t.Skip("skipping test: creating a raw socket requires the CAP_NET_RAW capability, " +
+			"which the process does not have")
+	case err != nil:
+		t.Skipf("skipping test: creating a raw socket: %s", err)
+	}
+	err = unix.Close(fd)
+	if err != nil {
+		t.Logf("closing the raw socket of the capability probe: %s", err)
+	}
+
+	conn, err := rtnetlink.Dial(nil)
+	if err != nil {
+		t.Skipf("skipping test: dialing the netlink socket of the MTU probe: %s", err)
+		return
+	}
+	defer func() {
+		err := conn.Close()
+		if err != nil {
+			t.Logf("closing the netlink socket of the MTU probe: %s", err)
+		}
+	}()
+
+	mtu, err := defaultRouteMTU(conn)
+	if err != nil {
+		t.Skipf("skipping test: finding the MTU of the default route: %s", err)
+	}
+	// The MTU of the largest Ethernet frame, what no real Ethernet link exceeds.
+	const maxEthernetMTU = 1500
+	if mtu > maxEthernetMTU {
+		t.Skipf("skipping test: the link of the default route has an MTU of %d, above the "+
+			"maximum Ethernet frame size of %d: raw packets are not routed by a userspace "+
+			"network stack (pasta, slirp4netns)", mtu, maxEthernetMTU)
+	}
+}
+
+// defaultRouteMTU returns the highest MTU amongst the links of the default routes,
+// of both address families.
+func defaultRouteMTU(conn *rtnetlink.Conn) (mtu uint32, err error) {
+	routes, err := conn.Route.List()
+	if err != nil {
+		return 0, fmt.Errorf("listing routes: %w", err)
+	}
+
+	indexes := make(map[uint32]struct{}, len(routes))
+	for _, route := range routes {
+		switch route.Family {
+		case unix.AF_INET, unix.AF_INET6:
+		default:
+			continue
+		}
+		if route.DstLength != 0 || route.Table != unix.RT_TABLE_MAIN {
+			continue // not a default route of the main routing table
+		}
+		if route.Attributes.OutIface == 0 {
+			continue // route with no outgoing interface, an unreachable one
+		}
+		indexes[route.Attributes.OutIface] = struct{}{}
+	}
+	if len(indexes) == 0 {
+		return 0, errors.New("no default route found")
+	}
+
+	links, err := conn.Link.List()
+	if err != nil {
+		return 0, fmt.Errorf("listing links: %w", err)
+	}
+	for _, link := range links {
+		if _, found := indexes[link.Index]; !found {
+			continue
+		}
+		if link.Attributes != nil && link.Attributes.MTU > mtu {
+			mtu = link.Attributes.MTU
+		}
+	}
+	if mtu == 0 {
+		return 0, errors.New("no link found for the default routes")
+	}
+	return mtu, nil
 }
 
 func isPermissionDenied(err error) bool {
