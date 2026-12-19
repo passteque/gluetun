@@ -11,7 +11,6 @@ import (
 	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
-	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +18,7 @@ import (
 func Test_findHighestMSSDestination(t *testing.T) {
 	t.Parallel()
 
-	testcapabilities.SkipWithoutRawNetworking(t)
+	skipUnlessRawNetworking(t)
 
 	netlinker := netlink.New(&noopLogger{})
 	defaultMTU, err := findDefaultRouteMTU(netlinker)

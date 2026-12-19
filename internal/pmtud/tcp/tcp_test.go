@@ -12,7 +12,6 @@ import (
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
 	"github.com/qdm12/gluetun/internal/pmtud/ip"
-	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -20,9 +19,7 @@ import (
 func Test_runTest(t *testing.T) {
 	t.Parallel()
 
-	// The probe is made against the loopback interface, so the test needs the
-	// capability to create a raw socket, and nothing about the network path.
-	testcapabilities.SkipWithoutRawSockets(t)
+	skipUnlessRawNetworking(t)
 
 	localNonListenPort := reserveClosedPort(t)
 
