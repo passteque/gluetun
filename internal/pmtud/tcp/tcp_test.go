@@ -20,7 +20,9 @@ import (
 func Test_runTest(t *testing.T) {
 	t.Parallel()
 
-	testcapabilities.SkipWithoutRawNetworking(t)
+	// The probe is made against the loopback interface, so the test needs the
+	// capability to create a raw socket, and nothing about the network path.
+	testcapabilities.SkipWithoutRawSockets(t)
 
 	localNonListenPort := reserveClosedPort(t)
 
