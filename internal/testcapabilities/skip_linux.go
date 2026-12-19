@@ -89,19 +89,16 @@ func SkipWithoutTun(t *testing.T) {
 	}
 }
 
-// SkipWithoutRawNetworking skips the test when the environment cannot carry the
-// raw IP packets path MTU discovery is made of. There are two distinct reasons:
-// the CAP_NET_RAW capability is missing, as in a container started without it,
-// and the network path is not an Ethernet one - the tap device of a userspace
-// network stack, pasta or slirp4netns, advertises an MTU far above an Ethernet
-// frame, and it relays the packets of the connections it knows about while
-// silently dropping the handcrafted data-bearing packets of an MTU test.
+// SkipWithoutRawSockets skips the test when the process running it cannot create a
+// raw socket, which requires the CAP_NET_RAW capability: as a regular user, or in a
+// container started without it, for example with cap_drop: ALL.
 //
 // The capability is detected by creating a raw TCP socket, the very socket the
-// skipped tests use, and the path by reading the MTU of the link of the default
-// routes: no program can tell a userspace stack from a driver, but no real
-// Ethernet link advertises more than 1500 bytes.
-func SkipWithoutRawNetworking(t *testing.T) {
+// skipped tests use. Tests sending their packets to the loopback interface need
+// nothing more than this capability; tests sending them to a distant destination
+// need a network path able to carry them, and call SkipWithoutRawNetworking
+// instead.
+func SkipWithoutRawSockets(t *testing.T) {
 	t.Helper()
 
 	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_RAW, unix.IPPROTO_TCP)
@@ -116,6 +113,24 @@ func SkipWithoutRawNetworking(t *testing.T) {
 	if err != nil {
 		t.Logf("closing the raw socket of the capability probe: %s", err)
 	}
+}
+
+// SkipWithoutRawNetworking skips the test when the environment cannot carry the raw
+// IP packets path MTU discovery is made of. There are two distinct reasons: the
+// CAP_NET_RAW capability is missing, as in a container started without it, and the
+// network path is not an Ethernet one - the tap device of a userspace network stack,
+// pasta or slirp4netns, advertises an MTU far above an Ethernet frame, and it relays
+// the packets of the connections it knows about while silently dropping the
+// handcrafted data-bearing packets of an MTU test.
+//
+// The capability is checked by SkipWithoutRawSockets. No program can tell a
+// userspace stack from a driver, but no real Ethernet link advertises more than
+// 1500 bytes, so the path is detected by reading the MTU of the link of the default
+// routes.
+func SkipWithoutRawNetworking(t *testing.T) {
+	t.Helper()
+
+	SkipWithoutRawSockets(t)
 
 	conn, err := rtnetlink.Dial(nil)
 	if err != nil {
