@@ -9,6 +9,7 @@ import (
 
 	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/qdm12/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,7 +18,7 @@ import (
 func Test_PathMTUDiscover(t *testing.T) {
 	t.Parallel()
 
-	skipUnlessRawNetworking(t)
+	testcapabilities.SkipWithoutRawNetworking(t)
 
 	const tryTimeout = time.Second
 	deadline, ok := t.Deadline()

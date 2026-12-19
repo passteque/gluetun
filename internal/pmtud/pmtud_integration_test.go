@@ -8,12 +8,16 @@ import (
 	"time"
 
 	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/qdm12/log"
 	"github.com/stretchr/testify/require"
 )
 
 func Test_PathMTUDiscover(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutRawNetworking(t)
+
 	const physicalLinkMTU = 1500
 	const timeout = time.Second
 

@@ -13,6 +13,7 @@ import (
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
 	"github.com/qdm12/gluetun/internal/pmtud/ip"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
 )
@@ -23,7 +24,7 @@ import (
 func Test_runTest_remote(t *testing.T) {
 	t.Parallel()
 
-	skipUnlessRawNetworking(t)
+	testcapabilities.SkipWithoutRawNetworking(t)
 
 	noopLogger := &noopLogger{}
 
