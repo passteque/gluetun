@@ -31,12 +31,25 @@ func (s *State) SetSettings(ctx context.Context,
 	switch {
 	case !newEnabled && !previousEnabled:
 	case newEnabled && previousEnabled:
-		_, _ = s.statusApplier.ApplyStatus(ctx, constants.Stopped)
-		_, _ = s.statusApplier.ApplyStatus(ctx, constants.Running)
+		_, err := s.statusApplier.ApplyStatus(ctx, constants.Stopped)
+		if err != nil {
+			return "restarting the loop: " + err.Error()
+		}
+
+		_, err = s.statusApplier.ApplyStatus(ctx, constants.Running)
+		if err != nil {
+			return "restarting the loop: " + err.Error()
+		}
 	case newEnabled && !previousEnabled:
-		_, _ = s.statusApplier.ApplyStatus(ctx, constants.Running)
+		_, err := s.statusApplier.ApplyStatus(ctx, constants.Running)
+		if err != nil {
+			return "starting the loop: " + err.Error()
+		}
 	case !newEnabled && previousEnabled:
-		_, _ = s.statusApplier.ApplyStatus(ctx, constants.Stopped)
+		_, err := s.statusApplier.ApplyStatus(ctx, constants.Stopped)
+		if err != nil {
+			return "stopping the loop: " + err.Error()
+		}
 	}
 	return "settings updated"
 }

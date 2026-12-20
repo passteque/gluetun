@@ -572,7 +572,13 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 
 	// Start VPN for the first time in a blocking call
 	// until the VPN is launched
-	_, _ = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
+	_, err = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
+	if err != nil {
+		// Only possible with a done context: the loop returned without taking
+		// the start signal, which means the program is shutting down. Keep on
+		// going so the shutdown sequence runs and exits with code 0.
+		logger.Warnf("starting vpn: %s", err)
+	}
 
 	stoppers := []goservices.Stopper{
 		portForwardLooper, publicIPLooper, socks5Loop, metricsServer,
