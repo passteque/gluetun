@@ -3,31 +3,11 @@ package dns
 import (
 	"context"
 
-	"github.com/qdm12/dns/v2/pkg/nameserver"
 	"github.com/qdm12/gluetun/internal/constants"
 )
 
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
-
-	var err error
-	l.localResolvers, err = nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
-		ExcludeOwnIPv4Addresses: true,
-		ExcludeOwnIPv6Addresses: true,
-	})
-	if err != nil {
-		l.logger.Error("getting private DNS servers: " + err.Error())
-		return
-	}
-
-	if *l.GetSettings().KeepNameserver {
-		l.logger.Warn("⚠️⚠️⚠️  keeping the default container nameservers, " +
-			"this will likely leak DNS traffic outside the VPN " +
-			"and go through your container network DNS outside the VPN tunnel!")
-	} else {
-		const fallback = false
-		l.useUnencryptedDNS(fallback)
-	}
 
 	select {
 	case <-l.start:
@@ -36,8 +16,8 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	}
 
 	for ctx.Err() == nil {
-		// Upper scope variables for the DNS forwarder server only
-		// Their values are to be used if DOT=off
+		// Upper scope variable for the DNS forwarder server only,
+		// holding the channel of unexpected server errors.
 		var runError <-chan error
 
 		settings := l.GetSettings()

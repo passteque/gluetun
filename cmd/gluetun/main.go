@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,6 +17,7 @@ import (
 
 	_ "github.com/breml/rootcerts"
 	"github.com/qdm12/dns/v2/pkg/doh"
+	"github.com/qdm12/dns/v2/pkg/nameserver"
 	dnsprovider "github.com/qdm12/dns/v2/pkg/provider"
 	"github.com/qdm12/gluetun/internal/alpine"
 	"github.com/qdm12/gluetun/internal/cli"
@@ -206,6 +208,35 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	logger.Patch(log.SetLevel(logLevel))
 	netLinker.PatchLoggerLevel(logLevel)
 
+	// Record the DNS resolvers local to this network namespace, before the resolv
+	// configuration file is changed below. The internal DNS server uses them to
+	// resolve local names, for example the Docker embedded DNS server.
+	localResolvers, err := nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
+		ExcludeOwnIPv4Addresses: true,
+		ExcludeOwnIPv6Addresses: true,
+	})
+	if err != nil {
+		logger.Warn("getting private DNS servers: " + err.Error())
+	}
+
+	// Make the internal DNS server the system wide one, before the firewall is
+	// enabled and before anything slow is done. The container network DNS server
+	// forwards queries to the DNS server of the host, which is outside of this
+	// network namespace and therefore outside of the VPN tunnel.
+	// See https://github.com/qdm12/gluetun/issues/3607
+	if *allSettings.DNS.KeepNameserver {
+		logger.Warn("⚠️⚠️⚠️  keeping the default container nameservers, " +
+			"this will likely leak DNS traffic outside the VPN " +
+			"and go through your container network DNS outside the VPN tunnel!")
+	} else if *allSettings.DNS.ServerEnabled {
+		err = nameserver.UseDNSSystemWide(nameserver.SettingsSystemDNS{
+			IPs: []netip.Addr{allSettings.DNS.ServerAddress},
+		})
+		if err != nil {
+			return fmt.Errorf("using internal DNS server system wide: %w", err)
+		}
+	}
+
 	routingLogger := logger.New(log.SetComponent("routing"))
 	if *allSettings.Firewall.Debug { // To remove in v4
 		routingLogger.Patch(log.SetLevel(log.LevelDebug))
@@ -380,7 +411,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 
 	dnsLogger := logger.New(log.SetComponent("dns"))
 	dnsLooper, err := dns.NewLoop(allSettings.DNS, httpClient,
-		dnsLogger)
+		dnsLogger, localResolvers)
 	if err != nil {
 		return fmt.Errorf("creating DNS loop: %w", err)
 	}
@@ -390,6 +421,14 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// wait for dnsLooper.Restart or its ticker launched with RunRestartTicker
 	go dnsLooper.Run(dnsCtx, dnsDone)
 	otherGroupHandler.Add(dnsHandler)
+	// Start the DNS server right away, before the VPN tunnel is up, so that it
+	// answers queries from the moment the resolv configuration file points to it.
+	// The block lists are loaded later, once the VPN tunnel is up.
+	// The firewall prevents any leak in any case, so it is not an issue for the
+	// DNS server to be started here.
+	if *allSettings.DNS.ServerEnabled {
+		_, _ = dnsLooper.ApplyStatus(ctx, constants.Running)
+	}
 
 	dnsTickerHandler, dnsTickerCtx, dnsTickerDone := goshutdown.NewGoRoutineHandler(
 		"dns ticker", goroutine.OptionTimeout(defaultShutdownTimeout))
