@@ -6,26 +6,21 @@ import (
 	"github.com/qdm12/gluetun/internal/constants"
 )
 
+// Run runs the loop, waiting for a start signal before running a server and
+// setting the listening address, and stopping the server when the context is
+// done. The first start always comes from [Loop.ApplyStatus], which _main
+// applies when the proxy is enabled at start.
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
-	if *l.state.GetSettings().Enabled {
-		// Started without [Loop.ApplyStatus], so nothing waits on the running channel.
-		l.userTrigger = false
-	} else {
-		select {
-		case <-l.start:
-		case <-ctx.Done():
-			return
-		}
+	select {
+	case <-l.start:
+	case <-ctx.Done():
+		return
 	}
 
-	for firstRun := true; ctx.Err() == nil; firstRun = false {
-		if !firstRun {
-			// Right before the next server, so that every addressSet made
-			// is closed by setAddress below.
-			l.resetAddress()
-		}
+	for ctx.Err() == nil {
+		l.resetAddress()
 		runCtx, runCancel := context.WithCancel(ctx)
 
 		settings := l.state.GetSettings()

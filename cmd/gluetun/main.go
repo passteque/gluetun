@@ -508,6 +508,17 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	)
 	go httpProxyLooper.Run(httpProxyCtx, httpProxyDone)
 	otherGroupHandler.Add(httpProxyHandler)
+	if *allSettings.HTTPProxy.Enabled {
+		// Start the proxy the way a user would, so the loop only ever waits on
+		// the start signal.
+		_, err = httpProxyLooper.ApplyStatus(ctx, constants.Running)
+		if err != nil {
+			// Only possible with a done context: the loop returned without taking
+			// the start signal, which means the program is shutting down. Keep on
+			// going so the shutdown sequence runs and exits with code 0.
+			logger.Warnf("starting http proxy: %s", err)
+		}
+	}
 
 	shadowsocksLooper := shadowsocks.NewLoop(allSettings.Shadowsocks,
 		logger.New(log.SetComponent("shadowsocks")))

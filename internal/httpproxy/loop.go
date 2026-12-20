@@ -23,9 +23,9 @@ type Loop struct {
 	start         chan struct{}
 	userTrigger   bool
 	backoffTime   time.Duration
-	// listeningAddress is the address of the current run's server, set
-	// once addressSet is closed. Each run of the loop after the first makes
-	// a new addressSet, so that a restart does not return the previous address.
+	// listeningAddress is the address of the current run's server, set once
+	// addressSet is closed. Each run of the loop resets both, so a restart
+	// does not return the previous server's address.
 	listeningAddress string
 	addressSet       chan struct{}
 	addressMutex     sync.Mutex
@@ -70,12 +70,19 @@ func (l *Loop) GetAddress() string {
 	return l.listeningAddress
 }
 
-// resetAddress makes GetAddress block until the new run's server listens.
+// resetAddress forgets the address of the previous run. It only makes a new
+// addressSet once the previous one has been closed by [Loop.setAddress], so
+// that a [Loop.GetAddress] call waiting on it is not waiting forever.
 func (l *Loop) resetAddress() {
 	l.addressMutex.Lock()
 	defer l.addressMutex.Unlock()
+
 	l.listeningAddress = ""
-	l.addressSet = make(chan struct{})
+	select {
+	case <-l.addressSet:
+		l.addressSet = make(chan struct{})
+	default:
+	}
 }
 
 func (l *Loop) setAddress(address string) {

@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func Test_HTTPProxy_SetDefaults(t *testing.T) {
+func Test_HTTPProxy_setDefaults(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -57,7 +57,7 @@ func Test_HTTPProxy_SetDefaults(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			testCase.settings.SetDefaults()
+			testCase.settings.setDefaults()
 
 			assert.Equal(t, testCase.expected, testCase.settings)
 		})
@@ -201,7 +201,7 @@ func Test_HTTPProxy_String(t *testing.T) {
 	t.Parallel()
 
 	defaults := HTTPProxy{Enabled: new(true)}
-	defaults.SetDefaults()
+	defaults.setDefaults()
 
 	testCases := map[string]struct {
 		settings HTTPProxy

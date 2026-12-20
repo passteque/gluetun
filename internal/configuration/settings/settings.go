@@ -135,7 +135,7 @@ func (s *Settings) SetDefaults() {
 	s.Log.setDefaults()
 	s.Firewall.setDefaults(s.Log.Level)
 	s.Health.SetDefaults()
-	s.HTTPProxy.SetDefaults()
+	s.HTTPProxy.setDefaults()
 	s.Log.setDefaults()
 	s.Metrics.setDefaults()
 	s.IPv6.setDefaults()
