@@ -11,9 +11,13 @@ import (
 func (p *Provider) GetConnection(ctx context.Context, selection settings.ServerSelection, ipv6Supported bool) (
 	connection models.Connection, err error,
 ) {
-	// NordVPN is moving its OpenVPN endpoints from tcp 443 to tcp 80,
-	// and from udp 1194 to udp 53, see https://github.com/passteque/gluetun/issues/3572
-	defaults := utils.NewConnectionDefaults(80, 53, 51820) //nolint:mnd
+	// NordVPN serves its v2 OpenVPN template on tcp 80 and udp 53, and the legacy
+	// one on tcp 443 and udp 1194, servers being converted one at a time.
+	// Every server serves tcp 80, but udp 53 is often intercepted by local DNS
+	// filters, so udp 1194 - served by every server - stays the UDP default.
+	// See https://github.com/passteque/gluetun/issues/3572
+	// and https://github.com/passteque/gluetun/issues/3612
+	defaults := utils.NewConnectionDefaults(80, 1194, 51820) //nolint:mnd
 	return utils.GetConnection(ctx, p.Name(),
 		p.storage, selection, defaults, ipv6Supported, p.connPicker)
 }
