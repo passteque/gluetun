@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	"github.com/qdm12/dns/v2/pkg/middlewares/filter/mapfilter"
@@ -27,6 +28,7 @@ type Loop struct {
 	client         *http.Client
 	logger         Logger
 	userTrigger    bool
+	listsLoaded    atomic.Bool // block lists downloaded at least once
 	start          <-chan struct{}
 	running        chan<- models.LoopStatus
 	stop           <-chan struct{}
@@ -41,6 +43,7 @@ const defaultBackoffTime = 10 * time.Second
 
 func NewLoop(settings settings.DNS,
 	client *http.Client, logger Logger, localSubnets []netip.Prefix,
+	localResolvers []netip.Addr,
 ) (loop *Loop, err error) {
 	start := make(chan struct{})
 	running := make(chan models.LoopStatus)
@@ -59,23 +62,24 @@ func NewLoop(settings settings.DNS,
 	}
 
 	return &Loop{
-		statusManager: statusManager,
-		state:         state,
-		server:        nil,
-		filter:        filter,
-		localSubnets:  localSubnets,
-		resolvConf:    "/etc/resolv.conf",
-		client:        client,
-		logger:        logger,
-		userTrigger:   true,
-		start:         start,
-		running:       running,
-		stop:          stop,
-		stopped:       stopped,
-		updateTicker:  updateTicker,
-		backoffTime:   defaultBackoffTime,
-		timeNow:       time.Now,
-		timeSince:     time.Since,
+		statusManager:  statusManager,
+		state:          state,
+		server:         nil,
+		filter:         filter,
+		localResolvers: localResolvers,
+		localSubnets:   localSubnets,
+		resolvConf:     "/etc/resolv.conf",
+		client:         client,
+		logger:         logger,
+		userTrigger:    true,
+		start:          start,
+		running:        running,
+		stop:           stop,
+		stopped:        stopped,
+		updateTicker:   updateTicker,
+		backoffTime:    defaultBackoffTime,
+		timeNow:        time.Now,
+		timeSince:      time.Since,
 	}, nil
 }
 

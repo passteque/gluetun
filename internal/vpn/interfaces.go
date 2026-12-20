@@ -90,8 +90,7 @@ type Linker interface {
 }
 
 type DNSLoop interface {
-	ApplyStatus(ctx context.Context, status models.LoopStatus) (
-		outcome string, err error)
+	OnInternet(ctx context.Context)
 	GetSettings() (settings settings.DNS)
 }
 

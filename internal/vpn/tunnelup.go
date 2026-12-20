@@ -84,7 +84,9 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		}
 	}
 
-	_, _ = l.dnsLooper.ApplyStatus(ctx, constants.Running)
+	// The DNS server has been started at program start; it now has internet
+	// connectivity to download its block lists.
+	l.dnsLooper.OnInternet(ctx)
 
 	<-l.healthDone // make sure the health checker is stopped before restarting it
 	icmpTargetIPs := l.healthSettings.ICMPTargetIPs
