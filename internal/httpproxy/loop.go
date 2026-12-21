@@ -2,6 +2,7 @@ package httpproxy
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -17,11 +18,14 @@ type Loop struct {
 	// Other objects
 	logger Logger
 	// Internal channels and locks
-	running       chan models.LoopStatus
-	stop, stopped chan struct{}
-	start         chan struct{}
-	userTrigger   bool
-	backoffTime   time.Duration
+	running          chan models.LoopStatus
+	stop, stopped    chan struct{}
+	start            chan struct{}
+	userTrigger      bool
+	backoffTime      time.Duration
+	listeningAddress string
+	addressSet       chan struct{}
+	addressMutex     sync.Mutex
 }
 
 const defaultBackoffTime = 10 * time.Second
@@ -46,7 +50,43 @@ func NewLoop(logger Logger, settings settings.HTTPProxy) *Loop {
 		stopped:       stopped,
 		userTrigger:   true,
 		backoffTime:   defaultBackoffTime,
+		addressSet:    make(chan struct{}),
 	}
+}
+
+// GetAddress obtains the address the HTTP proxy server of the current run
+// is listening on. It blocks until that server listens, or fails to
+// listen, in which case it returns the empty string.
+func (l *Loop) GetAddress() string {
+	l.addressMutex.Lock()
+	addressSet := l.addressSet
+	l.addressMutex.Unlock()
+	<-addressSet
+	l.addressMutex.Lock()
+	defer l.addressMutex.Unlock()
+	return l.listeningAddress
+}
+
+// resetAddress forgets the address of the previous run. It only makes a new
+// addressSet once the previous one has been closed by [Loop.setAddress], so
+// that a [Loop.GetAddress] call waiting on it is not waiting forever.
+func (l *Loop) resetAddress() {
+	l.addressMutex.Lock()
+	defer l.addressMutex.Unlock()
+
+	l.listeningAddress = ""
+	select {
+	case <-l.addressSet:
+		l.addressSet = make(chan struct{})
+	default:
+	}
+}
+
+func (l *Loop) setAddress(address string) {
+	l.addressMutex.Lock()
+	defer l.addressMutex.Unlock()
+	l.listeningAddress = address
+	close(l.addressSet)
 }
 
 func (l *Loop) logAndWait(ctx context.Context, err error) {

@@ -497,6 +497,12 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		"http proxy", goroutine.OptionTimeout(defaultShutdownTimeout))
 	go httpProxyLooper.Run(httpProxyCtx, httpProxyDone)
 	otherGroupHandler.Add(httpProxyHandler)
+	if *allSettings.HTTPProxy.Enabled {
+		_, err = httpProxyLooper.ApplyStatus(ctx, constants.Running)
+		if err != nil {
+			logger.Warnf("starting http proxy: %s", err)
+		}
+	}
 
 	shadowsocksLooper := shadowsocks.NewLoop(allSettings.Shadowsocks,
 		logger.New(log.SetComponent("shadowsocks")))
