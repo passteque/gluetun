@@ -18,3 +18,17 @@ func SkipWithoutTun(t *testing.T) {
 	t.Helper()
 	t.Skip("skipping test: the TUN device probe is only implemented on Linux")
 }
+
+// SkipWithoutRawSockets always skips the test, since the raw socket probe is only
+// implemented on Linux.
+func SkipWithoutRawSockets(t *testing.T) {
+	t.Helper()
+	t.Skip("skipping test: the raw socket probe is only implemented on Linux")
+}
+
+// SkipWithoutRawNetworking always skips the test, since the raw socket and default
+// route probes are only implemented on Linux.
+func SkipWithoutRawNetworking(t *testing.T) {
+	t.Helper()
+	t.Skip("skipping test: the raw networking probe is only implemented on Linux")
+}

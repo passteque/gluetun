@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/ProtonMail/go-srp v0.0.7
-	github.com/amnezia-vpn/amneziawg-go/v3 v3.0.3
+	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
 	github.com/breml/rootcerts v0.3.9
 	github.com/fatih/color v1.19.0
 	github.com/jsimonetti/rtnetlink v1.4.2
@@ -33,7 +33,7 @@ require (
 	go.uber.org/mock v0.6.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20230429144221-925a1e7659e6
 	google.golang.org/protobuf v1.36.12

@@ -38,6 +38,7 @@ func (s *Service) Start(ctx context.Context) (runError <-chan error, err error) 
 		Gateway:        gateway,
 		InternalIP:     internalIP,
 		Client:         s.client,
+		ServerIP:       s.settings.ServerIP,
 		ServerName:     s.settings.ServerName,
 		Hostname:       s.settings.Hostname,
 		CanPortForward: s.settings.CanPortForward,

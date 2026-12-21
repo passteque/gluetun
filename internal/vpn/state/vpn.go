@@ -26,7 +26,13 @@ func (s *State) SetSettings(ctx context.Context, vpn settings.VPN) (
 	}
 	s.vpn = vpn
 	s.settingsMu.Unlock()
-	_, _ = s.statusApplier.ApplyStatus(ctx, constants.Stopped)
-	outcome, _ = s.statusApplier.ApplyStatus(ctx, constants.Running)
+	_, err := s.statusApplier.ApplyStatus(ctx, constants.Stopped)
+	if err != nil {
+		return "restarting the loop: " + err.Error()
+	}
+	outcome, err = s.statusApplier.ApplyStatus(ctx, constants.Running)
+	if err != nil {
+		return "restarting the loop: " + err.Error()
+	}
 	return outcome
 }

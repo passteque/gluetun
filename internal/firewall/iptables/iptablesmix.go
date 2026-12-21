@@ -2,11 +2,15 @@ package iptables
 
 import (
 	"context"
+	"fmt"
 )
 
 func (c *Config) runMixedIptablesInstructions(ctx context.Context, instructions []string) error {
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestore(ctx)
 	if err != nil {
@@ -23,8 +27,11 @@ func (c *Config) runMixedIptablesInstructions(ctx context.Context, instructions 
 }
 
 func (c *Config) runMixedIptablesInstruction(ctx context.Context, instruction string) error {
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestore(ctx)
 	if err != nil {
