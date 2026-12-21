@@ -50,8 +50,11 @@ func (c *Config) runIptablesInstructionsNoSave(ctx context.Context, instructions
 }
 
 func (c *Config) runIptablesInstruction(ctx context.Context, instruction string) error {
-	c.iptablesMutex.Lock() // only one iptables command at once
-	defer c.iptablesMutex.Unlock()
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestoreIPv4(ctx)
 	if err != nil {
@@ -167,8 +170,11 @@ func (c *Config) AcceptOutputPublicOnlyNewTraffic(ctx context.Context,
 	appendToBoth("-I OUTPUT -j " + publicOnlyChainName)
 	appendToBoth("-I OUTPUT -m conntrack --ctstate RELATED,ESTABLISHED -m connmark --mark 0x567 -j ACCEPT")
 
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestore(ctx)
 	if err != nil {
@@ -232,8 +238,11 @@ func (c *Config) targetOutputPublicTraffic(ctx context.Context,
 	}
 	appendToBoth("-I OUTPUT -j " + publicOnlyChainName)
 
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err := c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestore(ctx)
 	if err != nil {
@@ -441,8 +450,11 @@ func (c *Config) RedirectPort(ctx context.Context, intf string,
 		interfaceFlag = ""
 	}
 
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err = c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestore(ctx)
 	if err != nil {
@@ -507,8 +519,11 @@ func (c *Config) RunUserPostRules(ctx context.Context, filepath string) error {
 	}
 	lines := strings.Split(string(b), "\n")
 
-	c.iptablesMutex.Lock()
-	defer c.iptablesMutex.Unlock()
+	err = c.rulesetLock.Lock(ctx)
+	if err != nil {
+		return fmt.Errorf("waiting for the ruleset lock: %w", err)
+	}
+	defer c.rulesetLock.Unlock()
 
 	restore, err := c.saveAndRestore(ctx)
 	if err != nil {

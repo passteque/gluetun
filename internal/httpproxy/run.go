@@ -6,27 +6,30 @@ import (
 	"github.com/qdm12/gluetun/internal/constants"
 )
 
+// Run runs the loop, waiting for a start signal before running a server and
+// setting the listening address, and stopping the server when the context is
+// done. The first start always comes from [Loop.ApplyStatus].
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
-	if !*l.state.GetSettings().Enabled {
-		select {
-		case <-l.start:
-		case <-ctx.Done():
-			return
-		}
+	select {
+	case <-l.start:
+	case <-ctx.Done():
+		return
 	}
 
 	for ctx.Err() == nil {
+		l.resetAddress()
 		runCtx, runCancel := context.WithCancel(ctx)
 
 		settings := l.state.GetSettings()
 		server := New(runCtx, settings.ListeningAddress, l.logger,
 			*settings.Stealth, *settings.Log, *settings.User,
-			*settings.Password, settings.ReadHeaderTimeout, settings.ReadTimeout)
+			*settings.Password, settings.ReadHeaderTimeout, *settings.ReadTimeout)
 
 		errorCh := make(chan error)
 		go server.Run(runCtx, errorCh)
+		l.setAddress(server.GetAddress())
 
 		// TODO stable timer, check Shadowsocks
 		if l.userTrigger {

@@ -12,7 +12,7 @@
 - Support multiple connections in custom ovpn
 - Automate IPv6 detection for OpenVPN
 
-## Gluetun V4
+## Gluetun v4
 
 - Remove retro environment variables:
   - `PORT`

@@ -113,11 +113,6 @@ func noServerFoundError(selection settings.ServerSelection) (err error) {
 		messageParts = append(messageParts, part)
 	}
 
-	if *selection.OpenVPN.PIAEncPreset != "" {
-		part := "encryption preset " + *selection.OpenVPN.PIAEncPreset
-		messageParts = append(messageParts, part)
-	}
-
 	if *selection.FreeOnly {
 		messageParts = append(messageParts, "free tier only")
 	}

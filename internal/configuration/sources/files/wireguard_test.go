@@ -63,11 +63,15 @@ DNS = 193.138.218.74
 
 [Peer]
 PresharedKey = YJ680VN+dGrdsWNjSFqZ6vvwuiNhbq502ZL3G7Q3o3g=
+AllowedIPs = 0.0.0.0/0,::/0
+PersistentKeepalive = 25
 `,
 			wireguard: WireguardConfig{
-				PrivateKey:   ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
-				PreSharedKey: ptrTo("YJ680VN+dGrdsWNjSFqZ6vvwuiNhbq502ZL3G7Q3o3g="),
-				Addresses:    ptrTo("10.38.22.35/32"),
+				PrivateKey:          ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				PreSharedKey:        ptrTo("YJ680VN+dGrdsWNjSFqZ6vvwuiNhbq502ZL3G7Q3o3g="),
+				Addresses:           ptrTo("10.38.22.35/32"),
+				AllowedIPs:          ptrTo("0.0.0.0/0,::/0"),
+				PersistentKeepalive: ptrTo("25"),
 			},
 		},
 	}
@@ -97,9 +101,8 @@ func Test_parseWireguardInterfaceSection(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		iniData    string
-		privateKey *string
-		addresses  *string
+		iniData  string
+		expected WireguardConfig
 	}{
 		"no_fields": {
 			iniData: `[Interface]`,
@@ -108,7 +111,7 @@ func Test_parseWireguardInterfaceSection(t *testing.T) {
 			iniData: `[Interface]
 PrivateKey = x
 `,
-			privateKey: ptrTo("x"),
+			expected: WireguardConfig{PrivateKey: ptrTo("x")},
 		},
 		"all_fields": {
 			iniData: `
@@ -116,8 +119,10 @@ PrivateKey = x
 PrivateKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
 Address = 10.38.22.35/32
 `,
-			privateKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
-			addresses:  ptrTo("10.38.22.35/32"),
+			expected: WireguardConfig{
+				PrivateKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				Addresses:  ptrTo("10.38.22.35/32"),
+			},
 		},
 	}
 
@@ -130,10 +135,10 @@ Address = 10.38.22.35/32
 			iniSection, err := iniFile.GetSection("Interface")
 			require.NoError(t, err)
 
-			privateKey, addresses := parseWireguardInterfaceSection(iniSection)
+			config := WireguardConfig{}
+			parseWireguardInterfaceSection(iniSection, &config)
 
-			assert.Equal(t, testCase.privateKey, privateKey)
-			assert.Equal(t, testCase.addresses, addresses)
+			assert.Equal(t, testCase.expected, config)
 		})
 	}
 }
@@ -142,48 +147,56 @@ func Test_parseWireguardPeerSection(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		iniData      string
-		preSharedKey *string
-		publicKey    *string
-		endpointIP   *string
-		endpointPort *string
-		errMessage   string
+		iniData  string
+		expected WireguardConfig
 	}{
 		"public key set": {
 			iniData: `[Peer]
 PublicKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=`,
-			publicKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+			expected: WireguardConfig{PublicKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=")},
 		},
 		"endpoint_only_host": {
 			iniData: `[Peer]
 Endpoint = x`,
-			endpointIP: ptrTo("x"),
+			expected: WireguardConfig{EndpointIP: ptrTo("x")},
 		},
 		"endpoint_no_port": {
 			iniData: `[Peer]
 Endpoint = x:`,
-			endpointIP:   ptrTo("x"),
-			endpointPort: ptrTo(""),
+			expected: WireguardConfig{
+				EndpointIP:   ptrTo("x"),
+				EndpointPort: ptrTo(""),
+			},
 		},
 		"valid_endpoint": {
 			iniData: `[Peer]
 Endpoint = 1.2.3.4:51820`,
-			endpointIP:   ptrTo("1.2.3.4"),
-			endpointPort: ptrTo("51820"),
+			expected: WireguardConfig{
+				EndpointIP:   ptrTo("1.2.3.4"),
+				EndpointPort: ptrTo("51820"),
+			},
 		},
 		"all_set": {
 			iniData: `[Peer]
 PublicKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
-Endpoint = 1.2.3.4:51820`,
-			publicKey:    ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
-			endpointIP:   ptrTo("1.2.3.4"),
-			endpointPort: ptrTo("51820"),
+Endpoint = 1.2.3.4:51820
+AllowedIPs = 0.0.0.0/0,::/0
+PersistentKeepalive = 25-35`,
+			expected: WireguardConfig{
+				PublicKey:           ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				EndpointIP:          ptrTo("1.2.3.4"),
+				EndpointPort:        ptrTo("51820"),
+				AllowedIPs:          ptrTo("0.0.0.0/0,::/0"),
+				PersistentKeepalive: ptrTo("25-35"),
+			},
 		},
 		"ipv6_endpoint": {
 			iniData: `[Peer]
 Endpoint = [2a02:bbbb:aaaa:8075::10]:51820`,
-			endpointIP:   ptrTo("2a02:bbbb:aaaa:8075::10"),
-			endpointPort: ptrTo("51820"),
+			expected: WireguardConfig{
+				EndpointIP:   ptrTo("2a02:bbbb:aaaa:8075::10"),
+				EndpointPort: ptrTo("51820"),
+			},
 		},
 	}
 
@@ -196,18 +209,10 @@ Endpoint = [2a02:bbbb:aaaa:8075::10]:51820`,
 			iniSection, err := iniFile.GetSection("Peer")
 			require.NoError(t, err)
 
-			preSharedKey, publicKey, endpointIP,
-				endpointPort := parseWireguardPeerSection(iniSection)
+			config := WireguardConfig{}
+			parseWireguardPeerSection(iniSection, &config)
 
-			assert.Equal(t, testCase.preSharedKey, preSharedKey)
-			assert.Equal(t, testCase.publicKey, publicKey)
-			assert.Equal(t, testCase.endpointIP, endpointIP)
-			assert.Equal(t, testCase.endpointPort, endpointPort)
-			if testCase.errMessage != "" {
-				assert.EqualError(t, err, testCase.errMessage)
-			} else {
-				assert.NoError(t, err)
-			}
+			assert.Equal(t, testCase.expected, config)
 		})
 	}
 }

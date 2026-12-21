@@ -80,19 +80,19 @@ func Test_Provider_GetConnection(t *testing.T) {
 			storage.EXPECT().FilterServers(provider, testCase.selection).
 				Return(testCase.filteredServers, testCase.storageErr)
 
-			unzipper := (common.Unzipper)(nil)
-			warner := (common.Warner)(nil)
-			parallelResolver := (common.ParallelResolver)(nil)
+			unzipper := common.Unzipper(nil)
+			warner := common.Warner(nil)
+			parallelResolver := common.ParallelResolver(nil)
 			provider := New(storage, unzipper, warner, parallelResolver)
 
 			if testCase.panicMessage != "" {
 				assert.PanicsWithValue(t, testCase.panicMessage, func() {
-					_, _ = provider.GetConnection(testCase.selection, testCase.ipv6Supported)
+					_, _ = provider.GetConnection(t.Context(), testCase.selection, testCase.ipv6Supported)
 				})
 				return
 			}
 
-			connection, err := provider.GetConnection(testCase.selection, testCase.ipv6Supported)
+			connection, err := provider.GetConnection(t.Context(), testCase.selection, testCase.ipv6Supported)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)

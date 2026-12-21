@@ -24,6 +24,11 @@ type Provider struct {
 	ServerSelection ServerSelection `json:"server_selection"`
 	// PortForwarding is the settings about port forwarding.
 	PortForwarding PortForwarding `json:"port_forwarding"`
+	// AllowAPIWithoutVPN is true to allow API communication with the VPN
+	// provider when the VPN is not connected yet, to get dynamic information
+	// such as the default ports. It is off by default to keep no networking
+	// possible outside of the VPN tunnel.
+	AllowAPIWithoutVPN *bool `json:"allow_api_without_vpn"`
 }
 
 // TODO v4 remove pointer for receiver (because of Surfshark).
@@ -73,9 +78,10 @@ func (p *Provider) validate(vpnType string, filterChoicesGetter FilterChoicesGet
 
 func (p *Provider) copy() (copied Provider) {
 	return Provider{
-		Name:            p.Name,
-		ServerSelection: p.ServerSelection.copy(),
-		PortForwarding:  p.PortForwarding.Copy(),
+		Name:               p.Name,
+		ServerSelection:    p.ServerSelection.copy(),
+		PortForwarding:     p.PortForwarding.Copy(),
+		AllowAPIWithoutVPN: gosettings.CopyPointer(p.AllowAPIWithoutVPN),
 	}
 }
 
@@ -83,12 +89,14 @@ func (p *Provider) overrideWith(other Provider) {
 	p.Name = gosettings.OverrideWithComparable(p.Name, other.Name)
 	p.ServerSelection.overrideWith(other.ServerSelection)
 	p.PortForwarding.OverrideWith(other.PortForwarding)
+	p.AllowAPIWithoutVPN = gosettings.OverrideWithPointer(p.AllowAPIWithoutVPN, other.AllowAPIWithoutVPN)
 }
 
 func (p *Provider) setDefaults() {
 	p.Name = gosettings.DefaultComparable(p.Name, providers.PrivateInternetAccess)
 	p.PortForwarding.setDefaults()
 	p.ServerSelection.setDefaults(p.Name, *p.PortForwarding.Enabled)
+	p.AllowAPIWithoutVPN = gosettings.DefaultPointer(p.AllowAPIWithoutVPN, false)
 }
 
 func (p Provider) String() string {
@@ -100,6 +108,9 @@ func (p Provider) toLinesNode() (node *gotree.Node) {
 	node.Appendf("Name: %s", p.Name)
 	node.AppendNode(p.ServerSelection.toLinesNode())
 	node.AppendNode(p.PortForwarding.toLinesNode())
+	if *p.AllowAPIWithoutVPN {
+		node.Append("Allow API without VPN: yes")
+	}
 	return node
 }
 
@@ -114,6 +125,11 @@ func (p *Provider) read(r *reader.Reader, vpnType string) (err error) {
 	err = p.PortForwarding.read(r)
 	if err != nil {
 		return fmt.Errorf("port forwarding: %w", err)
+	}
+
+	p.AllowAPIWithoutVPN, err = r.BoolPtr("ALLOW_API_WITHOUT_VPN")
+	if err != nil {
+		return err
 	}
 
 	return nil

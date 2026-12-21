@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
-	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/openvpn/extract"
 	"github.com/qdm12/gluetun/internal/provider"
+	"github.com/qdm12/gluetun/internal/restrictednet"
 	"github.com/qdm12/gluetun/internal/updater/resolver"
 	"github.com/qdm12/gosettings/reader"
 )
@@ -32,20 +32,14 @@ type ParallelResolver interface {
 		hostToIPs map[string][]netip.Addr, warnings []string, err error)
 }
 
-type IPFetcher interface {
-	String() string
-	CanFetchAnyIP() bool
-	FetchInfo(ctx context.Context, ip netip.Addr) (data models.PublicIP, err error)
-}
-
 type IPv6Checker interface {
 	FindIPv6SupportLevel(ctx context.Context,
 		checkAddresses []netip.AddrPort, firewall netlink.Firewall,
 	) (level netlink.IPv6SupportLevel, err error)
 }
 
-func (c *CLI) OpenvpnConfig(logger OpenvpnConfigLogger, reader *reader.Reader,
-	ipv6Checker IPv6Checker,
+func (c *CLI) OpenvpnConfig(ctx context.Context, logger OpenvpnConfigLogger,
+	reader *reader.Reader, ipv6Checker IPv6Checker,
 ) error {
 	storage, err := setupStorage(newNoopLogger())
 	if err != nil {
@@ -59,7 +53,7 @@ func (c *CLI) OpenvpnConfig(logger OpenvpnConfigLogger, reader *reader.Reader,
 	}
 	allSettings.SetDefaults()
 
-	ipv6SupportLevel, err := ipv6Checker.FindIPv6SupportLevel(context.Background(),
+	ipv6SupportLevel, err := ipv6Checker.FindIPv6SupportLevel(ctx,
 		allSettings.IPv6.CheckAddresses, &noopFirewall{})
 	if err != nil {
 		return fmt.Errorf("checking for IPv6 support: %w", err)
@@ -71,18 +65,20 @@ func (c *CLI) OpenvpnConfig(logger OpenvpnConfigLogger, reader *reader.Reader,
 	}
 
 	// Unused by this CLI command
-	unzipper := (Unzipper)(nil)
+	unzipper := Unzipper(nil)
 	client := (*http.Client)(nil)
-	warner := (Warner)(nil)
-	parallelResolver := (ParallelResolver)(nil)
-	ipFetcher := (IPFetcher)(nil)
+	warner := Warner(nil)
+	parallelResolver := ParallelResolver(nil)
 	openvpnFileExtractor := extract.New()
 
+	const allowAPIWithoutVPN = false
 	providers := provider.NewProviders(storage, time.Now, warner, client,
-		unzipper, parallelResolver, ipFetcher, openvpnFileExtractor, allSettings.Updater)
+		unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater,
+		(*restrictednet.Client)(nil), allowAPIWithoutVPN)
 	providerConf := providers.Get(allSettings.VPN.Provider.Name)
-	connection, err := providerConf.GetConnection(
-		allSettings.VPN.Provider.ServerSelection, ipv6SupportLevel == netlink.IPv6Internet)
+	connection, err := providerConf.GetConnection(ctx,
+		allSettings.VPN.Provider.ServerSelection, ipv6SupportLevel == netlink.IPv6Internet,
+	)
 	if err != nil {
 		return err
 	}

@@ -3,20 +3,11 @@ package dns
 import (
 	"context"
 
-	"github.com/qdm12/dns/v2/pkg/nameserver"
 	"github.com/qdm12/gluetun/internal/constants"
 )
 
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
-
-	var err error
-	settings := l.GetSettings()
-	l.localResolvers, err = nameserver.GetPrivateDNSServersWithPublicCIDRsAsLocal(settings.PublicNameserverCIDRsAsLocal)
-	if err != nil {
-		l.logger.Error("getting private DNS servers: " + err.Error())
-		return
-	}
 
 	select {
 	case <-l.start:
@@ -25,21 +16,17 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	}
 
 	for ctx.Err() == nil {
-		// Upper scope variables for the DNS forwarder server only
-		// Their values are to be used if DOT=off
+		// Upper scope variable for the DNS forwarder server only,
+		// holding the channel of unexpected server errors.
 		var runError <-chan error
 
 		for {
-			settings = l.GetSettings()
+			settings := l.GetSettings()
 			var err error
-			if *settings.ServerEnabled { //nolint:nestif
+			if *settings.ServerEnabled {
 				runError, err = l.setupServer(ctx, settings)
 				if err == nil {
 					l.logger.Infof("ready and using DNS server with %s upstream resolvers", settings.UpstreamType)
-					err = l.updateFiles(ctx, settings)
-					if err != nil {
-						l.logger.Warn("downloading block lists failed, skipping: " + err.Error())
-					}
 					break
 				}
 			} else {
@@ -61,13 +48,6 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		l.signalOrSetStatus(constants.Running)
 
 		l.userTrigger = false
-
-		report, err := leakCheck(ctx, l.client)
-		if err != nil {
-			l.logger.Warnf("running leak check: %s", err)
-		} else {
-			l.logger.Infof("leak check report: %s", report)
-		}
 
 		exitLoop := l.runWait(ctx, runError)
 		if exitLoop {

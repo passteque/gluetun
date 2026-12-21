@@ -3,15 +3,13 @@
 package tcp
 
 import (
-	"errors"
 	"net/netip"
 	"testing"
 	"time"
 
-	"github.com/qdm12/gluetun/internal/command"
-	"github.com/qdm12/gluetun/internal/firewall"
-	"github.com/qdm12/gluetun/internal/firewall/iptables"
+	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/qdm12/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +17,8 @@ import (
 
 func Test_PathMTUDiscover(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutRawNetworking(t)
 
 	const tryTimeout = time.Second
 	deadline, ok := t.Deadline()
@@ -30,15 +30,8 @@ func Test_PathMTUDiscover(t *testing.T) {
 			maxTimeNeeded, timeLeft)
 	}
 
+	fw := firewalltest.New(t)
 	logger := log.New(log.SetLevel(log.LevelDebug))
-
-	cmder := command.New()
-	const implementation = "auto"
-	fw, err := firewall.NewConfig(t.Context(), implementation, logger, logger, cmder, nil, nil, nil)
-	if errors.Is(err, iptables.ErrNotSupported) {
-		t.Skipf("iptables not supported: %s", err)
-	}
-	require.NoError(t, err, "creating firewall config")
 
 	dsts := []netip.AddrPort{
 		netip.AddrPortFrom(netip.AddrFrom4([4]byte{1, 1, 1, 1}), 53),

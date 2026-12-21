@@ -12,6 +12,9 @@ import (
 // current status and status requested, such that its next status
 // matches the requested one. It is thread safe and a synchronous call
 // since it waits to the loop to fully change its status.
+// It returns the context error and leaves the status as it was found
+// if the loop does not take the signal, for example because it has
+// already stopped on a canceled context.
 func (s *State) ApplyStatus(ctx context.Context, status models.LoopStatus) (
 	outcome string, err error,
 ) {
@@ -36,7 +39,12 @@ func (s *State) ApplyStatus(ctx context.Context, status models.LoopStatus) (
 
 		s.status = constants.Starting
 		s.statusMu.Unlock()
-		s.start <- struct{}{}
+		select {
+		case s.start <- struct{}{}:
+		case <-ctx.Done():
+			s.SetStatus(existingStatus)
+			return "", fmt.Errorf("sending the start signal: %w", ctx.Err())
+		}
 
 		// Wait for the loop to react to the start signal
 		newStatus := constants.Starting // for canceled context
@@ -56,7 +64,12 @@ func (s *State) ApplyStatus(ctx context.Context, status models.LoopStatus) (
 
 		s.status = constants.Stopping
 		s.statusMu.Unlock()
-		s.stop <- struct{}{}
+		select {
+		case s.stop <- struct{}{}:
+		case <-ctx.Done():
+			s.SetStatus(existingStatus)
+			return "", fmt.Errorf("sending the stop signal: %w", ctx.Err())
+		}
 
 		// Wait for the loop to react to the stop signal
 		newStatus := constants.Stopping // for canceled context

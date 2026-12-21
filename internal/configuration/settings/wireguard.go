@@ -68,7 +68,7 @@ func (w Wireguard) validate(vpnProvider string, ipv6Supported, amneziawg bool) (
 	if err != nil {
 		err = fmt.Errorf("private key is not valid: %w", err)
 		if vpnProvider == providers.Nordvpn &&
-			err.Error() == "wgtypes: incorrect key size: 48" {
+			strings.HasSuffix(err.Error(), "wgtypes: incorrect key size: 48") {
 			err = fmt.Errorf("%w - you might be using your access token instead of the Wireguard private key", err)
 		}
 		return err
@@ -178,7 +178,7 @@ func (w *Wireguard) setDefaults(vpnProvider string) {
 			netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 2, 0, 2}), netip.IPv4Unspecified().BitLen()),
 			// 2a07:b944::2:2/128
 			netip.PrefixFrom(
-				netip.AddrFrom16([16]byte{0x2a, 0x07, 0xb9, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00}), //nolint:lll
+				netip.AddrFrom16([16]byte{0x2a, 0x07, 0xb9, 0x44, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02}), //nolint:lll
 				netip.IPv6LinkLocalAllNodes().BitLen()),
 		}
 		w.Addresses = gosettings.DefaultSlice(w.Addresses, defaultAddresses)
@@ -280,9 +280,14 @@ func (w *Wireguard) read(r *reader.Reader, amneziaWG bool) (err error) {
 		return err // already wrapped
 	}
 
-	w.PersistentKeepaliveInterval, err = r.DurationPtr(prefix + "_PERSISTENT_KEEPALIVE_INTERVAL")
-	if err != nil {
-		return err
+	if !amneziaWG {
+		// AmneziaWG has its own AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL setting,
+		// read by the AmneziaWG settings instead, which accepts a range of seconds
+		// and, for backward compatibility, the duration format used here.
+		w.PersistentKeepaliveInterval, err = r.DurationPtr(prefix + "_PERSISTENT_KEEPALIVE_INTERVAL")
+		if err != nil {
+			return err
+		}
 	}
 
 	w.MTU, err = r.Uint32Ptr(prefix + "_MTU")

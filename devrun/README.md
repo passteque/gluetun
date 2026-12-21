@@ -1,4 +1,4 @@
-# devrun
+# `devrun`
 
 `devrun` is a small development helper for starting a local `qmcgaw/gluetun` Docker container with provider credentials stored in an encrypted file.
 

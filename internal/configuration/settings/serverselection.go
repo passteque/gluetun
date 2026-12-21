@@ -182,6 +182,20 @@ func validateServerFilters(settings ServerSelection, filterChoices models.Filter
 		return fmt.Errorf("the ISP specified is not valid: %w", err)
 	}
 
+	if vpnServiceProvider == providers.Custom {
+		switch len(settings.Hostnames) {
+		case 0:
+		case 1:
+			// Allow a single hostname to be specified for the custom provider in case
+			// the user wants to use VPN server side port forwarding with PIA
+			// which uses the hostname for TLS verification.
+			filterChoices.Hostnames = settings.Hostnames
+		default:
+			return fmt.Errorf("hostname is not valid: "+
+				"%d hostnames specified instead of 0 or 1 for the custom provider",
+				len(settings.Hostnames))
+		}
+	}
 	err = atLeastOneIsOneOfCaseInsensitive(settings.Hostnames, filterChoices.Hostnames, warner)
 	if err != nil {
 		return fmt.Errorf("the hostname specified is not valid: %w", err)
@@ -277,8 +291,13 @@ func validateFeatureFilters(settings ServerSelection, vpnServiceProvider string)
 		return errors.New("stream only filter is not supported")
 	case *settings.MultiHopOnly && vpnServiceProvider != providers.Surfshark:
 		return errors.New("multi hop only filter is not supported")
+	// PureVPN servers advertise port forwarding, but gluetun does not negotiate
+	// the forwarded port with them: it has to be enabled outside of gluetun,
+	// for example on the PureVPN website. The filter only keeps servers which
+	// support port forwarding.
 	case *settings.PortForwardOnly &&
-		!helpers.IsOneOf(vpnServiceProvider, providers.PrivateInternetAccess, providers.Protonvpn):
+		!helpers.IsOneOf(vpnServiceProvider,
+			providers.PrivateInternetAccess, providers.Protonvpn, providers.Purevpn):
 		return errors.New("port forwarding only filter is not supported")
 	case *settings.SecureCoreOnly && vpnServiceProvider != providers.Protonvpn:
 		return errors.New("secure core only filter is not supported")
@@ -350,7 +369,7 @@ func (ss *ServerSelection) setDefaults(vpnProvider string, portForwardingEnabled
 	defaultPortForwardOnly := portForwardingEnabled &&
 		helpers.IsOneOf(vpnProvider, providers.PrivateInternetAccess, providers.Protonvpn)
 	ss.PortForwardOnly = gosettings.DefaultPointer(ss.PortForwardOnly, defaultPortForwardOnly)
-	ss.OpenVPN.setDefaults(vpnProvider)
+	ss.OpenVPN.setDefaults()
 	ss.Wireguard.setDefaults()
 }
 

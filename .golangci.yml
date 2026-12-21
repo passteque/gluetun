@@ -18,6 +18,8 @@ run:
 
 linters:
   settings:
+    staticcheck:
+      checks: ["all", "-ST1000"] # turns on ST1003/16/20/21/22
     misspell:
       locale: US
     goconst:
@@ -32,6 +34,10 @@ linters:
         - "^(tcp|udp)$"
         # Server route strings
         - "^/status$"
+        - "^https$"
+        - "^<key>$"
+        - "^</key>$"
+        - "^auto$"
 
   exclusions:
     generated: lax
@@ -45,19 +51,27 @@ linters:
           - containedctx
           - dupl
           - err113
+          - goconst
           - maintidx
           - prealloc
         path: _test\.go
+      - linters:
+          - goconst
+        path: (hardcoded|locationdata)\.go
       - linters:
           - dupl
         path: internal\/server\/.+\.go
       - linters:
           - ireturn
-        text: returns interface \(golang\.org\/x\/sys\/unix\.Sockaddr\)
+        text: returns interface \((golang\.org\/x\/sys\/unix\.Sockaddr|go\.uber\.org\/mock\/gomock\.Matcher)\)
       - linters:
           - ireturn
         path: internal\/openvpn\/pkcs8\/descbc\.go
         text: newCipherDESCBCBlock returns interface \(github\.com\/youmark\/pkcs8\.Cipher\)
+      - linters:
+          - staticcheck
+        text: "ST1003: should not use ALL_CAPS in Go names; use CamelCase instead"
+        source: "^\t+(SOCK|AF|IPPROTO)_.+= unix\\.(SOCK|AF|IPPROTO)_.+$"
       - linters:
           - revive
         path: internal\/provider\/(common|utils)\/.+\.go

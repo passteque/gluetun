@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/netlink"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/qdm12/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +25,8 @@ func (n noopDebugLogger) Patch(_ ...log.Option)     {}
 
 func Test_AddAddresses_Integration(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutNetAdmin(t)
 
 	netlinker := netlink.New(&noopDebugLogger{})
 
@@ -70,6 +73,8 @@ func Test_AddAddresses_Integration(t *testing.T) {
 
 func Test_AddRule_Integration(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutNetAdmin(t)
 
 	logger := &noopDebugLogger{}
 	netlinker := netlink.New(logger)

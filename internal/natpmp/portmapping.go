@@ -41,7 +41,7 @@ func (c *Client) AddPortMapping(ctx context.Context, gateway netip.Addr,
 	binary.BigEndian.PutUint32(message[8:12], uint32(lifetimeSecondsFloat))
 
 	const responseSize = 16
-	response, err := c.rpc(ctx, gateway, message, responseSize)
+	response, err := c.rpc(ctx, gateway, message, responseSize, internalPort)
 	if err != nil {
 		return 0, 0, 0, 0, fmt.Errorf("executing remote procedure call: %w", err)
 	}

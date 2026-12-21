@@ -8,14 +8,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/firewall/firewalltest"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/pmtud/constants"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func Test_findHighestMSSDestination(t *testing.T) {
 	t.Parallel()
+
+	testcapabilities.SkipWithoutRawNetworking(t)
 
 	netlinker := netlink.New(&noopLogger{})
 	defaultMTU, err := findDefaultRouteMTU(netlinker)
@@ -24,7 +28,7 @@ func Test_findHighestMSSDestination(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 
 	families := []int{constants.AF_INET, constants.AF_INET6}
-	familyToFD, stop, err := startRawSockets(families, excludeMark)
+	familyToFD, stop, err := startRawSockets(families)
 	require.NoError(t, err)
 
 	tracker := newTracker(familyToFD)
@@ -47,7 +51,7 @@ func Test_findHighestMSSDestination(t *testing.T) {
 		netip.AddrPortFrom(netip.MustParseAddr("2001:4860:4860::8888"), 443),
 	}
 	const timeout = time.Second
-	fw := getFirewall(t)
+	fw := firewalltest.New(t)
 	logger := &noopLogger{}
 
 	dst, mss, err := findHighestMSSDestination(t.Context(), familyToFD, dsts,

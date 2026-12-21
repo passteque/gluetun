@@ -19,6 +19,9 @@ func (u *Unzipper) FetchAndExtract(ctx context.Context, url string) (
 	} else {
 		request.Header.Set("User-Agent", "gluetun")
 	}
+	if _, ok := ctx.Value(browserNavigationContextKey).(struct{}); ok {
+		request.Header.Set("Sec-Fetch-Mode", "navigate")
+	}
 
 	response, err := u.client.Do(request)
 	if err != nil {

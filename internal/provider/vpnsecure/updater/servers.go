@@ -13,17 +13,31 @@ import (
 func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 	servers []models.Server, err error,
 ) {
-	servers, err = fetchServers(ctx, u.client, u.warner)
+	locations, err := fetchLocations(ctx, u.client, u.warner)
 	if err != nil {
-		return nil, fmt.Errorf("fetching servers: %w", err)
-	} else if len(servers) < minServers {
-		return nil, fmt.Errorf("%w: %d and expected at least %d",
-			common.ErrNotEnoughServers, len(servers), minServers)
+		return nil, fmt.Errorf("fetching locations: %w", err)
 	}
 
-	hts := make(hostToServer, len(servers))
-	for _, server := range servers {
-		hts[server.Hostname] = server
+	serverCount := 0
+	for _, location := range locations {
+		serverCount += location.serverCount
+	}
+	if serverCount < minServers {
+		return nil, fmt.Errorf("%w: %d servers found and expected at least %d",
+			common.ErrNotEnoughServers, serverCount, minServers)
+	}
+
+	hts := make(hostToServer, serverCount)
+	for _, location := range locations {
+		city := location.city()
+		for number := 1; number <= location.serverCount; number++ {
+			hostname := location.hostname(number)
+			hts[hostname] = models.Server{
+				Country:  location.country,
+				City:     city,
+				Hostname: hostname,
+			}
+		}
 	}
 
 	hosts := hts.toHostsSlice()
@@ -37,12 +51,12 @@ func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 		return nil, err
 	}
 
-	if len(hostToIPs) < minServers {
-		return nil, fmt.Errorf("%w: %d and expected at least %d",
-			common.ErrNotEnoughServers, len(servers), minServers)
-	}
-
 	hts.adaptWithIPs(hostToIPs)
+
+	if len(hts) < minServers {
+		return nil, fmt.Errorf("%w: %d servers resolved and expected at least %d",
+			common.ErrNotEnoughServers, len(hts), minServers)
+	}
 
 	servers = hts.toServersSlice()
 

@@ -1,6 +1,7 @@
 package custom
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -10,7 +11,7 @@ import (
 )
 
 // GetConnection gets the connection from the OpenVPN configuration file.
-func (p *Provider) GetConnection(selection settings.ServerSelection, _ bool) (
+func (p *Provider) GetConnection(_ context.Context, selection settings.ServerSelection, _ bool) (
 	connection models.Connection, err error,
 ) {
 	switch selection.VPN {
@@ -44,6 +45,9 @@ func getOpenVPNConnection(extractor Extractor,
 		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
 	}
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
+	}
 
 	return connection, nil
 }
@@ -63,6 +67,9 @@ func getWireguardConnection(selection settings.ServerSelection) (
 		// Set the server name for PIA port forwarding code used
 		// together with the custom provider.
 		connection.ServerName = selection.Names[0]
+	}
+	if len(selection.Hostnames) > 0 {
+		connection.Hostname = selection.Hostnames[0]
 	}
 	return connection
 }

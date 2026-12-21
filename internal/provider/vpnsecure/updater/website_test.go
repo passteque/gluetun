@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/provider/common"
+	htmlutils "github.com/qdm12/gluetun/internal/updater/html"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/net/html"
 )
@@ -20,7 +21,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
-func Test_fetchServers(t *testing.T) {
+func Test_fetchLocations(t *testing.T) {
 	t.Parallel()
 
 	canceledCtx, cancel := context.WithCancel(context.Background())
@@ -30,7 +31,7 @@ func Test_fetchServers(t *testing.T) {
 		ctx            context.Context
 		responseStatus int
 		responseBody   io.ReadCloser
-		servers        []models.Server
+		locations      []location
 		errMessage     string
 	}{
 		"context_canceled": {
@@ -40,72 +41,21 @@ func Test_fetchServers(t *testing.T) {
 		"success_with_testdata": {
 			ctx:            context.Background(),
 			responseStatus: http.StatusOK,
-			responseBody: io.NopCloser(strings.NewReader(`
-<body data-controller="menu" class="locations">
-	<div id="servers" class="container mt-5 mt-lg-6">
-		<div class="col-12 box dark-gray d-lg-none">
-			<h3>
-				<span class="flag">🇦🇺</span>
-				Australia
-			</h3>
-			<div class="col-12 box white">
-				<table>
-					<thead>
-						<tr>
-							<th><div class="green-circle"></div></th>
-							<th>City</th>
-							<th class="right">AU #01</th>
-						</tr>
-					</thead>
-					<tbody>
-						<tr>
-							<td colspan="2">
-								WireGuard
-							</td>
-						</tr>
-						<tr>
-							<td colspan="2">
-								OpenVPN
-							</td>
-						</tr>
-						<tr>
-							<td colspan="2">
-								Stealth Mode
-							</td>
-						</tr>
-						<tr>
-							<td colspan="2">
-								Streaming
-							</td>
-						</tr>
-						<tr>
-							<td colspan="2">
-								Dedicated IP
-							</td>
-						</tr>
-						<tr>
-							<td colspan="2">
-								Fast (1Gbps)
-							</td>
-						</tr>
-						<tr>
-							<td colspan="2">
-								Adblocker
-							</td>
-						</tr>
-					</tbody>
-				</table>
-			</div>
-		</div>
-	</div>
-</body>
-			`)),
-			servers: []models.Server{
+			responseBody: io.NopCloser(strings.NewReader(locationHTML(`
+				<li class="loc" data-cc="au" data-r="ap" data-st="0">
+					<div class="loc-top">
+						<img src="/img/flags/au.svg" alt="" loading="lazy">
+						<h3>Australia</h3>
+						<span class="n">1 server</span>
+					</div>
+					<p class="loc-cities"><b>City:</b> Sydney</p>
+				</li>`))),
+			locations: []location{
 				{
-					Country:  "Australia",
-					City:     "City",
-					Hostname: "au1.isponeder.com",
-					Premium:  true,
+					country:     "Australia",
+					code:        "au",
+					serverCount: 1,
+					cities:      []string{"Sydney"},
 				},
 			},
 		},
@@ -119,7 +69,7 @@ func Test_fetchServers(t *testing.T) {
 			client := &http.Client{
 				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					assert.Equal(t, http.MethodGet, r.Method)
-					assert.Equal(t, r.URL.String(), "https://www.vpnsecure.me/locations/")
+					assert.Equal(t, "https://www.vpnsecure.me/locations/", r.URL.String())
 
 					ctxErr := r.Context().Err()
 					if ctxErr != nil {
@@ -136,14 +86,14 @@ func Test_fetchServers(t *testing.T) {
 
 			warner := common.NewMockWarner(ctrl)
 
-			servers, err := fetchServers(testCase.ctx, client, warner)
+			locations, err := fetchLocations(testCase.ctx, client, warner)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
 			} else {
 				assert.NoError(t, err)
 			}
-			assert.Equal(t, testCase.servers, servers)
+			assert.Equal(t, testCase.locations, locations)
 		})
 	}
 }
@@ -152,217 +102,103 @@ func Test_parseHTML(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		rootNode   *html.Node
-		servers    []models.Server
-		warnings   []string
-		errMessage string
+		rootNode    *html.Node
+		locations   []location
+		warnings    []string
+		errMessage  string
+		locationLen int
 	}{
 		"empty_html": {
 			rootNode:   parseTestHTML(t, ""),
-			errMessage: `HTML servers container div not found: in HTML code: <html><head></head><body></body></html>`,
+			errMessage: `HTML locations list not found: in HTML code: <html><head></head><body></body></html>`,
 		},
-		"missing_servers_div": {
+		"missing_locations_list": {
 			rootNode:   parseTestHTML(t, `<div id="other"></div>`),
-			errMessage: "HTML servers container div not found",
+			errMessage: "HTML locations list not found",
 		},
-		"server_without_green_circle_is_skipped": {
-			rootNode: parseTestHTML(t, `<div id="servers">
-				<div class="box dark-gray">
-					<h3>Germany</h3>
-					<div class="box white">
-						<table>
-							<thead>
-								<tr>
-									<th><div class="red-circle"></div></th>
-									<th>Berlin</th>
-									<th class="right">DE #01</th>
-								</tr>
-							</thead>
-						</table>
-					</div>
-				</div>
-			</div>`),
-			// servers is nil (all servers skipped)
-			warnings: []string{"skipping server which is not up"},
-		},
-		"server_without_Dedicated_IP_is_not_premium": {
-			rootNode: parseTestHTML(t, `<div id="servers">
-				<div class="box dark-gray">
-					<h3>Germany</h3>
-					<div class="box white">
-						<table>
-							<thead>
-								<tr>
-									<th><div class="green-circle"></div></th>
-									<th>Berlin</th>
-									<th class="right">DE #01</th>
-								</tr>
-							</thead>
-							<tbody>
-								<tr>
-									<td colspan="2">Dedicated IP</td>
-									<td class="right"><img src="/purple-cross.svg"></td>
-								</tr>
-							</tbody>
-						</table>
-					</div>
-				</div>
-			</div>`),
-			servers: []models.Server{
+		"single_server_country": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="au">
+					<div class="loc-top"><h3>Australia</h3><span class="n">1 server</span></div>
+					<p class="loc-cities"><b>City:</b> Sydney</p>
+				</li>`)),
+			locations: []location{
 				{
-					Country:  "Germany",
-					City:     "Berlin",
-					Hostname: "de1.isponeder.com",
-					Premium:  false,
+					country:     "Australia",
+					code:        "au",
+					serverCount: 1,
+					cities:      []string{"Sydney"},
 				},
 			},
 		},
-		"server_with_Dedicated_IP_is_premium": {
-			rootNode: parseTestHTML(t, `<div id="servers">
-				<div class="box dark-gray">
-					<h3>Germany</h3>
-					<div class="box white">
-						<table>
-							<thead>
-								<tr>
-									<th><div class="green-circle"></div></th>
-									<th>Berlin</th>
-									<th class="right">DE #01</th>
-								</tr>
-							</thead>
-							<tbody>
-								<tr>
-									<td colspan="2">Dedicated IP</td>
-									<td class="right"><img src="/pink-check.svg"></td>
-								</tr>
-							</tbody>
-						</table>
-					</div>
-				</div>
-			</div>`),
-			servers: []models.Server{
+		"multi_server_multi_city_country": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="de">
+					<div class="loc-top"><h3>Germany</h3><span class="n">2 servers</span></div>
+					<p class="loc-cities"><b>Cities:</b> Frankfurt, Limburg</p>
+				</li>`)),
+			locations: []location{
 				{
-					Country:  "Germany",
-					City:     "Berlin",
-					Hostname: "de1.isponeder.com",
-					Premium:  true,
+					country:     "Germany",
+					code:        "de",
+					serverCount: 2,
+					cities:      []string{"Frankfurt", "Limburg"},
 				},
 			},
 		},
-		"country_with_flag_emoji_prefix_is_stripped": {
-			rootNode: parseTestHTML(t, `<div id="servers">
-				<div class="box dark-gray">
-					<h3><span class="flag">🇩🇪</span> Germany</h3>
-					<div class="box white">
-						<table>
-							<thead>
-								<tr>
-									<th><div class="green-circle"></div></th>
-									<th>Berlin</th>
-									<th class="right">DE #01</th>
-								</tr>
-							</thead>
-							<tbody></tbody>
-						</table>
-					</div>
-				</div>
-			</div>`),
-			servers: []models.Server{
-				{
-					Country:  "Germany",
-					City:     "Berlin",
-					Hostname: "de1.isponeder.com",
-				},
+		"country_without_cities": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="ch">
+					<div class="loc-top"><h3>Switzerland</h3><span class="n">1 server</span></div>
+				</li>`)),
+			locations: []location{
+				{country: "Switzerland", code: "ch", serverCount: 1},
 			},
 		},
-		"country_name_starting_with_emoji_inline_text": {
-			rootNode: parseTestHTML(t, `<div id="servers">
-				<div class="box dark-gray">
-					<h3>🇯🇵 Japan</h3>
-					<div class="box white">
-						<table>
-							<thead>
-								<tr>
-									<th><div class="green-circle"></div></th>
-									<th>Tokyo</th>
-									<th class="right">JP #01</th>
-								</tr>
-							</thead>
-							<tbody></tbody>
-						</table>
-					</div>
-				</div>
-			</div>`),
-			servers: []models.Server{
-				{
-					Country:  "Japan",
-					City:     "Tokyo",
-					Hostname: "jp1.isponeder.com",
-				},
-			},
+		"list_item_without_loc_class_is_ignored": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="other" data-cc="de">
+					<div class="loc-top"><h3>Germany</h3><span class="n">1 server</span></div>
+				</li>`)),
 		},
-		"test_data": {
-			rootNode: parseTestDataIndexHTML(t),
-			servers: []models.Server{
-				{Country: "Australia", City: "Sydney", Hostname: "au1.isponeder.com", Premium: false},
-				{Country: "Brazil", City: "São Paulo", Hostname: "br1.isponeder.com", Premium: false},
-				{Country: "Canada", City: "Montréal", Hostname: "ca.isponeder.com", Premium: true},
-				{Country: "Canada", City: "Montréal", Hostname: "ca1.isponeder.com", Premium: true},
-				{Country: "Canada", City: "Montréal", Hostname: "ca2.isponeder.com", Premium: true},
-				{Country: "Canada", City: "Montréal", Hostname: "ca3.isponeder.com", Premium: true},
-				{Country: "Czech Republic", City: "Prague", Hostname: "cz1.isponeder.com", Premium: true},
-				{Country: "France", City: "Roubaix", Hostname: "fr.isponeder.com", Premium: true},
-				{Country: "France", City: "Roubaix", Hostname: "fr1.isponeder.com", Premium: true},
-				{Country: "France", City: "Roubaix", Hostname: "fr2.isponeder.com", Premium: true},
-				{Country: "France", City: "Strasbourg", Hostname: "fr3.isponeder.com", Premium: true},
-				{Country: "France", City: "Strasbourg", Hostname: "fr4.isponeder.com", Premium: true},
-				{Country: "Germany", City: "Frankfurt", Hostname: "de2.isponeder.com", Premium: true},
-				{Country: "Germany", City: "Limburg", Hostname: "de1.isponeder.com", Premium: true},
-				{Country: "Hong Kong", City: "Hong Kong", Hostname: "hk1.isponeder.com", Premium: false},
-				{Country: "India", City: "Mumbai", Hostname: "in1.isponeder.com", Premium: false},
-				{Country: "Ireland", City: "Dublin", Hostname: "ie1.isponeder.com", Premium: true},
-				{Country: "Ireland", City: "Dublin", Hostname: "ie2.isponeder.com", Premium: true},
-				{Country: "Ireland", City: "Dublin", Hostname: "ie3.isponeder.com", Premium: true},
-				{Country: "Israel", City: "Tel Aviv", Hostname: "il1.isponeder.com", Premium: false},
-				{Country: "Italy", City: "Milan", Hostname: "it1.isponeder.com", Premium: true},
-				{Country: "Italy", City: "Milan", Hostname: "it2.isponeder.com", Premium: true},
-				{Country: "Japan", City: "Tokyo", Hostname: "jp1.isponeder.com", Premium: false},
-				{Country: "Lithuania", City: "Vilnius", Hostname: "lt1.isponeder.com", Premium: true},
-				{Country: "Mexico", City: "Mexico City", Hostname: "mx1.isponeder.com", Premium: false},
-				{Country: "Netherlands", City: "Amsterdam", Hostname: "nl1.isponeder.com", Premium: true},
-				{Country: "Netherlands", City: "Amsterdam", Hostname: "nl2.isponeder.com", Premium: true},
-				{Country: "Poland", City: "Warsaw", Hostname: "pl1.isponeder.com", Premium: true},
-				{Country: "Romania", City: "Bucharest", Hostname: "ro2.isponeder.com", Premium: true},
-				{Country: "Romania", City: "Voluntari", Hostname: "ro1.isponeder.com", Premium: true},
-				{Country: "Russia", City: "Saint Petersburg", Hostname: "ru1.isponeder.com", Premium: false},
-				{Country: "Singapore", City: "Singapore", Hostname: "sg.isponeder.com", Premium: true},
-				{Country: "Singapore", City: "Singapore", Hostname: "sg1.isponeder.com", Premium: true},
-				{Country: "Spain", City: "Madrid", Hostname: "es1.isponeder.com", Premium: true},
-				{Country: "Spain", City: "Madrid", Hostname: "es2.isponeder.com", Premium: true},
-				{Country: "Sweden", City: "Stockholm", Hostname: "se1.isponeder.com", Premium: false},
-				{Country: "Switzerland", City: "Zurich", Hostname: "ch1.isponeder.com", Premium: false},
-				{Country: "Ukraine", City: "Kyiv", Hostname: "ua1.isponeder.com", Premium: true},
-				{Country: "Ukraine", City: "Kyiv", Hostname: "ua2.isponeder.com", Premium: true},
-				{Country: "United Kingdom", City: "Bexleyheath", Hostname: "gb3.isponeder.com", Premium: false},
-				{Country: "United Kingdom", City: "Erith", Hostname: "gb2.isponeder.com", Premium: false},
-				{Country: "United Kingdom", City: "London", Hostname: "gb1.isponeder.com", Premium: false},
-				{Country: "United States", City: "Missouri", Hostname: "us5.isponeder.com", Premium: false},
-				{Country: "United States", City: "New York", Hostname: "us1.isponeder.com", Premium: false},
-				{Country: "United States", City: "New York", Hostname: "us4.isponeder.com", Premium: false},
-				{Country: "United States", City: "Oregon", Hostname: "us6.isponeder.com", Premium: true},
-				{Country: "United States", City: "Oregon", Hostname: "us7.isponeder.com", Premium: true},
-				{Country: "United States", City: "Oregon", Hostname: "us8.isponeder.com", Premium: true},
-				{Country: "United States", City: "Oregon", Hostname: "us9.isponeder.com", Premium: true},
-				{Country: "United States", City: "Oregon", Hostname: "us10.isponeder.com", Premium: true},
-				{Country: "United States", City: "Texas", Hostname: "us2.isponeder.com", Premium: false},
-				{Country: "United States", City: "Texas", Hostname: "us3.isponeder.com", Premium: false},
-				{Country: "United States", City: "Virginia", Hostname: "us11.isponeder.com", Premium: true},
-				{Country: "United States", City: "Virginia", Hostname: "us12.isponeder.com", Premium: true},
-				{Country: "United States", City: "Virginia", Hostname: "us13.isponeder.com", Premium: true},
-				{Country: "United States", City: "Virginia", Hostname: "us14.isponeder.com", Premium: true},
-				{Country: "United States", City: "Virginia", Hostname: "us15.isponeder.com", Premium: true},
-				{Country: "United States", City: "Virginia", Hostname: "us16.isponeder.com", Premium: true},
-			},
+		"country_without_country_code_is_skipped": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc">
+					<div class="loc-top"><h3>Germany</h3><span class="n">1 server</span></div>
+				</li>`)),
+			warnings: []string{"country code not found"},
+		},
+		"country_without_h3_is_skipped": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="de">
+					<div class="loc-top"><span class="n">1 server</span></div>
+				</li>`)),
+			warnings: []string{"country not found"},
+		},
+		"country_without_server_count_is_skipped": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="de">
+					<div class="loc-top"><h3>Germany</h3></div>
+				</li>`)),
+			warnings: []string{"server count not found for country Germany"},
+		},
+		"country_with_unparsable_server_count_is_skipped": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="de">
+					<div class="loc-top"><h3>Germany</h3><span class="n">many</span></div>
+				</li>`)),
+			warnings: []string{"server count not found for country Germany"},
+		},
+		"country_with_too_high_server_count_is_skipped": {
+			rootNode: parseTestHTML(t, locationHTML(
+				`<li class="loc" data-cc="de">
+					<div class="loc-top"><h3>Germany</h3><span class="n">999 servers</span></div>
+				</li>`)),
+			warnings: []string{"invalid server count for country Germany"},
+		},
+		"real_world_testdata": {
+			rootNode:    parseTestDataIndexHTML(t),
+			locationLen: 24,
 		},
 	}
 
@@ -370,24 +206,136 @@ func Test_parseHTML(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			servers, warnings, err := parseHTML(testCase.rootNode)
+			locations, warnings, err := parseHTML(testCase.rootNode)
 
-			assert.Equal(t, testCase.servers, servers)
-			for _, expected := range testCase.warnings {
-				found := false
-				for _, actual := range warnings {
-					if strings.Contains(actual, expected) {
-						found = true
-						break
-					}
-				}
-				assert.True(t, found, "warning %q not found in %v", expected, warnings)
-			}
 			if testCase.errMessage != "" {
 				assert.ErrorContains(t, err, testCase.errMessage)
 			} else {
 				assert.NoError(t, err)
 			}
+
+			if testCase.locationLen == 0 {
+				assert.Equal(t, testCase.locations, locations)
+			} else {
+				// Only the shape matters for the real world test data: the page lists
+				// 24 countries for a total of 58 servers.
+				require.Len(t, locations, testCase.locationLen)
+				assert.Equal(t, 58, sumServerCount(locations))
+			}
+
+			if len(testCase.warnings) == 0 {
+				assert.Empty(t, warnings)
+			} else {
+				require.Len(t, warnings, len(testCase.warnings))
+				for i, warning := range warnings {
+					assert.Contains(t, warning, testCase.warnings[i])
+				}
+			}
 		})
 	}
+}
+
+func Test_location_city(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		location location
+		city     string
+	}{
+		"no_city":  {location: location{country: "Germany", code: "de"}},
+		"one_city": {location: location{cities: []string{"Sydney"}}, city: "Sydney"},
+		"two_cities": {
+			location: location{cities: []string{"Frankfurt", "Limburg"}},
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			city := testCase.location.city()
+
+			assert.Equal(t, testCase.city, city)
+		})
+	}
+}
+
+func Test_location_hostname(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		code     string
+		number   int
+		hostname string
+	}{
+		"zero_indexed":  {code: "ca", number: 0, hostname: "ca0.isponeder.com"},
+		"first_server":  {code: "au", number: 1, hostname: "au1.isponeder.com"},
+		"double_digits": {code: "us", number: 17, hostname: "us17.isponeder.com"},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			loc := location{code: testCase.code}
+			hostname := loc.hostname(testCase.number)
+
+			assert.Equal(t, testCase.hostname, hostname)
+		})
+	}
+}
+
+func Test_findCities(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		nodeHTML string
+		cities   []string
+	}{
+		"no_cities_paragraph": {
+			nodeHTML: `<li class="loc"></li>`,
+		},
+		"single_city": {
+			nodeHTML: `<li class="loc"><p class="loc-cities"><b>City:</b> Sydney</p></li>`,
+			cities:   []string{"Sydney"},
+		},
+		"multiple_cities": {
+			nodeHTML: `<li class="loc"><p class="loc-cities"><b>Cities:</b> London, Erith, Bexleyheath</p></li>`,
+			cities:   []string{"London", "Erith", "Bexleyheath"},
+		},
+		"label_not_in_bold_element": {
+			nodeHTML: `<li class="loc"><p class="loc-cities">Cities: Warsaw</p></li>`,
+			cities:   []string{"Warsaw"},
+		},
+		"empty_cities": {
+			nodeHTML: `<li class="loc"><p class="loc-cities"><b>Cities:</b></p></li>`,
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			node := parseTestHTML(t, testCase.nodeHTML)
+			liNode := htmlutils.BFS(node, func(node *html.Node) bool {
+				return node != nil && node.Data == "li"
+			})
+			require.NotNil(t, liNode)
+
+			cities := findCities(liNode)
+
+			assert.Equal(t, testCase.cities, cities)
+		})
+	}
+}
+
+func sumServerCount(locations []location) (serverCount int) {
+	for _, loc := range locations {
+		serverCount += loc.serverCount
+	}
+	return serverCount
+}
+
+func locationHTML(locationsInnerHTML string) string {
+	return `<ul class="loc-grid" id="loc-grid">` + locationsInnerHTML + `</ul>`
 }
