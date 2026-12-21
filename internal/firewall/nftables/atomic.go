@@ -164,7 +164,10 @@ func restoreTables(conn conn, savedTables []savedTable) error {
 	}
 
 	for _, savedTable := range savedTables {
-		table := conn.AddTable(savedTable.table)
+		// The table is copied as well, since the library sets its handle, and
+		// the saved state must stay usable for a second restore call.
+		tableCopy := *savedTable.table
+		table := conn.AddTable(&tableCopy)
 		for _, savedChain := range savedTable.chains {
 			// Make a copy so that the saved state is not mutated, allowing the
 			// restore to be called multiple times.

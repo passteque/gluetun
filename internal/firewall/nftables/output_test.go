@@ -153,7 +153,7 @@ func Test_AcceptOutputTrafficToVPN(t *testing.T) {
 
 			var addedRule *nftables.Rule
 			if testCase.remove {
-				f.rules = []*nftables.Rule{{Exprs: expectedExprs}}
+				f.rules = []*nftables.Rule{trackedOutputRule(expectedExprs)}
 				expectExistingGluetunTable(mockConn)
 				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
 					[]*nftables.Rule{{Handle: 42, Exprs: expectedExprs}}, nil,
@@ -235,7 +235,7 @@ func Test_AcceptOutput(t *testing.T) {
 				testCase.ip, testCase.port)
 
 			if testCase.remove {
-				f.rules = []*nftables.Rule{{Exprs: expectedExprs}}
+				f.rules = []*nftables.Rule{trackedOutputRule(expectedExprs)}
 				expectExistingGluetunTable(mockConn)
 				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
 					[]*nftables.Rule{{Handle: 42, Exprs: expectedExprs}}, nil,
@@ -319,7 +319,7 @@ func Test_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 			expectedExprs := expectedOutputIPPortExprs(t, testCase.protocol, testCase.intf,
 				testCase.source, testCase.destination)
 			if testCase.remove {
-				f.rules = []*nftables.Rule{{Exprs: expectedExprs}}
+				f.rules = []*nftables.Rule{trackedOutputRule(expectedExprs)}
 				expectExistingGluetunTable(mockConn)
 				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
 					[]*nftables.Rule{{Handle: 42, Exprs: expectedExprs}}, nil,
@@ -406,7 +406,7 @@ func Test_AcceptOutputFromIPToSubnet(t *testing.T) {
 			expectedExprs := expectedOutputSubnetExprs(testCase.intf,
 				testCase.assignedIP, testCase.subnet)
 			if testCase.remove {
-				f.rules = []*nftables.Rule{{Exprs: expectedExprs}}
+				f.rules = []*nftables.Rule{trackedOutputRule(expectedExprs)}
 				expectExistingGluetunTable(mockConn)
 				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
 					[]*nftables.Rule{{Handle: 42, Exprs: expectedExprs}}, nil,
@@ -463,7 +463,7 @@ func Test_AcceptOutputThroughInterface(t *testing.T) {
 			expectedExprs := expectedOutputIntfExprs(testCase.intf)
 			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
 			if testCase.remove {
-				f.rules = []*nftables.Rule{{Exprs: expectedExprs}}
+				f.rules = []*nftables.Rule{trackedOutputRule(expectedExprs)}
 				expectExistingGluetunTable(mockConn)
 				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
 					[]*nftables.Rule{{Handle: 42, Exprs: expectedExprs}}, nil,

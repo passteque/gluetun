@@ -46,13 +46,21 @@ func (f *Firewall) deleteRule(conn conn, rule *nftables.Rule) error {
 	return fmt.Errorf("%w: %#v", errRuleToDeleteNotFound, rule)
 }
 
-// trackedRuleIndex returns the index of the first tracked rule with the same
-// expressions as the given rule, or -1 if the rule is not tracked.
+// trackedRuleIndex returns the index of the first tracked rule of the same
+// table and chain, with the same expressions as the given rule, or -1 if the
+// rule is not tracked.
+//
+// The table and chain are part of the identity, because rules without any
+// expression, like the bare accept rule used for the any interface, are
+// otherwise indistinguishable between the input and output chains.
 func (f *Firewall) trackedRuleIndex(rule *nftables.Rule) int {
 	for i, tracked := range f.rules {
-		if reflect.DeepEqual(tracked.Exprs, rule.Exprs) {
-			return i
+		if tracked.Table.Name != rule.Table.Name ||
+			tracked.Chain.Name != rule.Chain.Name ||
+			!reflect.DeepEqual(tracked.Exprs, rule.Exprs) {
+			continue
 		}
+		return i
 	}
 	return -1
 }

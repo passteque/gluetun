@@ -92,8 +92,8 @@ func Test_AcceptInputToPort(t *testing.T) {
 			intf:   "tun0",
 			remove: true,
 			tracked: []*nftables.Rule{
-				{Exprs: withInterface(buildRuleExprs(protocolTCP), "tun0")},
-				{Exprs: withInterface(buildRuleExprs(protocolUDP), "tun0")},
+				trackedInputRule(withInterface(buildRuleExprs(protocolTCP), "tun0")),
+				trackedInputRule(withInterface(buildRuleExprs(protocolUDP), "tun0")),
 			},
 		},
 	}

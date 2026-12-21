@@ -16,6 +16,22 @@ func testAcceptExprs() []expr.Any {
 	return []expr.Any{&expr.Verdict{Kind: expr.VerdictAccept}}
 }
 
+// trackedInputRule returns a rule of the input chain, tracked the way
+// [Firewall.addOrRemoveRule] does, used by the removal tests.
+func trackedInputRule(exprs []expr.Any) *nftables.Rule {
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+	chain := &nftables.Chain{Name: inputChainName, Table: table}
+	return &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
+}
+
+// trackedOutputRule returns a rule of the output chain, tracked the way
+// [Firewall.addOrRemoveRule] does, used by the removal tests.
+func trackedOutputRule(exprs []expr.Any) *nftables.Rule {
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+	chain := &nftables.Chain{Name: outputChainName, Table: table}
+	return &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
+}
+
 func Test_deleteRule(t *testing.T) {
 	t.Parallel()
 
@@ -103,9 +119,16 @@ func Test_deleteRule(t *testing.T) {
 func Test_trackedRuleIndex(t *testing.T) {
 	t.Parallel()
 
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+	inputChain := &nftables.Chain{Name: inputChainName, Table: table}
+	outputChain := &nftables.Chain{Name: outputChainName, Table: table}
 	exprs := testAcceptExprs()
-	rule := &nftables.Rule{Exprs: exprs}
-	otherRule := &nftables.Rule{Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}}}
+	rule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprs}
+	otherRule := &nftables.Rule{
+		Table: table, Chain: inputChain,
+		Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}},
+	}
+	otherChainRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: exprs}
 
 	testCases := map[string]struct {
 		rules    []*nftables.Rule
@@ -131,6 +154,11 @@ func Test_trackedRuleIndex(t *testing.T) {
 			rules:    []*nftables.Rule{otherRule, rule},
 			lookup:   rule,
 			expected: 1,
+		},
+		"same expressions in another chain": {
+			rules:    []*nftables.Rule{otherChainRule},
+			lookup:   rule,
+			expected: -1,
 		},
 	}
 
@@ -188,10 +216,12 @@ func Test_removeTrackedRule(t *testing.T) {
 func Test_untrackRule(t *testing.T) {
 	t.Parallel()
 
+	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+	inputChain := &nftables.Chain{Name: inputChainName, Table: table}
 	exprsA := testAcceptExprs()
 	exprsB := []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}}
-	ruleA := &nftables.Rule{Exprs: exprsA}
-	ruleB := &nftables.Rule{Exprs: exprsB}
+	ruleA := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprsA}
+	ruleB := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprsB}
 
 	testCases := map[string]struct {
 		rules    []*nftables.Rule
