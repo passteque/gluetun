@@ -74,6 +74,14 @@ jobs:
           ./internal/restrictednet ./internal/configuration/settings \
           ./internal/provider/privateinternetaccess ./internal/pmtud/tcp
 
+      # The nftables backend installs DROP policies in the kernel ruleset of the
+      # network namespace it runs in, so it gets its own container instead of
+      # joining the integration tests above.
+      - name: Run nftables firewall integration tests in test container
+        run: |
+          docker run --rm --cap-add=NET_ADMIN --entrypoint go test-container test -tags=integration \
+          ./internal/firewall
+
       - name: Verify dev cross platform compatibility
         run: docker build --target xcompile .
 

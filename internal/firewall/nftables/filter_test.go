@@ -13,15 +13,15 @@ import (
 func testBaseChains() (inputChain, forwardChain, outputChain *nftables.Chain) {
 	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
 	return &nftables.Chain{
-			Name: inputChainName, Table: table, Type: nftables.ChainTypeFilter,
-			Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter,
-		}, &nftables.Chain{
-			Name: forwardChainName, Table: table, Type: nftables.ChainTypeFilter,
-			Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter,
-		}, &nftables.Chain{
-			Name: outputChainName, Table: table, Type: nftables.ChainTypeFilter,
-			Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter,
-		}
+		Name: inputChainName, Table: table, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter,
+	}, &nftables.Chain{
+		Name: forwardChainName, Table: table, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter,
+	}, &nftables.Chain{
+		Name: outputChainName, Table: table, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter,
+	}
 }
 
 func Test_setupBaseChains(t *testing.T) {
