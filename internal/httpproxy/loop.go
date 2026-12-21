@@ -23,9 +23,6 @@ type Loop struct {
 	start         chan struct{}
 	userTrigger   bool
 	backoffTime   time.Duration
-	// listeningAddress is the address of the current run's server, set once
-	// addressSet is closed. Each run of the loop resets both, so a restart
-	// does not return the previous server's address.
 	listeningAddress string
 	addressSet       chan struct{}
 	addressMutex     sync.Mutex

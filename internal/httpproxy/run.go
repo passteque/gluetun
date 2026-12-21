@@ -8,8 +8,7 @@ import (
 
 // Run runs the loop, waiting for a start signal before running a server and
 // setting the listening address, and stopping the server when the context is
-// done. The first start always comes from [Loop.ApplyStatus], which _main
-// applies when the proxy is enabled at start.
+// done. The first start always comes from [Loop.ApplyStatus].
 func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
 
