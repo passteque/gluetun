@@ -92,8 +92,8 @@ func Test_AcceptInputToPort(t *testing.T) {
 			intf:   "tun0",
 			remove: true,
 			tracked: []*nftables.Rule{
-				trackedInputRule(withInterface(buildRuleExprs(protocolTCP), "tun0")),
-				trackedInputRule(withInterface(buildRuleExprs(protocolUDP), "tun0")),
+				trackedInputRule(t, withInterface(buildRuleExprs(protocolTCP), "tun0")),
+				trackedInputRule(t, withInterface(buildRuleExprs(protocolUDP), "tun0")),
 			},
 		},
 	}
@@ -129,6 +129,7 @@ func Test_AcceptInputToPort(t *testing.T) {
 						for _, tracked := range testCase.tracked {
 							kernelRules = append(kernelRules, &nftables.Rule{
 								Table: table, Chain: chain, Handle: handle, Exprs: tracked.Exprs,
+								UserData: tracked.UserData,
 							})
 							handle++
 						}

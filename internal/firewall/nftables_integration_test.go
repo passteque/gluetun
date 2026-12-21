@@ -170,6 +170,9 @@ func TestIntegration_nftables(t *testing.T) { //nolint:tparallel
 	assert.Equal(t, enabledOutputRules, ruleCount(outputChain), "output rules")
 	assert.Equal(t, enabledPreroutingRules, ruleCount(preroutingChain), "prerouting rules")
 
+	assertRulesIdentifyThemselves(t, conn, table, chains,
+		[]string{inputChain, forwardChain, outputChain, preroutingChain})
+
 	// The subtests change the same kernel ruleset, so they run one after the
 	// other, and the rule counts of each step depend on the previous one.
 	//nolint:paralleltest // subtests must run sequentially over a single ruleset
@@ -301,6 +304,28 @@ func requireTable(t *testing.T, conn *nftableslib.Conn, name string) *nftablesli
 	}
 	require.FailNowf(t, "table not found", "table %s not found", name)
 	return nil
+}
+
+// assertRulesIdentifyThemselves asserts every rule of the given chains carries
+// the user data set by the nftables firewall backend. The kernel gives it back
+// verbatim when the rules of a chain are dumped, and it is how a rule is found
+// back to be removed, since the kernel normalizes the expressions of a rule.
+// The value is printable ASCII, so that the nft command line tool leaves it
+// alone rather than printing it as a rule comment.
+func assertRulesIdentifyThemselves(t *testing.T, conn *nftableslib.Conn,
+	table *nftableslib.Table, chains map[string]*nftableslib.Chain, chainNames []string,
+) {
+	t.Helper()
+
+	const pattern = `^gluetun:v1:[0-9a-f]{16}$`
+	for _, chainName := range chainNames {
+		rules, err := conn.GetRules(table, chains[chainName])
+		require.NoError(t, err)
+		for _, rule := range rules {
+			assert.Regexp(t, pattern, string(rule.UserData),
+				"rule %d of chain %s", rule.Handle, chainName)
+		}
+	}
 }
 
 // chainsOfTable returns the chains of the given table, by chain name.

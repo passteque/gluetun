@@ -79,6 +79,12 @@ func (f *Firewall) RedirectPort(_ context.Context, intf string,
 		prerouteRule := buildRedirectPrerouteRule(table, preroutingChain,
 			intf, protocol, sourcePort, destinationPort)
 		inputRule := buildRedirectInputRule(table, inputChain, intf, protocol, destinationPort)
+		if err := stampRule(prerouteRule); err != nil {
+			return err
+		}
+		if err := stampRule(inputRule); err != nil {
+			return err
+		}
 
 		if !remove {
 			conn.AddRule(prerouteRule)

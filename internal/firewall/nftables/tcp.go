@@ -69,6 +69,9 @@ func (f *Firewall) TempDropOutputTCPRST(_ context.Context,
 	)
 
 	rule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: exprs}
+	if err := stampRule(rule); err != nil {
+		return nil, err
+	}
 
 	conn.AddRule(rule)
 	if err := conn.Flush(); err != nil {

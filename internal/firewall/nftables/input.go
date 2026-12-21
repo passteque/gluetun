@@ -59,6 +59,9 @@ func (f *Firewall) AcceptInputToPort(_ context.Context, intf string, port uint16
 		exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
 
 		rule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprs}
+		if err := stampRule(rule); err != nil {
+			return err
+		}
 
 		if !remove {
 			conn.AddRule(rule)

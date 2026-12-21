@@ -36,6 +36,9 @@ func (f *Firewall) addOrRemoveRule(conn conn, table *nftables.Table, chain *nfta
 	exprs []expr.Any, remove bool,
 ) error {
 	rule := &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
+	if err := stampRule(rule); err != nil {
+		return err
+	}
 
 	if !remove {
 		conn.AddRule(rule)

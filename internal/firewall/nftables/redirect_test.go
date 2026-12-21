@@ -127,14 +127,14 @@ func Test_RedirectPort(t *testing.T) {
 	buildTrackedRules := func() []*nftables.Rule {
 		var rules []*nftables.Rule
 		for _, protocol := range [2]uint8{protocolTCP, protocolUDP} {
-			preroute := &nftables.Rule{
+			preroute := stamp(t, &nftables.Rule{
 				Table: table, Chain: preroutingChain,
 				Exprs: expectedPrerouteExprs(intf, protocol, sourcePort, destinationPort),
-			}
-			input := &nftables.Rule{
+			})
+			input := stamp(t, &nftables.Rule{
 				Table: table, Chain: inputChain,
 				Exprs: expectedRedirectInputExprs(intf, protocol, destinationPort),
-			}
+			})
 			rules = append(rules, preroute, input)
 		}
 		return rules
@@ -205,6 +205,7 @@ func Test_RedirectPort(t *testing.T) {
 						if tracked.Chain.Name == chain.Name {
 							kernelRules = append(kernelRules, &nftables.Rule{
 								Table: table, Chain: chain, Handle: handle, Exprs: tracked.Exprs,
+								UserData: tracked.UserData,
 							})
 							handle++
 						}

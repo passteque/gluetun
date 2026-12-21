@@ -9,6 +9,7 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -16,29 +17,127 @@ func testAcceptExprs() []expr.Any {
 	return []expr.Any{&expr.Verdict{Kind: expr.VerdictAccept}}
 }
 
+func testTable() *nftables.Table {
+	return &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+}
+
+func testChain(t *testing.T, name string) *nftables.Chain {
+	t.Helper()
+	return &nftables.Chain{Name: name, Table: testTable()}
+}
+
+// stamp is used by the tests to build rules the way the production code does,
+// so they can be matched by user data.
+func stamp(t *testing.T, rule *nftables.Rule) *nftables.Rule {
+	t.Helper()
+	require.NoError(t, stampRule(rule))
+	return rule
+}
+
 // trackedInputRule returns a rule of the input chain, tracked the way
 // [Firewall.addOrRemoveRule] does, used by the removal tests.
-func trackedInputRule(exprs []expr.Any) *nftables.Rule {
-	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+func trackedInputRule(t *testing.T, exprs []expr.Any) *nftables.Rule {
+	t.Helper()
+	table := testTable()
 	chain := &nftables.Chain{Name: inputChainName, Table: table}
-	return &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
+	return stamp(t, &nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 }
 
 // trackedOutputRule returns a rule of the output chain, tracked the way
 // [Firewall.addOrRemoveRule] does, used by the removal tests.
-func trackedOutputRule(exprs []expr.Any) *nftables.Rule {
-	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+func trackedOutputRule(t *testing.T, exprs []expr.Any) *nftables.Rule {
+	t.Helper()
+	table := testTable()
 	chain := &nftables.Chain{Name: outputChainName, Table: table}
-	return &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
+	return stamp(t, &nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
+}
+
+// kernelRule returns a rule as returned by the kernel when dumping a chain,
+// meaning it has a handle and the user data computed by [stampRule].
+func kernelRule(t *testing.T, table *nftables.Table, chainName string, handle uint64,
+	exprs []expr.Any,
+) *nftables.Rule {
+	t.Helper()
+	chain := &nftables.Chain{Name: chainName, Table: table}
+	return stamp(t, &nftables.Rule{Table: table, Chain: chain, Handle: handle, Exprs: exprs})
+}
+
+func Test_ruleUserData(t *testing.T) {
+	t.Parallel()
+
+	table := testTable()
+	inputChain := testChain(t, inputChainName)
+	outputChain := testChain(t, outputChainName)
+	exprs := testAcceptExprs()
+
+	userData, err := ruleUserData(table, inputChain, exprs)
+	require.NoError(t, err)
+	assert.Len(t, userData, 27)
+
+	// The value must stay printable ASCII, so that the nft command line tool
+	// leaves it alone rather than printing it as a rule comment, which would
+	// break nft list ruleset and a nft save and restore cycle. See ruleUserData.
+	assert.Regexp(t, `^gluetun:v1:[0-9a-f]{16}$`, string(userData))
+
+	t.Run("deterministic", func(t *testing.T) {
+		t.Parallel()
+
+		other, err := ruleUserData(table, inputChain, testAcceptExprs())
+		require.NoError(t, err)
+		assert.Equal(t, userData, other)
+	})
+
+	t.Run("chain_is_part_of_the_hash", func(t *testing.T) {
+		t.Parallel()
+
+		other, err := ruleUserData(table, outputChain, exprs)
+		require.NoError(t, err)
+		assert.NotEqual(t, userData, other)
+	})
+
+	t.Run("expressions_are_part_of_the_hash", func(t *testing.T) {
+		t.Parallel()
+
+		other, err := ruleUserData(table, inputChain,
+			[]expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}})
+		require.NoError(t, err)
+		assert.NotEqual(t, userData, other)
+	})
+}
+
+func Test_stampRule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sets_user_data", func(t *testing.T) {
+		t.Parallel()
+
+		rule := &nftables.Rule{
+			Table: testTable(), Chain: testChain(t, inputChainName),
+			Exprs: testAcceptExprs(),
+		}
+		require.NoError(t, stampRule(rule))
+		assert.Len(t, rule.UserData, 27)
+	})
+
+	t.Run("already_stamped_is_left_as_is", func(t *testing.T) {
+		t.Parallel()
+
+		rule := &nftables.Rule{
+			Table: testTable(), Chain: testChain(t, inputChainName),
+			Exprs: testAcceptExprs(), UserData: []byte{1, 2, 3},
+		}
+		require.NoError(t, stampRule(rule))
+		assert.Equal(t, []byte{1, 2, 3}, rule.UserData)
+	})
 }
 
 func Test_deleteRule(t *testing.T) {
 	t.Parallel()
 
-	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
-	chain := &nftables.Chain{Name: inputChainName, Table: table}
+	table := testTable()
+	chain := testChain(t, inputChainName)
 	exprs := testAcceptExprs()
-	rule := &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
+	rule := stamp(t, &nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 	otherExprs := []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}}
 
 	testCases := map[string]struct {
@@ -55,20 +154,25 @@ func Test_deleteRule(t *testing.T) {
 		},
 		"tracked_rule_found": {
 			tracked:     []*nftables.Rule{rule},
-			kernelRules: []*nftables.Rule{{Table: table, Chain: chain, Handle: 42, Exprs: exprs}},
+			kernelRules: []*nftables.Rule{kernelRule(t, table, inputChainName, 42, exprs)},
 			expectDel:   true,
 		},
 		"tracked_rule_found_among_others": {
 			tracked: []*nftables.Rule{rule},
 			kernelRules: []*nftables.Rule{
-				{Table: table, Chain: chain, Handle: 7, Exprs: otherExprs},
-				{Table: table, Chain: chain, Handle: 42, Exprs: exprs},
+				kernelRule(t, table, inputChainName, 7, otherExprs),
+				kernelRule(t, table, inputChainName, 42, exprs),
 			},
 			expectDel: true,
 		},
+		"kernel_rule_without_user_data_is_ignored": {
+			tracked:       []*nftables.Rule{rule},
+			kernelRules:   []*nftables.Rule{{Table: table, Chain: chain, Handle: 7, Exprs: exprs}},
+			expectedError: "rule not found for removal",
+		},
 		"tracked_rule_not_in_kernel": {
 			tracked:       []*nftables.Rule{rule},
-			kernelRules:   []*nftables.Rule{{Table: table, Chain: chain, Handle: 7, Exprs: otherExprs}},
+			kernelRules:   []*nftables.Rule{kernelRule(t, table, inputChainName, 7, otherExprs)},
 			expectedError: "rule not found for removal",
 		},
 		"get_rules_error": {
@@ -78,7 +182,7 @@ func Test_deleteRule(t *testing.T) {
 		},
 		"del_rule_error": {
 			tracked:       []*nftables.Rule{rule},
-			kernelRules:   []*nftables.Rule{{Table: table, Chain: chain, Handle: 42, Exprs: exprs}},
+			kernelRules:   []*nftables.Rule{kernelRule(t, table, inputChainName, 42, exprs)},
 			delRuleError:  errors.New("del rule failed"),
 			expectedError: "del rule failed",
 			expectDel:     true,
@@ -119,16 +223,17 @@ func Test_deleteRule(t *testing.T) {
 func Test_trackedRuleIndex(t *testing.T) {
 	t.Parallel()
 
-	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
-	inputChain := &nftables.Chain{Name: inputChainName, Table: table}
-	outputChain := &nftables.Chain{Name: outputChainName, Table: table}
+	table := testTable()
+	inputChain := testChain(t, inputChainName)
+	outputChain := testChain(t, outputChainName)
 	exprs := testAcceptExprs()
-	rule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprs}
-	otherRule := &nftables.Rule{
+	rule := stamp(t, &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprs})
+	otherRule := stamp(t, &nftables.Rule{
 		Table: table, Chain: inputChain,
 		Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}},
-	}
-	otherChainRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: exprs}
+	})
+	otherChainRule := stamp(t, &nftables.Rule{Table: table, Chain: outputChain, Exprs: exprs})
+	unstampedRule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprs}
 
 	testCases := map[string]struct {
 		rules    []*nftables.Rule
@@ -158,6 +263,11 @@ func Test_trackedRuleIndex(t *testing.T) {
 		"same expressions in another chain": {
 			rules:    []*nftables.Rule{otherChainRule},
 			lookup:   rule,
+			expected: -1,
+		},
+		"unstamped rule is never tracked": {
+			rules:    []*nftables.Rule{rule},
+			lookup:   unstampedRule,
 			expected: -1,
 		},
 	}
@@ -216,12 +326,12 @@ func Test_removeTrackedRule(t *testing.T) {
 func Test_untrackRule(t *testing.T) {
 	t.Parallel()
 
-	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
-	inputChain := &nftables.Chain{Name: inputChainName, Table: table}
+	table := testTable()
+	inputChain := testChain(t, inputChainName)
 	exprsA := testAcceptExprs()
 	exprsB := []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}}
-	ruleA := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprsA}
-	ruleB := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprsB}
+	ruleA := stamp(t, &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprsA})
+	ruleB := stamp(t, &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprsB})
 
 	testCases := map[string]struct {
 		rules    []*nftables.Rule
@@ -254,10 +364,9 @@ func Test_untrackRule(t *testing.T) {
 func Test_addOrRemoveRule(t *testing.T) {
 	t.Parallel()
 
-	table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
-	chain := &nftables.Chain{Name: inputChainName, Table: table}
+	table := testTable()
+	chain := testChain(t, inputChainName)
 	exprs := testAcceptExprs()
-	rule := &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
 
 	testCases := map[string]struct {
 		tracked       []*nftables.Rule
@@ -269,7 +378,7 @@ func Test_addOrRemoveRule(t *testing.T) {
 	}{
 		"add_success": {
 			remove:        false,
-			expectedRules: []*nftables.Rule{rule},
+			expectedRules: []*nftables.Rule{stamp(t, &nftables.Rule{Table: table, Chain: chain, Exprs: exprs})},
 		},
 		"add_flush_error": {
 			remove:        false,
@@ -277,9 +386,9 @@ func Test_addOrRemoveRule(t *testing.T) {
 			expectedError: "flushing: flush failed",
 		},
 		"remove_success": {
-			tracked:       []*nftables.Rule{rule},
+			tracked:       []*nftables.Rule{stamp(t, &nftables.Rule{Table: table, Chain: chain, Exprs: exprs})},
 			remove:        true,
-			kernelRules:   []*nftables.Rule{{Table: table, Chain: chain, Handle: 42, Exprs: exprs}},
+			kernelRules:   []*nftables.Rule{kernelRule(t, table, inputChainName, 42, exprs)},
 			expectedRules: []*nftables.Rule{},
 		},
 		"remove_not_tracked": {
@@ -295,6 +404,7 @@ func Test_addOrRemoveRule(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
 			f := &Firewall{rules: testCase.tracked}
+			rule := stamp(t, &nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
 
 			if !testCase.remove {
 				mockConn.EXPECT().AddRule(rule)

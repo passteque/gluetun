@@ -40,8 +40,19 @@ func (f *Firewall) AcceptEstablishedRelatedTraffic(_ context.Context) error {
 		&expr.Verdict{Kind: expr.VerdictAccept},
 	}
 
-	conn.AddRule(&nftables.Rule{Table: table, Chain: inputChain, Exprs: ctStateExprs})
-	conn.AddRule(&nftables.Rule{Table: table, Chain: outputChain, Exprs: ctStateExprs})
+	rules := []*nftables.Rule{
+		{Table: table, Chain: inputChain, Exprs: ctStateExprs},
+		{Table: table, Chain: outputChain, Exprs: ctStateExprs},
+	}
+	for _, rule := range rules {
+		// Even a rule never removed individually is stamped, so every rule of
+		// the gluetun table identifies itself, and the hash differs between the
+		// input and output chains because the chain is part of it.
+		if err := stampRule(rule); err != nil {
+			return err
+		}
+		conn.AddRule(rule)
+	}
 
 	if err := conn.Flush(); err != nil {
 		return fmt.Errorf("flushing: %w", err)

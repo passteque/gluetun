@@ -145,7 +145,7 @@ func Test_TempDropOutputTCPRST_revert(t *testing.T) {
 
 			// Revert phase: delete the rule.
 			mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
-				[]*nftables.Rule{{Handle: 42, Exprs: expectedExprs}}, nil,
+				[]*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}, nil,
 			)
 			mockConn.EXPECT().DelRule(gomock.Any()).Return(testCase.delRuleError)
 			if testCase.delRuleError == nil {
