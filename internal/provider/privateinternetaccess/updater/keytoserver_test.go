@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -16,8 +17,7 @@ func Test_keyToServer_add(t *testing.T) {
 		region         string
 		name           string
 		hostname       string
-		tcp            bool
-		udp            bool
+		protocol       string
 		portForward    bool
 		ip             netip.Addr
 		expectedChange bool
@@ -28,23 +28,56 @@ func Test_keyToServer_add(t *testing.T) {
 			region:         "Ecuador",
 			name:           "Server-12734-0a",
 			hostname:       "ecuador.pvt.site",
+			protocol:       constants.TCP,
 			portForward:    true,
 			ip:             netip.MustParseAddr("1.2.3.4"),
 			expectedChange: true,
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.TCP}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  "Server-12734-0a",
 					Hostname:    "ecuador.pvt.site",
 					Region:      "Ecuador",
 					PortForward: true,
+					TCP:         true,
 					IPs:         []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
 			},
 		},
-		"merge_tcp_into_existing_udp_server": {
+		"append_ip_to_existing_server": {
 			initialKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.TCP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: "Server-12734-0a",
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					TCP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+				},
+			},
+			region:         "Ecuador",
+			name:           "Server-12734-0a",
+			hostname:       "ecuador.pvt.site",
+			protocol:       constants.TCP,
+			ip:             netip.MustParseAddr("5.6.7.8"),
+			expectedChange: true,
+			expectedKTS: keyToServer{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.TCP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: "Server-12734-0a",
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					TCP:        true,
+					IPs: []netip.Addr{
+						netip.MustParseAddr("1.2.3.4"),
+						netip.MustParseAddr("5.6.7.8"),
+					},
+				},
+			},
+		},
+		"keep_tcp_and_udp_records_of_the_same_server_separate": {
+			initialKTS: keyToServer{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: "Server-12734-0a",
 					Hostname:   "ecuador.pvt.site",
@@ -56,27 +89,67 @@ func Test_keyToServer_add(t *testing.T) {
 			region:         "Ecuador",
 			name:           "Server-12734-0a",
 			hostname:       "ecuador.pvt.site",
-			tcp:            true,
+			protocol:       constants.TCP,
 			ip:             netip.MustParseAddr("5.6.7.8"),
 			expectedChange: true,
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: "Server-12734-0a",
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					UDP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+				},
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.TCP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: "Server-12734-0a",
 					Hostname:   "ecuador.pvt.site",
 					Region:     "Ecuador",
 					TCP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("5.6.7.8")},
+				},
+			},
+		},
+		"keep_same_ip_of_tcp_and_udp_records_in_distinct_servers": {
+			initialKTS: keyToServer{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: "Server-12734-0a",
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
 					UDP:        true,
-					IPs: []netip.Addr{
-						netip.MustParseAddr("1.2.3.4"),
-						netip.MustParseAddr("5.6.7.8"),
-					},
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+				},
+			},
+			region:         "Ecuador",
+			name:           "Server-12734-0a",
+			hostname:       "ecuador.pvt.site",
+			protocol:       constants.TCP,
+			ip:             netip.MustParseAddr("1.2.3.4"),
+			expectedChange: true,
+			expectedKTS: keyToServer{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: "Server-12734-0a",
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					UDP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+				},
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.TCP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: "Server-12734-0a",
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					TCP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
 			},
 		},
 		"same_name_in_distinct_regions_are_distinct_servers": {
 			initialKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: "Server-12734-0a",
 					Hostname:   "ecuador.pvt.site",
@@ -88,12 +161,12 @@ func Test_keyToServer_add(t *testing.T) {
 			region:         "Peru",
 			name:           "Server-12734-0a",
 			hostname:       "peru.pvt.site",
-			udp:            true,
+			protocol:       constants.UDP,
 			portForward:    true,
 			ip:             netip.MustParseAddr("9.10.11.12"),
 			expectedChange: true,
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: "Server-12734-0a",
 					Hostname:   "ecuador.pvt.site",
@@ -101,7 +174,7 @@ func Test_keyToServer_add(t *testing.T) {
 					UDP:        true,
 					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
-				serverKey{region: "Peru", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Peru", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  "Server-12734-0a",
 					Hostname:    "peru.pvt.site",
@@ -114,12 +187,11 @@ func Test_keyToServer_add(t *testing.T) {
 		},
 		"existing_server_with_same_ip_is_not_changed": {
 			initialKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: "Server-12734-0a",
 					Hostname:   "ecuador.pvt.site",
 					Region:     "Ecuador",
-					TCP:        true,
 					UDP:        true,
 					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
@@ -127,15 +199,14 @@ func Test_keyToServer_add(t *testing.T) {
 			region:   "Ecuador",
 			name:     "Server-12734-0a",
 			hostname: "ecuador.pvt.site",
-			udp:      true,
+			protocol: constants.UDP,
 			ip:       netip.MustParseAddr("1.2.3.4"),
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: "Server-12734-0a",
 					Hostname:   "ecuador.pvt.site",
 					Region:     "Ecuador",
-					TCP:        true,
 					UDP:        true,
 					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
@@ -148,7 +219,7 @@ func Test_keyToServer_add(t *testing.T) {
 			t.Parallel()
 
 			change := testCase.initialKTS.add(testCase.region, testCase.name, testCase.hostname,
-				testCase.tcp, testCase.udp, testCase.portForward, testCase.ip)
+				testCase.protocol, testCase.portForward, testCase.ip)
 
 			assert.Equal(t, testCase.expectedChange, change)
 			assert.Equal(t, testCase.expectedKTS, testCase.initialKTS)
@@ -160,12 +231,12 @@ func Test_keyToServer_toServersSlice(t *testing.T) {
 	t.Parallel()
 
 	kts := keyToServer{
-		serverKey{region: "Ecuador", name: "Server-12734-0a"}: models.Server{
+		serverKey{region: "Ecuador", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 			VPN:      vpn.OpenVPN,
 			Hostname: "ecuador.pvt.site",
 			Region:   "Ecuador",
 		},
-		serverKey{region: "Peru", name: "Server-12734-0a"}: models.Server{
+		serverKey{region: "Peru", name: "Server-12734-0a", protocol: constants.UDP}: models.Server{
 			VPN:      vpn.OpenVPN,
 			Hostname: "peru.pvt.site",
 			Region:   "Peru",

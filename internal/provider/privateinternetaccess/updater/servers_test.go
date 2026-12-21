@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"testing"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/stretchr/testify/assert"
@@ -20,25 +21,55 @@ func Test_addData(t *testing.T) {
 		expectedChanges []bool
 		expectedKTS     keyToServer
 	}{
-		"merges_tcp_and_udp_records_of_the_same_server": {
+		"keeps_tcp_and_udp_records_of_the_same_server_separate": {
 			regions: []regionData{testRegion("Ecuador", "ecuador.pvt.site", true,
 				[]serverData{{IP: netip.MustParseAddr("1.2.3.4"), CN: cn}},
 				[]serverData{{IP: netip.MustParseAddr("5.6.7.8"), CN: cn}},
 			)},
 			expectedChanges: []bool{true, false},
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: cn}: models.Server{
+				serverKey{region: "Ecuador", name: cn, protocol: constants.UDP}: models.Server{
+					VPN:         vpn.OpenVPN,
+					ServerName:  cn,
+					Hostname:    "ecuador.pvt.site",
+					Region:      "Ecuador",
+					PortForward: true,
+					UDP:         true,
+					IPs:         []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+				},
+				serverKey{region: "Ecuador", name: cn, protocol: constants.TCP}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  cn,
 					Hostname:    "ecuador.pvt.site",
 					Region:      "Ecuador",
 					PortForward: true,
 					TCP:         true,
-					UDP:         true,
-					IPs: []netip.Addr{
-						netip.MustParseAddr("1.2.3.4"),
-						netip.MustParseAddr("5.6.7.8"),
-					},
+					IPs:         []netip.Addr{netip.MustParseAddr("5.6.7.8")},
+				},
+			},
+		},
+		"keeps_same_ip_of_tcp_and_udp_records_separate": {
+			regions: []regionData{testRegion("Ecuador", "ecuador.pvt.site", false,
+				[]serverData{{IP: netip.MustParseAddr("1.2.3.4"), CN: cn}},
+				[]serverData{{IP: netip.MustParseAddr("1.2.3.4"), CN: cn}},
+			)},
+			expectedChanges: []bool{true, false},
+			expectedKTS: keyToServer{
+				serverKey{region: "Ecuador", name: cn, protocol: constants.UDP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: cn,
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					UDP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
+				},
+				serverKey{region: "Ecuador", name: cn, protocol: constants.TCP}: models.Server{
+					VPN:        vpn.OpenVPN,
+					ServerName: cn,
+					Hostname:   "ecuador.pvt.site",
+					Region:     "Ecuador",
+					TCP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
 			},
 		},
@@ -51,7 +82,7 @@ func Test_addData(t *testing.T) {
 			},
 			expectedChanges: []bool{true, false},
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: cn}: models.Server{
+				serverKey{region: "Ecuador", name: cn, protocol: constants.UDP}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  cn,
 					Hostname:    "ecuador.pvt.site",
@@ -60,7 +91,7 @@ func Test_addData(t *testing.T) {
 					UDP:         true,
 					IPs:         []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
-				serverKey{region: "Peru", name: cn}: models.Server{
+				serverKey{region: "Peru", name: cn, protocol: constants.UDP}: models.Server{
 					VPN:        vpn.OpenVPN,
 					ServerName: cn,
 					Hostname:   "peru.pvt.site",
@@ -79,7 +110,7 @@ func Test_addData(t *testing.T) {
 			)},
 			expectedChanges: []bool{true, false},
 			expectedKTS: keyToServer{
-				serverKey{region: "Ecuador", name: cn}: models.Server{
+				serverKey{region: "Ecuador", name: cn, protocol: constants.UDP}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  cn,
 					Hostname:    "ecuador.pvt.site",
@@ -88,7 +119,7 @@ func Test_addData(t *testing.T) {
 					UDP:         true,
 					IPs:         []netip.Addr{netip.MustParseAddr("1.2.3.4")},
 				},
-				serverKey{region: "Ecuador", name: "Server-12735-1a"}: models.Server{
+				serverKey{region: "Ecuador", name: "Server-12735-1a", protocol: constants.UDP}: models.Server{
 					VPN:         vpn.OpenVPN,
 					ServerName:  "Server-12735-1a",
 					Hostname:    "ecuador.pvt.site",
