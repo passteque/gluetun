@@ -98,12 +98,12 @@ func Test_Provider_GetConnection(t *testing.T) {
 
 			if testCase.panicMessage != "" {
 				assert.PanicsWithValue(t, testCase.panicMessage, func() {
-					_, _ = provider.GetConnection(testCase.selection, testCase.ipv6Supported)
+					_, _ = provider.GetConnection(t.Context(), testCase.selection, testCase.ipv6Supported)
 				})
 				return
 			}
 
-			connection, err := provider.GetConnection(testCase.selection, testCase.ipv6Supported)
+			connection, err := provider.GetConnection(t.Context(), testCase.selection, testCase.ipv6Supported)
 
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)

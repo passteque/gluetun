@@ -24,7 +24,7 @@ func AddRoutes(linkIndex uint32, destinations []netip.Prefix,
 				"Full error string: %s", err)
 			continue
 		}
-		return fmt.Errorf("adding route for destination %s: %w", dst, err)
+		return fmt.Errorf("routing destination %s: %w", dst, err)
 	}
 	return nil
 }
@@ -46,10 +46,13 @@ func addRoute(linkIndex uint32, dst netip.Prefix,
 		Proto:     netlink.ProtoStatic,
 	}
 
-	err = netlinker.RouteAdd(route)
+	// Note a replace is used instead of an add: a route of the same destination
+	// can be left behind by a previous run, or replaced by an unreachable route
+	// of the IPv6 verification, and an add would fail with a file exists error.
+	err = netlinker.RouteReplace(route)
 	if err != nil {
 		return fmt.Errorf(
-			"adding route for link with index %d, destination %s and table %d: %w",
+			"replacing route for link with index %d, destination %s and table %d: %w",
 			linkIndex, dst, firewallMark, err)
 	}
 

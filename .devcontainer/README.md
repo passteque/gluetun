@@ -21,12 +21,12 @@ It works on Linux, Windows (WSL2) and OSX.
     touch ~/.config/containers/auth.json # Container registry credentials for container engine
     ```
 
-    On top of these files, note by default this container bind mounts:
+   On top of these files, note by default this container bind mounts:
 
     - Some public files from `~/.ssh` (no private key), see the [SSH agent section below](#ssh-agent)
     - The Docker daemon socket `/var/run/docker.sock` (for [./docker](./docker)) or the Podman socket `${XDG_RUNTIME_DIR}/podman/podman.sock` (for [./podman](./podman))
 
-    You can alternatively modify the mounts in `devcontainer.json` to suit your needs.
+   You can alternatively modify the mounts in `devcontainer.json` to suit your needs.
 1. The container runs as an unprivileged user with uid `1000` and gid `1000` by default. Any bind mounts from the host should therefore be writable and/or readable by that group id and/or user id, including your workspace. A quick way to do so is with the following shell commands on the host, from the workspace:
 
     ```sh
@@ -45,6 +45,10 @@ It works on Linux, Windows (WSL2) and OSX.
 1. Whether you want to use SSH or not, see the [SSH keys section below](#ssh-keys)
 1. Open the command palette in Visual Studio Code (CTRL+SHIFT+P).
 1. Select `Dev-Containers: Open Folder in Container...` and choose the project directory.
+
+### Agent context
+
+`~/AGENTS.md` is mounted at `/AGENTS.md`, at the root of the container filesystem. AI coding agents look for an `AGENTS.md` file in their working directory and in each of its parent directories, so a single file at `/` applies to every checkout, whatever `localWorkspaceFolder` the dev container was opened with, and to any harness following that convention.
 
 ### SSH keys
 

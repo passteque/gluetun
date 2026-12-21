@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,7 +14,9 @@ import (
 type Service struct {
 	// State
 	portMutex sync.RWMutex
-	ports     []uint16
+	// internalToExternalPorts maps the ports the firewall rules are
+	// set on to the forwarded ports.
+	internalToExternalPorts map[uint16]uint16
 	// Fixed parameters
 	settings Settings
 	puid     int
@@ -50,8 +53,13 @@ func New(settings Settings, routing Routing, client *http.Client,
 func (s *Service) GetPortsForwarded() (ports []uint16) {
 	s.portMutex.RLock()
 	defer s.portMutex.RUnlock()
-	ports = make([]uint16, len(s.ports))
-	copy(ports, s.ports)
+	return sortedExternalPorts(s.internalToExternalPorts)
+}
+
+func sortedExternalPorts(internalToExternalPorts map[uint16]uint16) (ports []uint16) {
+	ports = make([]uint16, 0, len(internalToExternalPorts))
+	ports = slices.AppendSeq(ports, maps.Values(internalToExternalPorts))
+	slices.Sort(ports)
 	return ports
 }
 
@@ -67,8 +75,16 @@ func (s *Service) SetPortsForwarded(ctx context.Context, ports []uint16) (err er
 	}
 
 	slices.Sort(ports)
-	if slices.Equal(s.ports, ports) {
+	if slices.Equal(sortedExternalPorts(s.internalToExternalPorts), ports) {
 		return nil
+	}
+
+	// Each port is redirected to the listening port at the same position.
+	// This is checked first, so that nothing changes if the ports are refused.
+	userRedirectionEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
+	if userRedirectionEnabled && len(ports) > len(s.settings.ListeningPorts) {
+		return fmt.Errorf("cannot set %d ports forwarded with only %d listening ports",
+			len(ports), len(s.settings.ListeningPorts))
 	}
 
 	err = s.cleanup()

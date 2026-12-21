@@ -16,8 +16,24 @@ func checkRequest(request []byte) (err error) {
 	return nil
 }
 
+// checkResponse verifies the response packet is the one expected for the
+// request, based on its size, protocol version, operation code and internal
+// port. The operation code of a response MUST match the one of the request,
+// see https://www.ietf.org/rfc/rfc6886.html#section-3.3
+// NAT-PMP has no transaction id to correlate a response with its request, so a
+// port mapping response is also matched against the internal port it echoes.
+// Pass noInternalPort when there is no port to match: the response to an
+// external address request carries no port, and the response to a mapping
+// request for the internal port 0 echoes 0 whatever the gateway does.
+// It does not check the result code: a response with a non-zero result code is
+// a valid response to the request, see checkResponseResultCode.
+// A non-nil error means the packet is not the response to the request, for
+// example the late duplicate response to another request, with the same
+// operation code but for another internal port. Like a packet coming from
+// another source IP address, it has to be silently discarded and the client has
+// to keep listening for the expected response.
 func checkResponse(response []byte, expectedOperationCode byte,
-	expectedResponseSize uint,
+	expectedResponseSize uint, expectedInternalPort uint16,
 ) (err error) {
 	const minResponseSize = 4
 	if len(response) < minResponseSize {
@@ -42,6 +58,23 @@ func checkResponse(response []byte, expectedOperationCode byte,
 		return fmt.Errorf("operation code is unexpected: expected 0x%x and got 0x%x", expectedOperationCode, operationCode)
 	}
 
+	if expectedInternalPort != noInternalPort {
+		// A port mapping response is 16 bytes long, so the size check above
+		// guarantees the response holds the echoed internal port.
+		const internalPortStart, internalPortEnd = 8, 10
+		internalPort := binary.BigEndian.Uint16(response[internalPortStart:internalPortEnd])
+		if internalPort != expectedInternalPort {
+			return fmt.Errorf("internal port is unexpected: expected %d and got %d",
+				expectedInternalPort, internalPort)
+		}
+	}
+
+	return nil
+}
+
+// checkResponseResultCode checks the result code of a response validated by
+// checkResponse, and returns a wrapped error if it is not a success (0).
+func checkResponseResultCode(response []byte) (err error) {
 	resultCode := binary.BigEndian.Uint16(response[2:4])
 	err = checkResultCode(resultCode)
 	if err != nil {

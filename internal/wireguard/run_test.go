@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/netlink"
+	"github.com/qdm12/gluetun/internal/testcapabilities"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
@@ -48,15 +49,19 @@ func (r *teardownRecorder) LinkDel(linkIndex uint32) error {
 func Test_Wireguard_Run_teardown(t *testing.T) {
 	t.Parallel()
 
+	testcapabilities.SkipWithoutNetAdmin(t)
+
 	testCases := map[string]struct {
 		implementation string
 		needsKernel    bool
+		needsTun       bool
 		firewallMark   uint32
 		rulePriority   uint32
 		address        netip.Prefix
 	}{
 		"userspace": {
 			implementation: "userspace",
+			needsTun:       true,
 			firewallMark:   61001,
 			rulePriority:   10001,
 			address:        netip.MustParsePrefix("10.211.0.2/32"),
@@ -73,6 +78,10 @@ func Test_Wireguard_Run_teardown(t *testing.T) {
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
+			if testCase.needsTun {
+				testcapabilities.SkipWithoutTun(t)
+			}
 
 			netlinker := netlink.New(&noopDebugLogger{})
 			if testCase.needsKernel {

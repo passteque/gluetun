@@ -1,11 +1,14 @@
 package amneziawg
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"net/netip"
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/wireguard"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_Settings_uapiConfig(t *testing.T) {
@@ -14,8 +17,9 @@ func Test_Settings_uapiConfig(t *testing.T) {
 	const defaults = "jc=0\njmin=0\njmax=0\ns1=0\ns2=0\ns3=0\ns4=0"
 
 	testCases := map[string]struct {
-		settings Settings
-		config   string
+		settings   Settings
+		config     string
+		errMessage string
 	}{
 		"defaults": {
 			settings: Settings{},
@@ -44,7 +48,7 @@ func Test_Settings_uapiConfig(t *testing.T) {
 				PaddingS2:              64,
 				PaddingS3:              64,
 				PaddingS4:              64,
-				HeaderProtectionKey:    "a8e67cbcdda62b8a4bef0475b58eae237a0fe5a4bd745d201fc8cada53389c1d",
+				HeaderProtectionKey:    "qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0=",
 				ContentPaddingAddition: [2]uint32{64, 128},
 				RekeyAfterTime:         [2]uint32{110, 126},
 				RekeyTimeout:           [2]uint32{5, 5},
@@ -62,15 +66,129 @@ func Test_Settings_uapiConfig(t *testing.T) {
 				"keepalive_timeout=12-17\n" +
 				"max_handshake_attempts=3",
 		},
+		"base64_header_protection_key": {
+			settings: Settings{
+				HeaderProtectionKey: "qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0=",
+			},
+			config: defaults + "\n" +
+				"header_protection_key=a8e67cbcdda62b8a4bef0475b58eae237a0fe5a4bd745d201fc8cada53389c1d",
+		},
+		"version_3_1_flags": {
+			settings: Settings{
+				RandomTrailers: true,
+				DisableCookies: true,
+			},
+			config: defaults + "\nrandom_trailers=true\ndisable_cookies=true",
+		},
 	}
 
 	for name, testCase := range testCases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			config := testCase.settings.uapiConfig()
+			config, err := testCase.settings.uapiConfig()
 
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
+			}
 			assert.Equal(t, testCase.config, config)
+		})
+	}
+}
+
+func Test_Settings_peerUAPIConfig(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		settings   Settings
+		config     string
+		errMessage string
+	}{
+		"disabled": {},
+		"range": {
+			settings: Settings{
+				Wireguard: wireguard.Settings{
+					PublicKey: "oMNSf/zJ0pt1ciy+qIRk8Rlyfs9accwuRLnKd85Yl1Q=",
+				},
+				PersistentKeepaliveInterval: [2]uint32{25, 35},
+			},
+			config: "public_key=a0c3527ffcc9d29b75722cbea88464f119727ecf5a71cc2e44b9ca77ce589754\n" +
+				"persistent_keepalive_interval=25-35",
+		},
+		"invalid_public_key": {
+			settings: Settings{
+				Wireguard:                   wireguard.Settings{PublicKey: "invalid"},
+				PersistentKeepaliveInterval: [2]uint32{25, 35},
+			},
+			errMessage: "parsing public key",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			config, err := testCase.settings.peerUAPIConfig()
+
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, testCase.config, config)
+		})
+	}
+}
+
+func Test_headerProtectionKeyToHex(t *testing.T) {
+	t.Parallel()
+
+	const hexadecimalKey = "a8e67cbcdda62b8a4bef0475b58eae237a0fe5a4bd745d201fc8cada53389c1d"
+	keyBytes, err := hex.DecodeString(hexadecimalKey)
+	require.NoError(t, err)
+
+	testCases := map[string]struct {
+		key            string
+		hexadecimalKey string
+		errMessage     string
+	}{
+		"empty": {},
+		"base64": {
+			key:            base64.StdEncoding.EncodeToString(keyBytes),
+			hexadecimalKey: hexadecimalKey,
+		},
+		"invalid_encoding": {
+			key:        "not-a-key!",
+			errMessage: "must be a 32-byte base64 encoded key",
+		},
+		"hexadecimal": {
+			key:            hexadecimalKey,
+			hexadecimalKey: hexadecimalKey,
+		},
+		"hexadecimal_invalid_size": {
+			key:        "a8e67cbcdda62b8a",
+			errMessage: "must be a 32-byte base64 encoded key",
+		},
+		"invalid_base64_size": {
+			key:        base64.StdEncoding.EncodeToString([]byte("too short")),
+			errMessage: "must be a 32-byte base64 encoded key: wgtypes: incorrect key size: 9",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			hexadecimalKey, err := headerProtectionKeyToHex(testCase.key)
+
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, testCase.hexadecimalKey, hexadecimalKey)
 		})
 	}
 }
@@ -79,8 +197,8 @@ func Test_Settings_Check(t *testing.T) {
 	t.Parallel()
 
 	const (
-		wireguardKey     = "oMNSf/zJ0pt1ciy+qIRk8Rlyfs9accwuRLnKd85Yl1Q="
-		protectionHexKey = "a8e67cbcdda62b8a4bef0475b58eae237a0fe5a4bd745d201fc8cada53389c1d"
+		wireguardKey        = "oMNSf/zJ0pt1ciy+qIRk8Rlyfs9accwuRLnKd85Yl1Q="
+		protectionBase64Key = "qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0="
 	)
 
 	validWireguardSettings := func() wireguard.Settings {
@@ -108,7 +226,7 @@ func Test_Settings_Check(t *testing.T) {
 		"header_protection_with_small_padding": {
 			settings: Settings{
 				Wireguard:           validWireguardSettings(),
-				HeaderProtectionKey: protectionHexKey,
+				HeaderProtectionKey: protectionBase64Key,
 				PaddingS1:           64,
 				PaddingS2:           64,
 				PaddingS3:           11,
@@ -119,12 +237,19 @@ func Test_Settings_Check(t *testing.T) {
 		"header_protection_with_enough_padding": {
 			settings: Settings{
 				Wireguard:           validWireguardSettings(),
-				HeaderProtectionKey: protectionHexKey,
+				HeaderProtectionKey: protectionBase64Key,
 				PaddingS1:           12,
 				PaddingS2:           64,
 				PaddingS3:           64,
 				PaddingS4:           64,
 			},
+		},
+		"invalid_header_protection_key": {
+			settings: Settings{
+				Wireguard:           validWireguardSettings(),
+				HeaderProtectionKey: "not-a-key!",
+			},
+			errMsg: "invalid header protection key: must be a 32-byte base64 encoded key",
 		},
 		"small_padding_without_header_protection": {
 			settings: Settings{

@@ -25,10 +25,11 @@ Guidance for coding agents working in this repository.
 - A retry states three things beside its delay: the maximum delay, how many consecutive failures are tolerated before giving up, and what resets the count. A doubling delay with no cap and no give-up is a bug, not a policy.
 - A failure count is reset on a condition, never on an event. "The attempt started" is not evidence of health; only "it worked, and kept working" is.
 - A test which stops the code under test waits for the work it counted on before stopping it.
+- Prefer local and more readable code, at the cost of repetition - especially for tests.
 
 ## Markdown coding conventions
 
-If a Markdown file is modified and `markdownlint-cli2` is available, run `markdownlint-cli2 "**/*.md"`
+If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to check the validity of the file
 
 ## Dockerfile coding conventions
 
@@ -76,7 +77,11 @@ If a Markdown file is modified and `markdownlint-cli2` is available, run `markdo
 - Use constants instead of variables whenever possible, especially function-local inline constants.
 - Prefer using pure functions over methods when possible. Especially if the method does not need any fields from the receiving struct, it should be a pure function.
 - Do not use `time.Sleep`, prefer using a `time.Timer` with a `select` statement also listening on a context cancelation
-- Prefer not adding comments when code is clear, unless it's for exported members. Only add comments when code is obscure to understand.
+- Comments
+  - Prefer not adding comments when code is clear. Only add comments when code is obscure to understand.
+  - Add comments for exported members EXCEPT for sentinel errors, which should be self explicit with their name and message.
+  - Do not add package comments, unless it's an obscure test package comment
+  - Always use square brackets to reference local symbols and symbols accessible from file-imported packages. For example use `[MyStruct.Field]`, `[http.Transport]` if `net/http` is imported, but do not use square brackets if the package is not imported in the file since it won't resolve.
 - `panic`:
   - should only be used when a programming error is encountered and you should NOT return errors for programming errors (such as passing nil objects)
   - Its counterpart `recover` should not really be used, except for testing a panic in test code (or use `assert.PanicsWithValue`).
@@ -150,7 +155,7 @@ Mocking works with the `go.uber.org/mock` library, and the `mockgen` tool.
   - Avoid using a mock if a function takes an interface argument, but does not actually use the injected argument. This is especially true for constructors for which a method is being tested, not all injected arguments are always used.
   - If an injected interface is injected but not used in a test, inject `nil` instead of a mock.
 
-### main.go
+### `main.go`
 
 - Make the program OS signal aware, so it attempts a graceful shutdown when interruped. Force quit the program on a second interrupt signal.
 
@@ -162,7 +167,6 @@ The Go formatter used is gofumpt.
 
 - Always prefer wrapping errors with some context with `fmt.Errorf("doing this: %w", err)`
 - Use `errors.New("error message")` when creating a 'bottom' constant string error without additional context, instead of `fmt.Errorf`
-- If a sentinel error needs to be used (for the caller) but does not need context, return it as `fmt.Errorf("%w", ErrSentinel)` to enforce the caller to use `errors.Is` instead of `==`. This also allows to add context later without breaking the caller.
 - In rare cases, you can just use `return err` notably:
   - If the function is called **recursively**, since we don't wrap the wrapping multiple times for each recursion
   - If the current function only statement is the call to another function, for example:
@@ -200,12 +204,14 @@ The Go formatter used is gofumpt.
 - Prefer map-based table tests of the form `map[string]struct{ ... }`, with the key as the test name.
   Use underscores in test names, not spaces, to keep `go test` output searchable.
 - Use `testCases` for the table variable name, and `testCase` for each iterated case value.
+- Define test case data inline in each test case, and duplicate it between test cases rather than sharing variables defined before them. Keep as little as possible before the test cases: only what the assertions themselves need, or the same instance (pointer) needed by several fields of a single test case (i.e. sentinel errors).
 - Run all tests in parallel:
   - call `t.Parallel()` in the top-level test
   - call `t.Parallel()` in each subtest
 - Use `t.Context()` instead of `context.Background()` in tests
 - Instead of hardcoding a timeout in tests, extract the timeout from `t.Deadline()`, and, if not available, use `t.Context()`
-- Name your tests as `Test_StructName_MethodName` for methods, and `Test_FunctionName` for functions.
+- Name your tests as `Test_StructName_MethodName` for methods, and `Test_FunctionName` for functions. In NO circumstances a test should be focused on a subset of test cases, for example `Test_FunctionName_Circumstances` is not acceptable.
+- When writing a new test, make sure it can be extended with more test cases.
 - Always extend the method/function test to have more test cases/subtests rather than adding more tests for a special case such as `Test_FunctionName_Case1` (bad).
 - To have an event-driven testing, time should be injected, never called directly. For example with a field `func() time.Time` or `func(period time.Duration) timer`.
 - Near-duplicate fixtures either share their assertions or comment the single place where they legitimately differ.

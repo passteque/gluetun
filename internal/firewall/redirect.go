@@ -59,6 +59,10 @@ func (c *Config) RedirectPort(ctx context.Context, intf string, sourcePort,
 			conflict.sourcePort)
 	}
 
+	if destinationPort == 0 {
+		return nil
+	}
+
 	const remove = false
 	err = c.impl.RedirectPort(ctx, intf, sourcePort, destinationPort, remove)
 	if err != nil {

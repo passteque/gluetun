@@ -49,7 +49,7 @@ type OpenVPNProviderSettings struct {
 	IPv6Lines      []string
 }
 
-//nolint:gocognit,gocyclo
+//nolint:gocognit,gocyclo,maintidx
 func OpenVPNConfig(provider OpenVPNProviderSettings,
 	connection models.Connection,
 	settings settings.OpenVPN, ipv6Supported bool,
@@ -120,7 +120,9 @@ func OpenVPNConfig(provider OpenVPNProviderSettings,
 		lines.add("tls-cipher", provider.TLSCipher)
 	}
 
-	if provider.FastIO {
+	// OpenVPN 2.7 ignores --fast-io (the option became broken with the event loop
+	// rework) and warns that it is deprecated, so only set it for older versions.
+	if provider.FastIO && settings.Version != openvpn.Openvpn27 {
 		lines.add("fast-io")
 	}
 
@@ -166,7 +168,11 @@ func OpenVPNConfig(provider OpenVPNProviderSettings,
 	if settings.ProcessUser != "root" {
 		lines.add("user", settings.ProcessUser)
 		lines.add("persist-tun")
-		lines.add("persist-key")
+		// OpenVPN 2.7 always persists keys across restarts, and warns that
+		// --persist-key is ignored.
+		if settings.Version != openvpn.Openvpn27 {
+			lines.add("persist-key")
+		}
 	}
 
 	if !ipv6Supported {
@@ -279,7 +285,8 @@ func WrapOpenvpnCA(certificate string) (lines []string) {
 func WrapOpenvpnCAs(certificates []string) (lines []string) {
 	lines = append(lines, "<ca>")
 	for _, certificate := range certificates {
-		lines = append(lines,
+		lines = append(
+			lines,
 			"-----BEGIN CERTIFICATE-----",
 			certificate,
 			"-----END CERTIFICATE-----",

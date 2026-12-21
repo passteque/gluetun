@@ -1,8 +1,8 @@
 ---
-name: Support a VPN provider
 about: Suggest a VPN provider to be supported
-title: 'VPN provider support: NAME OF THE PROVIDER'
 labels: ":bulb: New provider"
+name: Support a VPN provider
+title: 'VPN provider support: NAME OF THE PROVIDER'
 
 ---
 
@@ -12,7 +12,7 @@ Important notes:
 - We do **not** implement authentication to access servers information behind a login. This is way too time consuming unfortunately
 - If it's not possible to support a provider natively, you can still use the [the custom provider](https://github.com/qdm12/gluetun-wiki/blob/main/setup/providers/custom.md)
 
-## For Wireguard
+## For wireguard
 
 Wireguard can be natively supported ONLY if:
 

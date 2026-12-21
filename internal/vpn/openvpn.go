@@ -25,7 +25,7 @@ func setupOpenVPN(ctx context.Context, fw Firewall,
 	}
 
 	ipv6Internet := ipv6SupportLevel == netlink.IPv6Internet
-	connection, err = providerConf.GetConnection(settings.Provider.ServerSelection, ipv6Internet)
+	connection, err = providerConf.GetConnection(ctx, settings.Provider.ServerSelection, ipv6Internet)
 	if err != nil {
 		return nil, models.Connection{}, fmt.Errorf("finding a valid server connection: %w", err)
 	}

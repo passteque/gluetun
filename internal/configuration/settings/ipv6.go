@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"errors"
+	"fmt"
 	"net/netip"
 
 	"github.com/qdm12/gosettings"
@@ -11,13 +13,24 @@ import (
 // IPv6 contains settings regarding IPv6 configuration.
 type IPv6 struct {
 	// CheckAddresses are the TCP ip:port addresses to dial to check if
-	// IPv6 is supported, in case a default IPv6 route is found.
+	// IPv6 is supported, in case a default IPv6 route is found, and to check
+	// that the VPN provider routes IPv6 once the tunnel is up. Note a provider
+	// can intercept DNS queries, hence the plain HTTPS port of each address.
 	// It defaults to google and cloudflare IPv6 anycast addresses
-	// [2001:4860:4860::8888]:53,[2606:4700:4700::1111]:53
+	// [2001:4860:4860::8888]:53,[2606:4700:4700::1111]:53,
+	// [2001:4860:4860::8888]:443,[2606:4700:4700::1111]:443
 	CheckAddresses []netip.AddrPort
 }
 
 func (i IPv6) validate() (err error) {
+	if len(i.CheckAddresses) == 0 {
+		return errors.New("at least one check address must be set")
+	}
+	for _, checkAddress := range i.CheckAddresses {
+		if !checkAddress.Addr().Is6() {
+			return fmt.Errorf("check address %s must be an IPv6 address", checkAddress)
+		}
+	}
 	return nil
 }
 
@@ -35,6 +48,8 @@ func (i *IPv6) setDefaults() {
 	defaultCheckAddresses := []netip.AddrPort{
 		netip.MustParseAddrPort("[2001:4860:4860::8888]:53"),
 		netip.MustParseAddrPort("[2606:4700:4700::1111]:53"),
+		netip.MustParseAddrPort("[2001:4860:4860::8888]:443"),
+		netip.MustParseAddrPort("[2606:4700:4700::1111]:443"),
 	}
 	i.CheckAddresses = gosettings.DefaultSlice(i.CheckAddresses, defaultCheckAddresses)
 }

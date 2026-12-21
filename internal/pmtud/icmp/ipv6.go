@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strings"
 	"syscall"
 	"time"
 
@@ -35,8 +34,9 @@ func listenICMPv6(ctx context.Context) (conn net.PacketConn, err error) {
 	const listenAddress = ""
 	packetConn, err := listenConfig.ListenPacket(ctx, "ip6:ipv6-icmp", listenAddress)
 	if err != nil {
-		if strings.HasSuffix(err.Error(), "socket: operation not permitted") {
-			err = fmt.Errorf("%w: you can try adding NET_RAW capability to resolve this", ErrNotPermitted)
+		if errors.Is(err, syscall.EPERM) {
+			err = fmt.Errorf("%w: you can try adding NET_RAW capability to resolve this",
+				ErrOpenNotPermitted)
 		}
 		return nil, err
 	}

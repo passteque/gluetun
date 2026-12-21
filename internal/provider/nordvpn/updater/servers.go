@@ -22,9 +22,11 @@ func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 
 	servers = make([]models.Server, 0, len(data.Servers))
 	groups, services, locations, technologies := data.idToData()
+	countryToRegion := data.countryToRegion(groups, locations)
 
 	for _, jsonServer := range data.Servers {
-		newServers, warnings := extractServers(jsonServer, groups, services, locations, technologies)
+		newServers, warnings := extractServers(jsonServer, groups, services, locations,
+			technologies, countryToRegion)
 		for _, warning := range warnings {
 			u.warner.Warn(warning)
 		}
@@ -43,7 +45,8 @@ func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 
 func extractServers(jsonServer serverData, groups map[uint32]groupData,
 	services map[uint32]serviceData, locations map[uint32]locationData,
-	technologies map[uint32]technologyData) (servers []models.Server,
+	technologies map[uint32]technologyData,
+	countryToRegion map[string]string) (servers []models.Server,
 	warnings []string,
 ) {
 	ignoreReason := ""
@@ -71,8 +74,12 @@ func extractServers(jsonServer serverData, groups map[uint32]groupData,
 
 	region := jsonServer.region(groups)
 	if region == "" {
-		warning := fmt.Sprintf("no region found for server %s", jsonServer.Name)
-		warnings = append(warnings, warning)
+		// Not all servers belong to a region group, e.g. legacy servers.
+		region = countryToRegion[location.Country.Name]
+		if region == "" {
+			warning := fmt.Sprintf("no region found for server %s", jsonServer.Name)
+			warnings = append(warnings, warning)
+		}
 	}
 
 	server := models.Server{

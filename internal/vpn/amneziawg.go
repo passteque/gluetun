@@ -26,7 +26,7 @@ func setupAmneziaWg(ctx context.Context, netlinker NetLinker,
 	}
 
 	ipv6Internet := ipv6SupportLevel == netlink.IPv6Internet
-	connection, err = providerConf.GetConnection(settings.Provider.ServerSelection, ipv6Internet)
+	connection, err = providerConf.GetConnection(ctx, settings.Provider.ServerSelection, ipv6Internet)
 	if err != nil {
 		return nil, models.Connection{}, fmt.Errorf("finding a VPN server: %w", err)
 	}
@@ -72,12 +72,15 @@ func buildAmneziaWgSettings(connection models.Connection,
 		InitPacketI4:    *userSettings.InitPacketI4,
 		InitPacketI5:    *userSettings.InitPacketI5,
 		// v3 parameters
-		HeaderProtectionKey:    *userSettings.HeaderProtectionKey,
-		ContentPaddingAddition: *userSettings.ContentPaddingAddition,
-		RekeyAfterTime:         *userSettings.RekeyAfterTime,
-		RekeyTimeout:           *userSettings.RekeyTimeout,
-		RejectAfterTime:        *userSettings.RejectAfterTime,
-		KeepaliveTimeout:       *userSettings.KeepaliveTimeout,
-		MaxHandshakeAttempts:   *userSettings.MaxHandshakeAttempts,
+		HeaderProtectionKey:         *userSettings.HeaderProtectionKey,
+		ContentPaddingAddition:      *userSettings.ContentPaddingAddition,
+		RekeyAfterTime:              *userSettings.RekeyAfterTime,
+		RekeyTimeout:                *userSettings.RekeyTimeout,
+		RejectAfterTime:             *userSettings.RejectAfterTime,
+		KeepaliveTimeout:            *userSettings.KeepaliveTimeout,
+		MaxHandshakeAttempts:        *userSettings.MaxHandshakeAttempts,
+		PersistentKeepaliveInterval: *userSettings.PersistentKeepaliveInterval,
+		RandomTrailers:              *userSettings.RandomTrailers,
+		DisableCookies:              *userSettings.DisableCookies,
 	}
 }

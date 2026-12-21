@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/breml/rootcerts"
 	"github.com/qdm12/dns/v2/pkg/doh"
+	"github.com/qdm12/dns/v2/pkg/nameserver"
 	dnsprovider "github.com/qdm12/dns/v2/pkg/provider"
 	"github.com/qdm12/gluetun/internal/alpine"
 	"github.com/qdm12/gluetun/internal/boringpoll"
@@ -40,6 +41,7 @@ import (
 	"github.com/qdm12/gluetun/internal/pprof"
 	"github.com/qdm12/gluetun/internal/provider"
 	"github.com/qdm12/gluetun/internal/publicip"
+	"github.com/qdm12/gluetun/internal/restrictednet"
 	"github.com/qdm12/gluetun/internal/routing"
 	"github.com/qdm12/gluetun/internal/server"
 	"github.com/qdm12/gluetun/internal/shadowsocks"
@@ -49,6 +51,7 @@ import (
 	"github.com/qdm12/gluetun/internal/updater/resolver"
 	"github.com/qdm12/gluetun/internal/updater/unzip"
 	"github.com/qdm12/gluetun/internal/vpn"
+	"github.com/qdm12/goservices"
 	"github.com/qdm12/gosettings/reader"
 	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/qdm12/goshutdown"
@@ -155,7 +158,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		case "clientkey":
 			return cli.ClientKey(args[2:])
 		case "openvpnconfig":
-			return cli.OpenvpnConfig(logger, reader, netLinker)
+			return cli.OpenvpnConfig(ctx, logger, reader, netLinker)
 		case "update":
 			return cli.Update(ctx, args[2:], logger)
 		case "format-servers":
@@ -205,6 +208,28 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	logger.Patch(log.SetLevel(logLevel))
 	netLinker.PatchLoggerLevel(logLevel)
 
+	// Record the DNS resolvers local to this network namespace, before the resolv
+	// configuration file is changed below. The internal DNS server uses them to
+	// resolve local names, for example the Docker embedded DNS server.
+	localResolvers, err := nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
+		PublicCIDRsAsLocal:      allSettings.DNS.PublicNameserverCIDRsAsLocal,
+		ExcludeOwnIPv4Addresses: true,
+		ExcludeOwnIPv6Addresses: true,
+	})
+	if err != nil {
+		logger.Warn("getting private DNS servers: " + err.Error())
+	}
+
+	// Make the internal DNS server the system wide one, before the firewall is
+	// enabled and before anything slow is done. The container network DNS server
+	// forwards queries to the DNS server of the host, which is outside of this
+	// network namespace and therefore outside of the VPN tunnel.
+	// See https://github.com/qdm12/gluetun/issues/3607
+	err = nameserver.UseDNSSystemWide(nameserver.SettingsSystemDNS{})
+	if err != nil {
+		return fmt.Errorf("using internal DNS server system wide: %w", err)
+	}
+
 	routingLogger := logger.New(log.SetComponent("routing"))
 	routingConf := routing.New(netLinker, routingLogger)
 
@@ -222,8 +247,11 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	iptablesLogger := logger.New(log.SetComponent("iptables"), log.SetLevel(iptablesLogLevel))
 
 	firewallLogger := logger.New(log.SetComponent("firewall"))
+	// Gluetun is the only process changing the rules of the network namespace it
+	// runs in, so no advisory file lock is needed to wait for the other processes.
+	const lockFilePath = ""
 	firewallConf, err := firewall.NewConfig(ctx, firewallLogger, iptablesLogger, cmder,
-		netLinker, defaultRoutes, localNetworks)
+		netLinker, defaultRoutes, localNetworks, lockFilePath)
 	if err != nil {
 		return err
 	}
@@ -270,8 +298,9 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	alpineConf := alpine.New()
 	ovpnConf := openvpn.New(
 		logger.New(log.SetComponent("openvpn configurator")),
-		cmder, puid, pgid)
-	ovpnVersion := ovpnConf.Version26
+		cmder, puid, pgid,
+	)
+	ovpnVersion := ovpnConf.Version27
 	if allSettings.VPN.OpenVPN.Version == copenvpn.Openvpn25 {
 		ovpnVersion = ovpnConf.Version25
 	}
@@ -367,32 +396,6 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		<-pprofReady
 	}
 
-	portForwardLogger := logger.New(log.SetComponent("port forwarding"))
-	portForwardLooper := portforward.NewLoop(allSettings.VPN.Provider.PortForwarding,
-		routingConf, httpClient, firewallConf, portForwardLogger, cmder, puid, pgid)
-	portForwardRunError, err := portForwardLooper.Start(ctx)
-	if err != nil {
-		return fmt.Errorf("starting port forwarding loop: %w", err)
-	}
-
-	dnsLogger := logger.New(log.SetComponent("dns"))
-	dnsLooper, err := dns.NewLoop(allSettings.DNS, httpClient,
-		dnsLogger, localNetworksToPrefixes(localNetworks))
-	if err != nil {
-		return fmt.Errorf("creating DNS loop: %w", err)
-	}
-
-	dnsHandler, dnsCtx, dnsDone := goshutdown.NewGoRoutineHandler(
-		"dns", goroutine.OptionTimeout(defaultShutdownTimeout))
-	// wait for dnsLooper.Restart or its ticker launched with RunRestartTicker
-	go dnsLooper.Run(dnsCtx, dnsDone)
-	otherGroupHandler.Add(dnsHandler)
-
-	dnsTickerHandler, dnsTickerCtx, dnsTickerDone := goshutdown.NewGoRoutineHandler(
-		"dns ticker", goroutine.OptionTimeout(defaultShutdownTimeout))
-	go dnsLooper.RunRestartTicker(dnsTickerCtx, dnsTickerDone)
-	controlGroupHandler.Add(dnsTickerHandler)
-
 	publicIPLooper, err := publicip.NewLoop(allSettings.PublicIP, puid, pgid, httpClient,
 		logger.New(log.SetComponent("ip getter")))
 	if err != nil {
@@ -402,6 +405,39 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	if err != nil {
 		return fmt.Errorf("starting public ip loop: %w", err)
 	}
+
+	portForwardLogger := logger.New(log.SetComponent("port forwarding"))
+	portForwardLooper := portforward.NewLoop(allSettings.VPN.Provider.PortForwarding,
+		routingConf, httpClient, firewallConf, publicIPLooper, portForwardLogger, cmder, puid, pgid)
+	portForwardRunError, err := portForwardLooper.Start(ctx)
+	if err != nil {
+		return fmt.Errorf("starting port forwarding loop: %w", err)
+	}
+
+	dnsLogger := logger.New(log.SetComponent("dns"))
+	dnsLooper, err := dns.NewLoop(allSettings.DNS, httpClient,
+		dnsLogger, localNetworksToPrefixes(localNetworks), localResolvers)
+	if err != nil {
+		return fmt.Errorf("creating DNS loop: %w", err)
+	}
+
+	dnsHandler, dnsCtx, dnsDone := goshutdown.NewGoRoutineHandler(
+		"dns", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
+	go dnsLooper.Run(dnsCtx, dnsDone)
+	otherGroupHandler.Add(dnsHandler)
+	// Start the DNS server right away, before the VPN tunnel is up, so that it
+	// answers queries from the moment the resolv configuration file points to it.
+	// The block lists are loaded later, once the VPN tunnel is up.
+	// The firewall prevents any leak in any case, so it is not an issue for the
+	// DNS server to be started here.
+	_, _ = dnsLooper.ApplyStatus(ctx, constants.Running)
+
+	dnsTickerHandler, dnsTickerCtx, dnsTickerDone := goshutdown.NewGoRoutineHandler(
+		"dns ticker", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
+	go dnsLooper.RunRestartTicker(dnsTickerCtx, dnsTickerDone)
+	controlGroupHandler.Add(dnsTickerHandler)
 
 	socks5Loop := socks5.NewLoop(socks5.Settings{
 		Enabled:      *allSettings.Socks5.Enabled,
@@ -419,7 +455,8 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	healthLogger := logger.New(log.SetComponent("healthcheck"))
 	healthcheckServer := healthcheck.NewServer(allSettings.Health, healthLogger)
 	healthServerHandler, healthServerCtx, healthServerDone := goshutdown.NewGoRoutineHandler(
-		"HTTP health server", goroutine.OptionTimeout(defaultShutdownTimeout))
+		"HTTP health server", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
 	go healthcheckServer.Run(healthServerCtx, healthServerDone)
 	healthChecker := healthcheck.NewChecker(healthLogger)
 
@@ -433,22 +470,40 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	}
 	updaterLogger := logger.New(log.SetComponent("updater"))
 
+	// Used by providers making a single API request when the VPN is not
+	// connected yet, to get dynamic information such as the default ports.
+	// The client is only used by a provider when the user allows API access
+	// without the VPN tunnel, which is off by default.
+	// Note IPv6 is only used when the host has an IPv6 internet access, because
+	// the requests go through the host network and not through the tunnel.
+	restrictedNetClient := restrictednet.New(restrictednet.Settings{
+		DefaultInterface: defaultRoutes[0].NetInterface,
+		IPv6Supported:    new(ipv6SupportLevel == netlink.IPv6Internet),
+		Firewall:         firewallConf,
+		UpstreamResolvers: []dnsprovider.Provider{
+			dnsprovider.Cloudflare(), dnsprovider.Google(),
+		},
+	})
+
 	unzipper := unzip.New(httpClient)
 	parallelResolver := resolver.NewParallelResolver(dohDialer)
 	openvpnFileExtractor := extract.New()
 	providers := provider.NewProviders(storage, time.Now, updaterLogger,
-		httpClient, unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater)
+		httpClient, unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater,
+		restrictedNetClient, *allSettings.VPN.Provider.AllowAPIWithoutVPN)
 
 	boringPollLogger := logger.New(log.SetComponent("boring poll"))
 	boringPoll := boringpoll.New(httpClient, boringPollLogger, allSettings.BoringPoll)
 
 	vpnLogger := logger.New(log.SetComponent("vpn"))
-	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel, allSettings.Firewall.VPNInputPorts,
+	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6SupportLevel,
+		allSettings.IPv6.CheckAddresses, allSettings.Firewall.VPNInputPorts,
 		providers, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
 		ovpnConf, netLinker, firewallConf, routingConf, portForwardLooper, cmder, publicIPLooper,
 		dnsLooper, vpnLogger, httpClient, buildInfo, *allSettings.Version.Enabled)
 	vpnHandler, vpnCtx, vpnDone := goshutdown.NewGoRoutineHandler(
-		"vpn", goroutine.OptionTimeout(time.Second))
+		"vpn", goroutine.OptionTimeout(time.Second),
+	)
 	go vpnLooper.Run(vpnCtx, vpnDone)
 
 	metricsServer, err := metrics.New(allSettings.Metrics, logger, vpnLooper, netLinker)
@@ -463,33 +518,45 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	updaterLooper := updater.NewLoop(allSettings.Updater,
 		providers, storage, httpClient, updaterLogger)
 	updaterHandler, updaterCtx, updaterDone := goshutdown.NewGoRoutineHandler(
-		"updater", goroutine.OptionTimeout(defaultShutdownTimeout))
+		"updater", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
 	// wait for updaterLooper.Restart() or its ticket launched with RunRestartTicker
 	go updaterLooper.Run(updaterCtx, updaterDone)
 	tickersGroupHandler.Add(updaterHandler)
 
 	updaterTickerHandler, updaterTickerCtx, updaterTickerDone := goshutdown.NewGoRoutineHandler(
-		"updater ticker", goroutine.OptionTimeout(defaultShutdownTimeout))
+		"updater ticker", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
 	go updaterLooper.RunRestartTicker(updaterTickerCtx, updaterTickerDone)
 	controlGroupHandler.Add(updaterTickerHandler)
 
 	httpProxyLooper := httpproxy.NewLoop(
 		logger.New(log.SetComponent("http proxy")),
-		allSettings.HTTPProxy)
+		allSettings.HTTPProxy,
+	)
 	httpProxyHandler, httpProxyCtx, httpProxyDone := goshutdown.NewGoRoutineHandler(
-		"http proxy", goroutine.OptionTimeout(defaultShutdownTimeout))
+		"http proxy", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
 	go httpProxyLooper.Run(httpProxyCtx, httpProxyDone)
 	otherGroupHandler.Add(httpProxyHandler)
+	if *allSettings.HTTPProxy.Enabled {
+		_, err = httpProxyLooper.ApplyStatus(ctx, constants.Running)
+		if err != nil {
+			logger.Warnf("starting http proxy: %s", err)
+		}
+	}
 
 	shadowsocksLooper := shadowsocks.NewLoop(allSettings.Shadowsocks,
 		logger.New(log.SetComponent("shadowsocks")))
 	shadowsocksHandler, shadowsocksCtx, shadowsocksDone := goshutdown.NewGoRoutineHandler(
-		"shadowsocks proxy", goroutine.OptionTimeout(defaultShutdownTimeout))
+		"shadowsocks proxy", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
 	go shadowsocksLooper.Run(shadowsocksCtx, shadowsocksDone)
 	otherGroupHandler.Add(shadowsocksHandler)
 
 	httpServerHandler, httpServerCtx, httpServerDone := goshutdown.NewGoRoutineHandler(
-		"http server", goroutine.OptionTimeout(defaultShutdownTimeout))
+		"http server", goroutine.OptionTimeout(defaultShutdownTimeout),
+	)
 	httpServer, err := server.New(httpServerCtx, allSettings.ControlServer,
 		logger.New(log.SetComponent("http server")),
 		buildInfo, vpnLooper, portForwardLooper, dnsLooper, updaterLooper, publicIPLooper,
@@ -511,33 +578,54 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 
 	// Start VPN for the first time in a blocking call
 	// until the VPN is launched
-	_, _ = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
-
-	select {
-	case <-ctx.Done():
-		stoppers := []interface {
-			String() string
-			Stop() error
-		}{
-			portForwardLooper, publicIPLooper, socks5Loop, metricsServer,
-		}
-		for _, stopper := range stoppers {
-			err := stopper.Stop()
-			if err != nil {
-				logger.Error(fmt.Sprintf("stopping %s: %s", stopper, err))
-			}
-		}
-	case err := <-portForwardRunError:
-		logger.Errorf("port forwarding loop crashed: %s", err)
-	case err := <-publicIPRunError:
-		logger.Errorf("public IP loop crashed: %s", err)
-	case err := <-socks5RunError:
-		logger.Errorf("SOCKS5 server loop crashed: %s", err)
-	case err := <-metricsRunError:
-		logger.Errorf("metrics server crashed: %s", err)
+	_, err = vpnLooper.ApplyStatus(ctx, constants.Running) // TODO option to disable with variable
+	if err != nil {
+		// Only possible with a done context: the loop returned without taking
+		// the start signal, which means the program is shutting down. Keep on
+		// going so the shutdown sequence runs and exits with code 0.
+		logger.Warnf("starting vpn: %s", err)
 	}
 
-	return orderHandler.Shutdown(context.Background())
+	stoppers := []goservices.Stopper{
+		portForwardLooper, publicIPLooper, socks5Loop, metricsServer,
+	}
+	return waitAndShutdown(ctx, portForwardRunError, publicIPRunError,
+		socks5RunError, metricsRunError, stoppers, orderHandler.Shutdown, logger)
+}
+
+func waitAndShutdown(ctx context.Context,
+	portForwardRunError, publicIPRunError, socks5RunError, metricsRunError <-chan error,
+	stoppers []goservices.Stopper, shutdown func(context.Context) error,
+	logger log.LoggerInterface,
+) error {
+	var runErr error
+	select {
+	case <-ctx.Done():
+	case err := <-portForwardRunError:
+		runErr = fmt.Errorf("port forwarding loop crashed: %w", err)
+	case err := <-publicIPRunError:
+		runErr = fmt.Errorf("public IP loop crashed: %w", err)
+	case err := <-socks5RunError:
+		runErr = fmt.Errorf("SOCKS5 server loop crashed: %w", err)
+	case err := <-metricsRunError:
+		runErr = fmt.Errorf("metrics server crashed: %w", err)
+	}
+
+	for _, stopper := range stoppers {
+		err := stopper.Stop()
+		if err != nil {
+			logger.Error("stopping " + stopper.String() + ": " + err.Error())
+		}
+	}
+
+	shutdownErr := shutdown(context.Background())
+	if runErr != nil {
+		if shutdownErr != nil {
+			logger.Warn("shutting down: " + shutdownErr.Error())
+		}
+		return runErr
+	}
+	return shutdownErr
 }
 
 type printVersionElement struct {
@@ -661,7 +749,8 @@ type Linker interface {
 type clier interface {
 	ClientKey(args []string) error
 	FormatServers(args []string) error
-	OpenvpnConfig(logger cli.OpenvpnConfigLogger, reader *reader.Reader, ipv6Checker cli.IPv6Checker) error
+	OpenvpnConfig(ctx context.Context, logger cli.OpenvpnConfigLogger, reader *reader.Reader,
+		ipv6Checker cli.IPv6Checker) error
 	HealthCheck(ctx context.Context, reader *reader.Reader, warner cli.Warner) error
 	Update(ctx context.Context, args []string, logger cli.UpdaterLogger) error
 	GenKey(args []string) error

@@ -118,6 +118,52 @@ func (s serversData) idToData() (
 	return groups, services, locations, technologies
 }
 
+// countryToRegion returns a map of country name to region name, built with the
+// servers belonging to a region group. A few servers are not associated with
+// any region group, and they get their region from this map.
+//
+// The region of a country is the one shared by most of its servers, ties being
+// broken alphabetically to remain deterministic whatever the API order is.
+func (s serversData) countryToRegion(groups map[uint32]groupData,
+	locations map[uint32]locationData,
+) (countryToRegion map[string]string) {
+	const maxRegions = 4 // region groups are Europe, The Americas, Asia Pacific and Africa/Middle East/India
+	// country -> region -> number of servers
+	regionCounts := make(map[string]map[string]int, len(locations))
+	for _, server := range s.Servers {
+		region := server.region(groups)
+		if region == "" {
+			continue
+		}
+		if len(server.LocationIDs) == 0 {
+			continue
+		}
+		location, ok := locations[server.LocationIDs[0]]
+		if !ok {
+			continue
+		}
+		counts, ok := regionCounts[location.Country.Name]
+		if !ok {
+			counts = make(map[string]int, maxRegions)
+			regionCounts[location.Country.Name] = counts
+		}
+		counts[region]++
+	}
+
+	countryToRegion = make(map[string]string, len(regionCounts))
+	for country, counts := range regionCounts {
+		bestRegion, bestCount := "", -1
+		for region, count := range counts {
+			if count > bestCount || (count == bestCount && region < bestRegion) {
+				bestRegion, bestCount = region, count
+			}
+		}
+		countryToRegion[country] = bestRegion
+	}
+
+	return countryToRegion
+}
+
 func (s *serverData) region(groups map[uint32]groupData) (region string) {
 	for _, groupID := range s.GroupIDs {
 		group, ok := groups[groupID]

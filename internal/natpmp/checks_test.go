@@ -45,6 +45,7 @@ func Test_checkResponse(t *testing.T) {
 		response              []byte
 		expectedOperationCode byte
 		expectedResponseSize  uint
+		expectedInternalPort  uint16
 		err                   error
 		errMessage            string
 	}{
@@ -72,12 +73,27 @@ func Test_checkResponse(t *testing.T) {
 			err:                   errors.New("operation code is unexpected"),
 			errMessage:            "operation code is unexpected: expected 0x1 and got 0x2",
 		},
-		"result_code_failure": {
+		"internal_port_unexpected": {
+			response:              []byte{0, 0x81, 0, 0, 0, 0, 0x4, 0x96, 0x1, 0xc8, 0, 0, 0, 0, 0x4, 0xb0},
+			expectedOperationCode: 0x81,
+			expectedResponseSize:  16,
+			expectedInternalPort:  123,
+			err:                   errors.New("internal port is unexpected"),
+			errMessage:            "internal port is unexpected: expected 123 and got 456",
+		},
+		"internal_port_not_matched": {
+			// The response to a request for the internal port 0, or to an
+			// external address request, has no internal port to match.
+			response:              []byte{0, 0x81, 0, 0, 0, 0, 0x4, 0x96, 0x1, 0xc8, 0, 0, 0, 0, 0x4, 0xb0},
+			expectedOperationCode: 0x81,
+			expectedResponseSize:  16,
+		},
+		"failure_result_code_not_checked": {
+			// A response with a non-zero result code is a valid response
+			// to the request, see checkResponseResultCode.
 			response:              []byte{0, 1, 0, 1},
 			expectedOperationCode: 1,
 			expectedResponseSize:  4,
-			err:                   errors.New("version is not supported"),
-			errMessage:            "result code: version is not supported",
 		},
 		"success": {
 			response:              []byte{0, 1, 0, 0},
@@ -92,7 +108,47 @@ func Test_checkResponse(t *testing.T) {
 
 			err := checkResponse(testCase.response,
 				testCase.expectedOperationCode,
-				testCase.expectedResponseSize)
+				testCase.expectedResponseSize,
+				testCase.expectedInternalPort)
+
+			if testCase.err != nil {
+				assert.ErrorContains(t, err, testCase.err.Error())
+				assert.EqualError(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func Test_checkResponseResultCode(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		response   []byte
+		err        error
+		errMessage string
+	}{
+		"success": {
+			response: []byte{0, 0x82, 0, 0},
+		},
+		"not_authorized": {
+			response:   []byte{0, 0x82, 0, 2},
+			err:        errors.New("not authorized"),
+			errMessage: "result code: not authorized",
+		},
+		"unknown": {
+			response:   []byte{0, 0x82, 0, 17},
+			err:        errors.New("result code is unknown"),
+			errMessage: "result code: result code is unknown: 17",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkResponseResultCode(testCase.response)
 
 			if testCase.err != nil {
 				assert.ErrorContains(t, err, testCase.err.Error())

@@ -26,6 +26,7 @@ type tunnelUpData struct {
 	// Port forwarding
 	vpnIntf        string
 	serverName     string // used for PIA
+	hostname       string // used for PIA
 	canPortForward bool   // used for PIA
 	username       string // used for PIA
 	password       string // used for PIA
@@ -59,6 +60,11 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 			vpnType, vpnType, vpnType)
 	}
 
+	ipv6 := l.tunnelRoutesIPv6(ctx, data.vpnIntf, vpnSettings)
+	if !ipv6 {
+		l.blackholeTunnelIPv6Route(data.vpnIntf, vpnSettings)
+	}
+
 	l.client.CloseIdleConnections()
 
 	for _, vpnPort := range l.vpnInputPorts {
@@ -70,7 +76,6 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 
 	if data.pmtud.enabled {
 		mtuLogger := l.logger.New(log.SetComponent("MTU discovery"))
-		ipv6 := l.isIPv6Used(vpnSettings)
 		err := updateToMaxMTU(ctx, data.vpnIntf, data.pmtud.vpnType,
 			data.pmtud.network, ipv6, data.pmtud.icmpAddrs, data.pmtud.tcpAddrs,
 			l.netLinker, l.routing, l.fw, mtuLogger)
@@ -79,7 +84,9 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		}
 	}
 
-	_, _ = l.dnsLooper.ApplyStatus(ctx, constants.Running)
+	// The DNS server has been started at program start; it now has internet
+	// connectivity to download its block lists.
+	l.dnsLooper.OnInternet(ctx)
 
 	<-l.healthDone // make sure the health checker is stopped before restarting it
 	icmpTargetIPs := l.healthSettings.ICMPTargetIPs
@@ -183,8 +190,15 @@ func (l *Loop) restartVPN(ctx context.Context, healthErr error) {
 	l.logger.Warnf("restarting VPN because it failed to pass the healthcheck: %s", healthErr)
 	l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
 	l.logger.Info("DO NOT OPEN AN ISSUE UNLESS YOU HAVE READ AND TRIED EVERY POSSIBLE SOLUTION")
-	_, _ = l.ApplyStatus(ctx, constants.Stopped)
-	_, _ = l.ApplyStatus(ctx, constants.Running)
+	_, err := l.ApplyStatus(ctx, constants.Stopped)
+	if err != nil {
+		l.logger.Warnf("restarting vpn: %s", err)
+		return
+	}
+	_, err = l.ApplyStatus(ctx, constants.Running)
+	if err != nil {
+		l.logger.Warnf("restarting vpn: %s", err)
+	}
 }
 
 func updateToMaxMTU(ctx context.Context, vpnInterface string,

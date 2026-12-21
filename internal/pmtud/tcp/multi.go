@@ -32,7 +32,7 @@ func PathMTUDiscover(ctx context.Context, dsts []netip.AddrPort,
 	firewall Firewall, logger Logger,
 ) (mtu uint32, err error) {
 	families := ip.GetFamilies(dsts)
-	familyToFD, stop, err := startRawSockets(families, excludeMark)
+	familyToFD, stop, err := startRawSockets(families)
 	if err != nil {
 		return 0, fmt.Errorf("starting raw sockets: %w", err)
 	}
@@ -74,8 +74,7 @@ func PathMTUDiscover(ctx context.Context, dsts []netip.AddrPort,
 		<-trackerErrCh
 		return 0, fmt.Errorf("finding MSS: %w", result.err)
 	}
-	ipHeaderLength := ip.HeaderLength(result.dst.Addr().Is4())
-	maxPossibleMTU = ipHeaderLength + constants.BaseTCPHeaderLength + result.mss
+	maxPossibleMTU = highestTestableMTU(result.mss, result.dst.Addr().Is4(), maxPossibleMTU)
 	if minMTU > maxPossibleMTU {
 		// Occasionally, the MSS is a lot smaller than the MTU found using ICMP
 		const safetyBuffer = 100
@@ -107,6 +106,19 @@ func PathMTUDiscover(ctx context.Context, dsts []netip.AddrPort,
 		<-trackerErrCh
 		return result.mtu, result.err
 	}
+}
+
+// highestTestableMTU returns the highest MTU to test against a server, from the
+// MSS the server advertises and the highest MTU the caller allows to send.
+//
+// The MSS a server advertises bounds the segments it accepts from us; it only
+// equals the MTU of the path when our SYN clamps it. A server answering a SYN
+// which carries no MSS option replies with the MSS of its own link, 61440 bytes
+// for 1.1.1.1:80 for example, so trusting it alone makes the search test MTUs no
+// caller can send, and the MTU is never found.
+func highestTestableMTU(mss uint32, ipv4 bool, maxPossibleMTU uint32) uint32 {
+	serverMTU := ip.HeaderLength(ipv4) + constants.BaseTCPHeaderLength + mss
+	return min(serverMTU, maxPossibleMTU)
 }
 
 var errTimedOut = errors.New("timed out")

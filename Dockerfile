@@ -1,10 +1,9 @@
-ARG ALPINE_VERSION=3.23
-ARG GO_ALPINE_VERSION=3.23
-ARG GO_VERSION=1.26
+ARG ALPINE_VERSION=3.24
+ARG GO_ALPINE_VERSION=3.24
+ARG GO_VERSION=1.27
 ARG XCPUTRANSLATE_VERSION=v0.9.0
 ARG GOLANGCI_LINT_VERSION=v2.14.0
 ARG MOCKGEN_VERSION=v0.6.0
-ARG BUILDPLATFORM=linux/amd64
 
 FROM --platform=${BUILDPLATFORM} ghcr.io/qdm12/xcputranslate:${XCPUTRANSLATE_VERSION} AS xcputranslate
 FROM --platform=${BUILDPLATFORM} ghcr.io/qdm12/binpot:golangci-lint-${GOLANGCI_LINT_VERSION} AS golangci-lint
@@ -89,7 +88,7 @@ ENV VPN_SERVICE_PROVIDER=pia \
     OPENVPN_PASSWORD= \
     OPENVPN_USER_SECRETFILE=/run/secrets/openvpn_user \
     OPENVPN_PASSWORD_SECRETFILE=/run/secrets/openvpn_password \
-    OPENVPN_VERSION=2.6 \
+    OPENVPN_VERSION=2.7 \
     OPENVPN_VERBOSITY=1 \
     OPENVPN_FLAGS= \
     OPENVPN_CIPHERS= \
@@ -150,6 +149,8 @@ ENV VPN_SERVICE_PROVIDER=pia \
     AMNEZIAWG_REJECT_AFTER_TIME= \
     AMNEZIAWG_KEEPALIVE_TIMEOUT= \
     AMNEZIAWG_MAX_HANDSHAKE_ATTEMPTS= \
+    AMNEZIAWG_RANDOM_TRAILERS=off \
+    AMNEZIAWG_DISABLE_COOKIES=off \
     # VPN server port forwarding
     VPN_PORT_FORWARDING=off \
     VPN_PORT_FORWARDING_PROVIDER= \
@@ -172,7 +173,6 @@ ENV VPN_SERVICE_PROVIDER=pia \
     ISP= \
     OWNED_ONLY=no \
     # # Private Internet Access only:
-    PRIVATE_INTERNET_ACCESS_OPENVPN_ENCRYPTION_PRESET= \
     VPN_PORT_FORWARDING_USERNAME= \
     VPN_PORT_FORWARDING_PASSWORD= \
     # # Cyberghost only:
@@ -208,7 +208,7 @@ ENV VPN_SERVICE_PROVIDER=pia \
     FIREWALL_OUTBOUND_SUBNETS= \
     FIREWALL_IPTABLES_LOG_LEVEL=info \
     # IPv6
-    IPV6_CHECK_ADDRESSES=[2001:4860:4860::8888]:53,[2606:4700:4700::1111]:53 \
+    IPV6_CHECK_ADDRESSES=[2001:4860:4860::8888]:53,[2606:4700:4700::1111]:53,[2001:4860:4860::8888]:443,[2606:4700:4700::1111]:443 \
     # Logging
     LOG_LEVEL=info \
     # Health
@@ -299,7 +299,7 @@ RUN apk add --no-cache --update -l wget && \
     mv /usr/sbin/openvpn /usr/sbin/openvpn2.5 && \
     apk del openvpn && \
     apk add --no-cache --update openvpn ca-certificates iptables iptables-legacy tzdata && \
-    mv /usr/sbin/openvpn /usr/sbin/openvpn2.6 && \
+    mv /usr/sbin/openvpn /usr/sbin/openvpn2.7 && \
     rm -rf /var/cache/apk/* /etc/openvpn/*.sh /usr/lib/openvpn/plugins/openvpn-plugin-down-root.so && \
     deluser openvpn && \
     mkdir /gluetun

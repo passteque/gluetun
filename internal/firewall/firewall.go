@@ -34,12 +34,14 @@ type Config struct {
 }
 
 // NewConfig creates a new Config instance and returns an error
-// if no iptables implementation is available.
+// if no iptables implementation is available. See [iptables.New] for the
+// meaning of lockFilePath, which is empty for a program owning the ruleset.
 func NewConfig(ctx context.Context, logger, iptablesLogger Logger,
 	runner CmdRunner, netlinker Netlinker,
 	defaultRoutes []routing.DefaultRoute, localNetworks []routing.LocalNetwork,
+	lockFilePath string,
 ) (config *Config, err error) {
-	impl, err := iptables.New(ctx, runner, iptablesLogger)
+	impl, err := iptables.New(ctx, runner, iptablesLogger, lockFilePath)
 	if err != nil {
 		return nil, fmt.Errorf("creating iptables firewall: %w", err)
 	}
