@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +20,12 @@ import (
 )
 
 var errTest = errors.New("network down")
+
+// The delay the loop arms each attempt of its own with, doubled after every
+// failure and started over once a fetch has gone through.
+const firstRetryDelay = 10 * time.Second
+
+const secondRetryDelay = 20 * time.Second
 
 // hangContext returns a context canceled shortly after a wait started, so a
 // loop wedged by a bug fails with a clear message instead of hanging the whole
@@ -54,54 +59,34 @@ func expectTick(t *testing.T, ticks chan<- time.Time) {
 	}
 }
 
-// expectFetch waits for the fake fetcher to have been called. Its channel is
-// buffered, so a call is never lost, and the test reads them in order.
-func expectFetch(t *testing.T, arrived <-chan struct{}) {
+// expectIdle brings the loop back to its select: the update is empty, so it
+// changes nothing, and answering it means the loop has nothing left in hand -
+// what makes it safe to read what the step before left behind.
+func expectIdle(t *testing.T, loop *Loop) {
 	t.Helper()
-	select {
-	case <-arrived:
-	case <-hangContext(t).Done():
-		t.Fatal("timed out waiting for the fetcher to be called")
-	}
+	require.NoError(t, loop.UpdateWith(settings.PublicIP{}))
 }
 
-// fakeFetcher implements [api.Fetcher] and fails as many times as the errors it
-// is given, each of them nil being a success, the last one being kept once the
-// list is over.
-type fakeFetcher struct {
-	errs    []error
-	address models.PublicIP
-	calls   atomic.Uint32
-	arrived chan struct{}
+// liveContext matches the context a fetch runs with. The loop makes one per
+// fetch, from the context of the caller or from its own run context, so no test
+// can name it in advance; all that matters is it has not been canceled, a
+// canceled context being a fetch nobody waits for.
+type liveContext struct{}
+
+func (liveContext) Matches(argument any) bool {
+	fetchCtx, ok := argument.(context.Context)
+	return ok && fetchCtx.Err() == nil
 }
 
-func (f *fakeFetcher) String() string      { return "fake" }
-func (f *fakeFetcher) CanFetchAnyIP() bool { return true }
-func (f *fakeFetcher) Token() string       { return "" }
+func (liveContext) String() string { return "a context not canceled yet" }
 
-func (f *fakeFetcher) FetchInfo(ctx context.Context, _ netip.Addr) (
-	result models.PublicIP, err error,
-) {
-	call := int(f.calls.Add(1))
-	if call > len(f.errs) {
-		call = len(f.errs)
-	}
-	select {
-	case f.arrived <- struct{}{}:
-	case <-ctx.Done():
-		return models.PublicIP{}, ctx.Err()
-	}
-	return f.address, f.errs[call-1]
-}
-
-// loopFixture gathers a loop with a single fake fetcher, the retry timer the
+// loopFixture gathers a loop with a single fetcher mock, the retry timer the
 // test owns, and the delays the loop armed its attempts with.
 type loopFixture struct {
 	loop       *Loop
 	logger     *MockLogger
 	retryTimer *Mocktimer
 	ticks      chan time.Time
-	fetcher    *fakeFetcher
 	address    models.PublicIP
 	filepath   string
 	// armedDelays is written by the loop goroutine, and read by the test only
@@ -109,10 +94,14 @@ type loopFixture struct {
 	armedDelays []time.Duration
 }
 
-// newLoopFixture starts a loop with a fake fetcher answering the errors given,
-// and a retry timer the test fires by hand, so nothing sleeps and nothing
-// depends on the speed of the machine.
-func newLoopFixture(t *testing.T, enabled bool, errs ...error) *loopFixture {
+// newLoopFixture starts a loop with a single fetcher mock answering the errors
+// given, one per fetch and in order, a nil error being a success. The mock is
+// expected to be called exactly as many times as there are errors, so a fetch
+// the loop makes on top of them, or one missing, is what fails the test.
+//
+// The retry timer is a mock too, which the test fires by hand, so nothing sleeps
+// and nothing depends on the speed of the machine.
+func newLoopFixture(t *testing.T, ctrl *gomock.Controller, enabled bool, errs ...error) *loopFixture {
 	t.Helper()
 
 	address := models.PublicIP{
@@ -122,14 +111,17 @@ func newLoopFixture(t *testing.T, enabled bool, errs ...error) *loopFixture {
 		City:    "Paris",
 	}
 	ipFilepath := filepath.Join(t.TempDir(), "ip")
-	fetcher := &fakeFetcher{
-		errs:    errs,
-		address: address,
-		arrived: make(chan struct{}, 8),
-	}
 
-	ctrl := gomock.NewController(t)
 	logger := NewMockLogger(ctrl)
+	fetcher := NewMockFetcher(ctrl)
+	// The fetcher is asked its name once when it is registered below, and once
+	// per fetch: to sign the error of a failure, or to name the source of a
+	// success.
+	fetcher.EXPECT().String().Return("fake").Times(1 + len(errs))
+	for _, fetchErr := range errs {
+		fetcher.EXPECT().FetchInfo(liveContext{}, netip.Addr{}).
+			Return(address, fetchErr)
+	}
 
 	loop, err := NewLoop(settings.PublicIP{
 		Enabled:    &enabled,
@@ -143,7 +135,6 @@ func newLoopFixture(t *testing.T, enabled bool, errs ...error) *loopFixture {
 		logger:     logger,
 		retryTimer: NewMocktimer(ctrl),
 		ticks:      make(chan time.Time),
-		fetcher:    fetcher,
 		address:    address,
 		filepath:   ipFilepath,
 	}
@@ -182,150 +173,197 @@ func (f *loopFixture) successMessage() string {
 		" - source: fake)"
 }
 
-// Test_Loop_RunOnce_retry checks a fetch which failed is retried by the loop on
-// its own, the delay of each attempt doubling up to a maximum and starting over
-// once a fetch has gone through, and the public IP address being stored and
-// written once one of the attempts succeeds.
-func Test_Loop_RunOnce_retry(t *testing.T) {
+// Test_Loop_RunOnce checks the public IP information fetched on demand: an
+// attempt the loop books for itself after a failure, the delay of which doubles
+// up to a maximum and starts over once a fetch has gone through; a fetch asked
+// for which drops the attempt pending, so the information is never fetched twice
+// for the same failure; and no fetch at all when asked to not fetch.
+func Test_Loop_RunOnce(t *testing.T) {
 	t.Parallel()
 
-	const firstDelay = 10 * time.Second
-	const secondDelay = 20 * time.Second
+	testCases := map[string]struct {
+		enabled bool
+		// errs is the outcome of each fetch the loop makes, in order, a nil error
+		// being a success. Their number is the number of fetches the loop is
+		// expected to make.
+		errs []error
+		// steps drives the loop, and declares what the mocks answer to it.
+		steps func(t *testing.T, fixture *loopFixture)
+		// armedDelays is the delay of each attempt the loop booked, in order.
+		armedDelays []time.Duration
+	}{
+		"retry": {
+			enabled: true,
+			errs:    []error{errTest, errTest, nil, errTest, nil},
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
 
-	fixture := newLoopFixture(t, true, errTest, errTest, nil, errTest, nil)
-	// Three attempts are booked, and only the first failure has someone to
-	// report to, the caller of RunOnce: the failure of an attempt of the loop
-	// itself is logged by the loop.
-	fixture.retryTimer.EXPECT().C().Return(fixture.ticks).Times(3)
-	fixture.retryTimer.EXPECT().Stop()
-	fixture.logger.EXPECT().Info(fixture.successMessage()).Times(2)
-	fixture.logger.EXPECT().Error(failureMessage(secondDelay, 2))
+				// Three attempts are booked, and only the first failure of each
+				// stretch has someone to report to, the caller of RunOnce: the
+				// failure of an attempt of the loop itself is logged by the loop.
+				fixture.retryTimer.EXPECT().C().Return(fixture.ticks).Times(3)
+				fixture.retryTimer.EXPECT().Stop()
+				fixture.logger.EXPECT().Info(fixture.successMessage()).Times(2)
+				fixture.logger.EXPECT().Error(failureMessage(secondRetryDelay, 2))
 
-	err := fixture.loop.RunOnce(t.Context())
-	require.ErrorContains(t, err, failureMessage(firstDelay, 1))
-	expectFetch(t, fixture.fetcher.arrived)
+				err := fixture.loop.RunOnce(t.Context())
+				require.ErrorContains(t, err, failureMessage(firstRetryDelay, 1))
 
-	// The attempt the loop booked for itself, which fails and books a longer
-	// delay.
-	expectTick(t, fixture.ticks)
-	expectFetch(t, fixture.fetcher.arrived)
-	// Back to the loop select, so the attempt above is over and the delay of the
-	// one booked below has been recorded.
-	require.NoError(t, fixture.loop.UpdateWith(settings.PublicIP{}))
+				// The attempt the loop booked for itself, which fails and books a
+				// longer delay.
+				expectTick(t, fixture.ticks)
+				expectIdle(t, fixture.loop)
 
-	// The last attempt of the loop, which goes through this time.
-	expectTick(t, fixture.ticks)
-	expectFetch(t, fixture.fetcher.arrived)
-	require.NoError(t, fixture.loop.UpdateWith(settings.PublicIP{}))
-	assert.Equal(t, fixture.address, fixture.loop.GetData())
-	contents, err := os.ReadFile(fixture.filepath)
-	require.NoError(t, err)
-	assert.Equal(t, "1.2.3.4", string(contents))
+				// The last attempt of the loop, which goes through this time.
+				expectTick(t, fixture.ticks)
+				expectIdle(t, fixture.loop)
+				assert.Equal(t, fixture.address, fixture.loop.GetData())
+				contents, err := os.ReadFile(fixture.filepath)
+				require.NoError(t, err)
+				assert.Equal(t, "1.2.3.4", string(contents))
 
-	// A fresh tunnel up is a fresh chance, so the delays start over rather than
-	// carry on from the 20s the outage above worked up to.
-	err = fixture.loop.RunOnce(t.Context())
-	require.ErrorContains(t, err, failureMessage(firstDelay, 1))
-	expectFetch(t, fixture.fetcher.arrived)
+				// A fresh connection is a fresh chance, so the delays start over
+				// rather than carry on from the 20s the outage above worked up to.
+				err = fixture.loop.RunOnce(t.Context())
+				require.ErrorContains(t, err, failureMessage(firstRetryDelay, 1))
 
-	err = fixture.loop.RunOnce(t.Context())
-	require.NoError(t, err)
-	expectFetch(t, fixture.fetcher.arrived)
+				err = fixture.loop.RunOnce(t.Context())
+				require.NoError(t, err)
+			},
+			armedDelays: []time.Duration{
+				firstRetryDelay, secondRetryDelay, firstRetryDelay,
+			},
+		},
+		"supersedes_the_pending_retry": {
+			enabled: true,
+			errs:    []error{errTest, nil},
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
 
-	require.NoError(t, fixture.loop.Stop())
-	assert.Equal(t, []time.Duration{firstDelay, secondDelay, firstDelay},
-		fixture.armedDelays)
+				stopped := make(chan struct{})
+				fixture.retryTimer.EXPECT().C().Return(fixture.ticks)
+				// Stopping the attempt pending is what the test waits on below, so
+				// the drop is ordered by the loop rather than by the clock.
+				fixture.retryTimer.EXPECT().Stop().DoAndReturn(func() { close(stopped) })
+				fixture.logger.EXPECT().Info(fixture.successMessage())
+
+				err := fixture.loop.RunOnce(t.Context())
+				require.ErrorContains(t, err, failureMessage(firstRetryDelay, 1))
+
+				// A fetch asked for again, before the attempt pending fired. The two
+				// fetches expected, and no more, is what tells the attempt pending
+				// dropped rather than went off behind the new fetch.
+				err = fixture.loop.RunOnce(t.Context())
+				require.NoError(t, err)
+				expectWait(t, stopped,
+					"the attempt pending to be dropped by the fetch asked for")
+				expectIdle(t, fixture.loop)
+				assert.Equal(t, fixture.address, fixture.loop.GetData())
+			},
+			armedDelays: []time.Duration{firstRetryDelay},
+		},
+		"disabled": {
+			enabled: false,
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
+
+				// No fetch is expected, and one happening is what fails the test.
+				err := fixture.loop.RunOnce(t.Context())
+				require.NoError(t, err)
+			},
+		},
+	}
+
+	for testName, testCase := range testCases {
+		t.Run(testName, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			fixture := newLoopFixture(t, ctrl, testCase.enabled, testCase.errs...)
+			testCase.steps(t, fixture)
+
+			require.NoError(t, fixture.loop.Stop())
+			assert.Equal(t, testCase.armedDelays, fixture.armedDelays)
+		})
+	}
 }
 
-// Test_Loop_RunOnce_supersedesRetry checks a tunnel coming up while an attempt
-// is pending: the fetch of the new connection happens right away, and drops the
-// attempt booked for the failure before it, so the information is never fetched
-// twice for the same failure.
-func Test_Loop_RunOnce_supersedesRetry(t *testing.T) {
+// Test_Loop_ClearData checks the information forgotten drops the attempt the
+// loop has pending with it: the information not being wanted anymore, fetching
+// it again is not wanted either.
+func Test_Loop_ClearData(t *testing.T) {
 	t.Parallel()
 
-	const firstDelay = 10 * time.Second
+	testCases := map[string]struct {
+		// errs is the outcome of each fetch the loop makes before the clear, a nil
+		// error being a success. Their number is the number of fetches the loop is
+		// expected to make.
+		errs  []error
+		steps func(t *testing.T, fixture *loopFixture)
+		// armedDelays is the delay of each attempt the loop booked, in order.
+		armedDelays []time.Duration
+	}{
+		"stops_the_pending_retry": {
+			errs: []error{errTest},
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
 
-	fixture := newLoopFixture(t, true, errTest, nil)
-	stopped := make(chan struct{})
-	fixture.retryTimer.EXPECT().C().Return(fixture.ticks)
-	// Stopping the attempt pending is what the test waits on below, so the drop
-	// is ordered by the loop rather than by the clock.
-	fixture.retryTimer.EXPECT().Stop().DoAndReturn(func() { close(stopped) })
-	fixture.logger.EXPECT().Info(fixture.successMessage())
+				stopped := make(chan struct{})
+				fixture.retryTimer.EXPECT().C().Return(fixture.ticks)
+				// Stopping the attempt pending is what the test waits on, so nothing
+				// about the clear depends on the clock.
+				fixture.retryTimer.EXPECT().Stop().DoAndReturn(func() { close(stopped) })
 
-	err := fixture.loop.RunOnce(t.Context())
-	require.ErrorContains(t, err, failureMessage(firstDelay, 1))
-	expectFetch(t, fixture.fetcher.arrived)
+				err := fixture.loop.RunOnce(t.Context())
+				require.ErrorContains(t, err, failureMessage(firstRetryDelay, 1))
 
-	// The tunnel came up again, before the attempt pending fired.
-	err = fixture.loop.RunOnce(t.Context())
-	require.NoError(t, err)
-	expectFetch(t, fixture.fetcher.arrived)
-	expectWait(t, stopped, "the attempt pending to be dropped by the new tunnel up")
+				// Cleared from a goroutine of its own: the send asking the loop to drop
+				// the attempt waits for the loop to be back in its select, so a signal
+				// lost is reported by the timeout below rather than by the test hanging
+				// there. The goroutine stays parked when the test fails, which is
+				// harmless since the test binary exits with it.
+				cleared := make(chan error)
+				go func() { cleared <- fixture.loop.ClearData() }()
+				expectWait(t, stopped, "the attempt pending to be dropped")
+				require.NoError(t, <-cleared)
 
-	require.NoError(t, fixture.loop.UpdateWith(settings.PublicIP{}))
-	assert.Equal(t, uint32(2), fixture.fetcher.calls.Load())
-	assert.Equal(t, fixture.address, fixture.loop.GetData())
+				// Back through the loop select, so the clear is all the loop made of the
+				// failure: a second fetch would tell the same story, the mock being
+				// expected only once.
+				expectIdle(t, fixture.loop)
+				assert.Equal(t, models.PublicIP{}, fixture.loop.GetData())
+			},
+			armedDelays: []time.Duration{firstRetryDelay},
+		},
+		"nothing_pending": {
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
 
-	require.NoError(t, fixture.loop.Stop())
-	assert.Equal(t, []time.Duration{firstDelay}, fixture.armedDelays)
-}
+				// No attempt pending, so no retry timer expected to be stopped, and
+				// one being is what fails the test.
+				require.NoError(t, fixture.loop.ClearData())
+				assert.Equal(t, models.PublicIP{}, fixture.loop.GetData())
+			},
+		},
+	}
 
-// Test_Loop_ClearData_stopsRetry checks the VPN connection going down drops the
-// attempt pending: fetching with no connection answers nothing but timeouts, and
-// the tunnel up which follows triggers a fetch of its own.
-func Test_Loop_ClearData_stopsRetry(t *testing.T) {
-	t.Parallel()
+	for testName, testCase := range testCases {
+		t.Run(testName, func(t *testing.T) {
+			t.Parallel()
 
-	const firstDelay = 10 * time.Second
+			ctrl := gomock.NewController(t)
+			fixture := newLoopFixture(t, ctrl, true, testCase.errs...)
+			testCase.steps(t, fixture)
 
-	fixture := newLoopFixture(t, true, errTest)
-	stopped := make(chan struct{})
-	fixture.retryTimer.EXPECT().C().Return(fixture.ticks)
-	// Stopping the attempt pending is what the test waits on, so nothing about
-	// the connection going down depends on the clock.
-	fixture.retryTimer.EXPECT().Stop().DoAndReturn(func() { close(stopped) })
+			// The information cleared is not known anymore, and the file written to
+			// say so is empty: a loop started again after this reads nothing, and does
+			// not publish the address of a connection which is gone.
+			contents, err := os.ReadFile(fixture.filepath)
+			require.NoError(t, err)
+			assert.Empty(t, string(contents))
 
-	err := fixture.loop.RunOnce(t.Context())
-	require.ErrorContains(t, err, failureMessage(firstDelay, 1))
-	expectFetch(t, fixture.fetcher.arrived)
-
-	// Cleared from a goroutine of its own: the send asking the loop to drop the
-	// attempt waits for the loop to be back in its select, so a signal lost is
-	// reported by the timeout below rather than by the test hanging there. The
-	// goroutine stays parked when the test fails, which is harmless since the
-	// test binary exits with it.
-	cleared := make(chan error)
-	go func() { cleared <- fixture.loop.ClearData() }()
-	expectWait(t, stopped, "the attempt pending to be dropped")
-	require.NoError(t, <-cleared)
-
-	// Back through the loop select, so the connection going down is all the loop
-	// made of the failure: the timeout of a second fetch would tell the same
-	// story, the tunnel being down.
-	require.NoError(t, fixture.loop.UpdateWith(settings.PublicIP{}))
-	assert.Equal(t, uint32(1), fixture.fetcher.calls.Load())
-	assert.Equal(t, models.PublicIP{}, fixture.loop.GetData())
-
-	// Nothing left armed, so stopping the loop has no attempt to drop.
-	require.NoError(t, fixture.loop.Stop())
-	assert.Equal(t, []time.Duration{firstDelay}, fixture.armedDelays)
-}
-
-// Test_Loop_RunOnce_disabled checks a loop asked to not fetch the public IP
-// address answers nobody can fetch it, and books no attempt to.
-func Test_Loop_RunOnce_disabled(t *testing.T) {
-	t.Parallel()
-
-	fixture := newLoopFixture(t, false, errTest)
-	// No call to the retry timer is expected, and one happening is what fails
-	// the test.
-
-	err := fixture.loop.RunOnce(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, uint32(0), fixture.fetcher.calls.Load())
-
-	require.NoError(t, fixture.loop.Stop())
-	assert.Empty(t, fixture.armedDelays)
+			require.NoError(t, fixture.loop.Stop())
+			assert.Equal(t, testCase.armedDelays, fixture.armedDelays)
+		})
+	}
 }
