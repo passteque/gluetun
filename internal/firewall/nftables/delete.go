@@ -15,6 +15,11 @@ import (
 
 var errRuleToDeleteNotFound = errors.New("rule not found for removal")
 
+// ruleStampPrefix is the printable prefix of the user data of every rule created
+// by this backend, followed by the hexadecimal hash of the rule. See
+// [ruleUserData] for the reason of each of its parts.
+const ruleStampPrefix = "gluetun:v1:"
+
 // ruleUserData returns the value of the user data attribute to set on a rule
 // built with the given table, chain and expressions.
 //
@@ -37,13 +42,12 @@ var errRuleToDeleteNotFound = errors.New("rule not found for removal")
 // kernel, with the nft command line tool v1.1.7: an opaque value makes
 // `nft list ruleset` print a rule comment of binary garbage.
 func ruleUserData(table *nftables.Table, chain *nftables.Chain, exprs []expr.Any) ([]byte, error) {
-	const prefix = "gluetun:v1:"
 	const hashLength = 8
 
 	family := byte(table.Family)
 	hash := sha256.New()
 	// The Write method of [hash.Hash] never returns an error.
-	_, _ = hash.Write([]byte(prefix))
+	_, _ = hash.Write([]byte(ruleStampPrefix))
 	_, _ = hash.Write([]byte(table.Name))
 	_, _ = hash.Write([]byte{0})
 	_, _ = hash.Write([]byte(chain.Name))
@@ -56,7 +60,7 @@ func ruleUserData(table *nftables.Table, chain *nftables.Chain, exprs []expr.Any
 		_, _ = hash.Write(data)
 	}
 
-	return []byte(prefix + hex.EncodeToString(hash.Sum(nil)[:hashLength])), nil
+	return []byte(ruleStampPrefix + hex.EncodeToString(hash.Sum(nil)[:hashLength])), nil
 }
 
 // stampRule sets the user data attribute of the rule, used to find the rule

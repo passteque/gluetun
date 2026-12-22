@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/google/nftables"
@@ -16,6 +17,26 @@ import (
 	"go.uber.org/mock/gomock"
 	"golang.org/x/sys/unix"
 )
+
+// publicOnlyExcludedSubnets returns the private and special use subnets which
+// must never be filtered, written down rather than read from the production
+// code, to verify the rules of the public only chain really carry them.
+func publicOnlyExcludedSubnets(isIPv4 bool) []netip.Prefix {
+	if isIPv4 {
+		return []netip.Prefix{
+			netip.MustParsePrefix("10.0.0.0/8"),
+			netip.MustParsePrefix("172.16.0.0/12"),
+			netip.MustParsePrefix("192.168.0.0/16"),
+			netip.MustParsePrefix("127.0.0.0/8"),
+		}
+	}
+
+	return []netip.Prefix{
+		netip.MustParsePrefix("fc00::/7"),
+		netip.MustParsePrefix("fe80::/10"),
+		netip.MustParsePrefix("::1/128"),
+	}
+}
 
 func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 	t.Parallel()
@@ -99,54 +120,83 @@ func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-
 			if len(testCase.tables) == 0 {
 				return
 			}
 
-			require.NotNil(t, addedChain)
-			assert.Equal(t, publicOnlyChainName, addedChain.Name)
-			assert.Equal(t, nftables.ChainTypeFilter, addedChain.Type)
-			assert.Equal(t, nftables.ChainHookOutput, addedChain.Hooknum)
-			require.NotNil(t, addedChain.Priority)
-			assert.Equal(t, nftables.ChainPriority(publicOnlyChainPriority), *addedChain.Priority)
-			require.NotNil(t, addedChain.Policy)
-			assert.Equal(t, nftables.ChainPolicyAccept, *addedChain.Policy)
-			require.NotNil(t, addedChain.Table)
-			assert.Equal(t, gluetunTableName, addedChain.Table.Name)
-
+			assertPublicOnlyChain(t, addedChain, addedRules, testCase.localPrefixes)
 			if deletedChain != nil {
-				assert.Equal(t, addedChain.Table, deletedChain.Table)
+				assert.Equal(t, addedChain.Table, deletedChain.Table,
+					"the replaced chain should belong to the backend-owned table")
 			}
-
-			require.Len(t, addedRules, 4)
-			ipv4MarkRule, ipv4DropRule := addedRules[0], addedRules[1]
-			ipv6MarkRule, ipv6DropRule := addedRules[2], addedRules[3]
-			for _, rule := range []*nftables.Rule{ipv4MarkRule, ipv4DropRule, ipv6MarkRule, ipv6DropRule} {
-				assert.Equal(t, addedChain, rule.Chain)
-				assert.Equal(t, addedChain.Table, rule.Table)
-				assert.Contains(t, string(rule.UserData), "gluetun:v1:")
-			}
-
-			assert.True(t, isMarked(ipv4MarkRule.Exprs, protocolNumberIPv4), "ipv4 mark rule")
-			assert.False(t, isMarked(ipv4DropRule.Exprs, protocolNumberIPv4), "ipv4 drop rule")
-			assert.True(t, isMarked(ipv6MarkRule.Exprs, protocolNumberIPv6), "ipv6 mark rule")
-			assert.True(t, hasDropVerdict(ipv4DropRule.Exprs), "ipv4 drop rule")
-			assert.True(t, hasDropVerdict(ipv6DropRule.Exprs), "ipv6 drop rule")
-			assert.False(t, hasDropVerdict(ipv4MarkRule.Exprs), "mark rule is not terminal")
-			assert.False(t, hasDropVerdict(ipv6MarkRule.Exprs), "mark rule is not terminal")
-			assert.False(t, hasAcceptVerdict(ipv4MarkRule.Exprs), "nothing is accepted")
-			assert.False(t, hasAcceptVerdict(ipv4DropRule.Exprs), "nothing is accepted")
-
-			// The drop rule matches the mark of the connection, in addition to the
-			// conntrack state and the public destinations. Each of the state and mark
-			// expressions brings one inequality comparison.
-			const stateAndMarkComparisons = 2
-			assert.Equal(t, len(publicOnlyPrivateSubnets(true, testCase.localPrefixes))+stateAndMarkComparisons,
-				countCmpNotEquals(ipv4DropRule.Exprs))
-			assert.Equal(t, len(publicOnlyPrivateSubnets(false, testCase.localPrefixes))+stateAndMarkComparisons,
-				countCmpNotEquals(ipv6DropRule.Exprs))
 		})
+	}
+}
+
+// assertPublicOnlyChain verifies the chain created to filter the new traffic to
+// public destinations, and the four rules it holds: two per address family, the
+// first one marking the new connections and the second one dropping the
+// unmarked ones.
+func assertPublicOnlyChain(t *testing.T, addedChain *nftables.Chain,
+	addedRules []*nftables.Rule, localPrefixes []netip.Prefix,
+) {
+	t.Helper()
+
+	assert.Equal(t, publicOnlyChainName, addedChain.Name)
+	assert.Equal(t, nftables.ChainTypeFilter, addedChain.Type)
+	assert.Equal(t, nftables.ChainHookOutput, addedChain.Hooknum)
+	require.NotNil(t, addedChain.Priority)
+	assert.Equal(t, nftables.ChainPriority(publicOnlyChainPriority), *addedChain.Priority)
+	assert.NotNil(t, addedChain.Policy)
+	assert.Equal(t, nftables.ChainPolicyAccept, *addedChain.Policy)
+	require.NotNil(t, addedChain.Table)
+	assert.Equal(t, gluetunTableName, addedChain.Table.Name)
+
+	require.Len(t, addedRules, 4)
+	ipv4MarkRule, ipv4DropRule := addedRules[0], addedRules[1]
+	ipv6MarkRule, ipv6DropRule := addedRules[2], addedRules[3]
+	for _, rule := range []*nftables.Rule{ipv4MarkRule, ipv4DropRule, ipv6MarkRule, ipv6DropRule} {
+		assert.Equal(t, addedChain, rule.Chain)
+		assert.Equal(t, addedChain.Table, rule.Table)
+		assert.Contains(t, string(rule.UserData), ruleStampPrefix)
+	}
+
+	assert.True(t, isMarked(ipv4MarkRule.Exprs, protocolNumberIPv4), "ipv4 mark rule")
+	assert.False(t, isMarked(ipv4DropRule.Exprs, protocolNumberIPv4), "ipv4 drop rule")
+	assert.True(t, isMarked(ipv6MarkRule.Exprs, protocolNumberIPv6), "ipv6 mark rule")
+	assert.True(t, hasDropVerdict(ipv4DropRule.Exprs), "ipv4 drop rule")
+	assert.True(t, hasDropVerdict(ipv6DropRule.Exprs), "ipv6 drop rule")
+	assert.False(t, hasDropVerdict(ipv4MarkRule.Exprs), "mark rule is not terminal")
+	assert.False(t, hasDropVerdict(ipv6MarkRule.Exprs), "mark rule is not terminal")
+	assert.False(t, hasAcceptVerdict(ipv4MarkRule.Exprs), "nothing is accepted")
+	assert.False(t, hasAcceptVerdict(ipv4DropRule.Exprs), "nothing is accepted")
+
+	// The conntrack state compared by each rule is what makes the chain kill the
+	// connections which existed before it: the first rule marks the new
+	// connections, and the second one drops the established or related ones which
+	// carry no mark.
+	const (
+		newState                = expr.CtStateBitNEW
+		establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
+	)
+	assert.Equal(t, newState, conntrackStateMask(t, ipv4MarkRule), "ipv4 mark rule")
+	assert.Equal(t, newState, conntrackStateMask(t, ipv6MarkRule), "ipv6 mark rule")
+	assert.Equal(t, establishedRelatedState, conntrackStateMask(t, ipv4DropRule), "ipv4 drop rule")
+	assert.Equal(t, establishedRelatedState, conntrackStateMask(t, ipv6DropRule), "ipv6 drop rule")
+
+	// Both rules only match the public destinations, so a local network is never
+	// filtered, like with the iptables backend which returns early for it. The
+	// local prefixes given by the caller extend the list.
+	for _, isIPv4 := range []bool{true, false} {
+		familyRules := []*nftables.Rule{ipv4MarkRule, ipv4DropRule}
+		if !isIPv4 {
+			familyRules = []*nftables.Rule{ipv6MarkRule, ipv6DropRule}
+		}
+		expectedSubnets := slices.Concat(publicOnlyExcludedSubnets(isIPv4),
+			prefixesOfFamily(localPrefixes, isIPv4))
+		for _, rule := range familyRules {
+			assert.Subset(t, comparedSubnets(rule), expectedSubnets)
+		}
 	}
 }
 
@@ -204,15 +254,17 @@ func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 			}
 
 			require.Len(t, addedRules, 2)
-			const stateComparisons = 1
+			const establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
 			for _, rule := range addedRules {
 				rejectExpr, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Reject)
 				require.True(t, ok, "last expression should be a reject")
 				assert.Equal(t, uint32(unix.NFT_REJECT_ICMPX_UNREACH), rejectExpr.Type)
 				assert.Equal(t, uint8(unix.NFT_REJECT_ICMPX_PORT_UNREACH), rejectExpr.Code)
+				assert.Equal(t, establishedRelatedState, conntrackStateMask(t, rule),
+					"only the connections which existed before the chain are rejected")
 				guardedIPv4 := firstGuardedNFproto(t, rule.Exprs) == protocolNumberIPv4
-				assert.Equal(t, len(publicOnlyPrivateSubnets(guardedIPv4, nil))+stateComparisons,
-					countCmpNotEquals(rule.Exprs))
+				assert.Subset(t, comparedSubnets(rule), publicOnlyExcludedSubnets(guardedIPv4),
+					"only the public destinations are rejected")
 			}
 			assert.Equal(t, uint8(protocolNumberIPv4), firstGuardedNFproto(t, addedRules[0].Exprs))
 			assert.Equal(t, uint8(protocolNumberIPv6), firstGuardedNFproto(t, addedRules[1].Exprs))
@@ -295,13 +347,20 @@ func Test_Firewall_DropOutputPublicTraffic(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, addedRules, 2)
+	const establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
 	for _, rule := range addedRules {
 		verdict, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Verdict)
 		require.True(t, ok, "last expression should be a verdict")
 		assert.Equal(t, expr.VerdictDrop, verdict.Kind)
+		assert.Equal(t, establishedRelatedState, conntrackStateMask(t, rule),
+			"only the connections which existed before the chain are dropped")
 	}
 	assert.Equal(t, uint8(protocolNumberIPv4), firstGuardedNFproto(t, addedRules[0].Exprs))
 	assert.Equal(t, uint8(protocolNumberIPv6), firstGuardedNFproto(t, addedRules[1].Exprs))
+	assert.Subset(t, comparedSubnets(addedRules[0]), publicOnlyExcludedSubnets(true),
+		"only the public destinations are dropped")
+	assert.Subset(t, comparedSubnets(addedRules[1]), publicOnlyExcludedSubnets(false),
+		"only the public destinations are dropped")
 }
 
 func Test_makePublicOnlyRuleExprs(t *testing.T) {
@@ -660,6 +719,95 @@ func countCmpNotEquals(exprs []expr.Any) (count int) {
 	}
 
 	return count
+}
+
+// conntrackStateMask returns the conntrack state bits compared by the rule, and
+// zero if the rule does not look at the conntrack state. The state is loaded
+// into a register and masked, as [ctStateExprs] builds it.
+func conntrackStateMask(t *testing.T, rule *nftables.Rule) uint32 {
+	t.Helper()
+
+	for i, singleExpr := range rule.Exprs {
+		ctExpr, ok := singleExpr.(*expr.Ct)
+		if !ok || ctExpr.Key != expr.CtKeySTATE {
+			continue
+		}
+		require.Greater(t, len(rule.Exprs), i+1, "conntrack state should be masked")
+		bitwise, ok := rule.Exprs[i+1].(*expr.Bitwise)
+		require.True(t, ok, "conntrack state should be masked")
+
+		return binaryutil.NativeEndian.Uint32(bitwise.Mask)
+	}
+
+	return 0
+}
+
+// comparedSubnets returns the subnets the destination address of the packet is
+// compared against for inequality, as built by [destinationNotInSubnetsExprs]:
+// a payload load, a bitwise operation with the network mask, and a comparison
+// against the network address. The comparisons of the conntrack state and mark
+// are left out, since they are not preceded by a payload load.
+func comparedSubnets(rule *nftables.Rule) (subnets []netip.Prefix) {
+	for i, singleExpr := range rule.Exprs {
+		cmp, ok := singleExpr.(*expr.Cmp)
+		if !ok || cmp.Op != expr.CmpOpNeq || i < 2 {
+			continue
+		}
+		payload, ok := rule.Exprs[i-2].(*expr.Payload)
+		if !ok || payload.Base != expr.PayloadBaseNetworkHeader {
+			continue
+		}
+		bitwise, ok := rule.Exprs[i-1].(*expr.Bitwise)
+		if !ok {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(cmp.Data)
+		if !ok {
+			continue
+		}
+		bits, ok := maskToBits(bitwise.Mask)
+		if !ok {
+			continue
+		}
+		subnets = append(subnets, netip.PrefixFrom(addr, bits))
+	}
+
+	return subnets
+}
+
+// maskToBits returns the number of bits set in the given network mask, and
+// reports false when the set bits are not contiguous, which a CIDR mask never
+// is.
+func maskToBits(mask []byte) (bits int, ok bool) {
+	const bitsPerByte = 8
+
+	seenUnset := false
+	for _, octet := range mask {
+		for shift := range bitsPerByte {
+			set := octet&(1<<(bitsPerByte-1-shift)) != 0
+			if set {
+				if seenUnset {
+					return 0, false
+				}
+				bits++
+			} else {
+				seenUnset = true
+			}
+		}
+	}
+
+	return bits, true
+}
+
+// prefixesOfFamily returns the prefixes of the given address family.
+func prefixesOfFamily(prefixes []netip.Prefix, isIPv4 bool) (filtered []netip.Prefix) {
+	for _, prefix := range prefixes {
+		if prefix.Addr().Is4() == isIPv4 {
+			filtered = append(filtered, prefix)
+		}
+	}
+
+	return filtered
 }
 
 // firstGuardedNFproto returns the IANA protocol number of the packets the

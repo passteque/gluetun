@@ -3,13 +3,13 @@
 package nftables
 
 import (
-	"bytes"
 	"context"
 	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +29,32 @@ type testIntegrationCmdRunner struct{}
 
 func (testIntegrationCmdRunner) Run(*exec.Cmd) (string, error) { return "", nil }
 
+// setupIntegrationFirewall creates a firewall for a test talking to the kernel,
+// and saves the ruleset of the network namespace. The cleanup restores it, and
+// verifies the backend-owned table is gone: the restore function cannot report
+// an error, and a leaked table with a drop policy would silently break the
+// following tests.
+func setupIntegrationFirewall(t *testing.T) (f *Firewall, restore func(context.Context)) {
+	t.Helper()
+
+	if !IsSupported() {
+		t.Skip("nftables not supported by the kernel, skipping")
+	}
+
+	f = New(testIntegrationCmdRunner{}, testIntegrationLogger{})
+
+	restore, err := f.SaveAndRestore(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		restore(t.Context())
+		tables, err := f.listGluetunTables()
+		require.NoError(t, err)
+		assert.NotContains(t, tables, gluetunTableName, "backend-owned table leaked")
+	})
+
+	return f, restore
+}
+
 // TestIntegration_SaveAndRestore_no_leak verifies, against a real kernel,
 // that disabling the firewall removes the backend-owned table (no DROP
 // policy or rule leak) while pre-existing user state is preserved.
@@ -40,7 +66,7 @@ func TestIntegration_SaveAndRestore_no_leak(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	f := New(testIntegrationCmdRunner{}, testIntegrationLogger{})
+	f, restore := setupIntegrationFirewall(t)
 
 	const userTableName = "gluetun_int_test_user"
 
@@ -59,10 +85,6 @@ func TestIntegration_SaveAndRestore_no_leak(t *testing.T) {
 		userConn.DelTable(userTable)
 		_ = userConn.Flush()
 	})
-
-	restore, err := f.SaveAndRestore(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { restore(ctx) })
 
 	// Simulate an enable: an accept policy (never drops, so the host network
 	// is unaffected) plus a tracked rule.
@@ -92,9 +114,12 @@ func TestIntegration_SaveAndRestore_no_leak(t *testing.T) {
 // expected hook, priority and rules, that it is replaced when the methods are
 // called again, and that it is removed on request.
 //
-// It is skipped unless GLUETUN_NFTABLES_INTEGRATION=1 is set. It is not marked
-// parallel on purpose, like the other integration tests of this file: they all
-// work on the netfilter ruleset, which is a single shared resource.
+// It is skipped unless GLUETUN_NFTABLES_INTEGRATION=1 is set. Neither this test
+// nor its subtests are marked parallel: they all work on the netfilter ruleset,
+// a single shared resource. The other integration test of this file is marked
+// parallel, and the two do not fight only because the go test framework resumes
+// the parallel tests once every sequential test of the package has run. Adding
+// t.Parallel here would break that.
 //
 //nolint:paralleltest // subtests must run sequentially over a single ruleset
 func TestIntegration_publicOnlyChain(t *testing.T) {
@@ -108,11 +133,7 @@ func TestIntegration_publicOnlyChain(t *testing.T) {
 	)
 
 	ctx := t.Context()
-	f := New(testIntegrationCmdRunner{}, testIntegrationLogger{})
-
-	restore, err := f.SaveAndRestore(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { restore(ctx) })
+	f, _ := setupIntegrationFirewall(t)
 
 	// The accept policy keeps the network usable, since only the public only
 	// chain is under test here.
@@ -231,11 +252,7 @@ func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T
 		t.Skipf("no outbound connectivity to %s, skipping", publicAddress)
 	}
 
-	f := New(testIntegrationCmdRunner{}, testIntegrationLogger{})
-
-	restore, err := f.SaveAndRestore(ctx)
-	require.NoError(t, err)
-	t.Cleanup(func() { restore(ctx) })
+	f, _ := setupIntegrationFirewall(t)
 	require.NoError(t, f.SetBaseChainsPolicy(ctx, "accept"))
 
 	// The kernel only tracks the connections of a network namespace once the
@@ -252,31 +269,50 @@ func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T
 	//nolint:gosec // arguments are test constants
 	pingCmd := exec.CommandContext(ctx, "ping", "-c", strconv.Itoa(preExistingPackets),
 		"-i", strconv.Itoa(int(pingInterval.Seconds())), "-W", "1", publicAddress)
-	var pingOutput bytes.Buffer
-	pingCmd.Stdout = &pingOutput
-	pingCmd.Stderr = &pingOutput
+	// The output of the command goes to a file, so it can be read while the
+	// command runs, which a bytes.Buffer would not allow without a race.
+	outputFile, err := os.CreateTemp(t.TempDir(), "pre-existing-ping-*.txt")
+	require.NoError(t, err)
+	pingCmd.Stdout = outputFile
+	pingCmd.Stderr = outputFile
 	require.NoError(t, pingCmd.Start())
 
 	err = sleepContext(ctx, establishDelay)
 	require.NoError(t, err)
 
+	// The connection must be established before the chain is created, otherwise
+	// its first packet looks new to conntrack and is marked by the chain instead
+	// of dropped, which makes the test assert nothing.
+	establishedOutput := readOutputFile(t, outputFile.Name())
+	require.Greater(t, len(pingReplies.FindAllString(establishedOutput, -1)), 0,
+		"the connection should be established before the chain is created:\n%s",
+		establishedOutput)
+
 	require.NoError(t, f.AcceptOutputPublicOnlyNewTraffic(ctx, nil))
 
 	// The chain is in place while the connection is still in use, so the packets
-	// still to be sent are dropped. The exit code is discarded, since it only
-	// tells there was a problem: the command stops on its own when a send is
-	// refused, and does not print its statistics in that case.
+	// still to be sent are refused by the kernel, which the command reports as
+	// operation not permitted. Only the packets sent before the chain are
+	// received, hence at most half of them. A packet lost by the network would
+	// not stop the command. The exit code is discarded, since it only tells
+	// there was a problem.
 	_ = pingCmd.Wait()
-	received := len(pingReplies.FindAllString(pingOutput.String(), -1))
-	assert.Greater(t, received, 0,
-		"the connection should work before the chain is created:\n%s", pingOutput.String())
-	assert.Less(t, received, preExistingPackets,
-		"the connection established before the chain should be dropped:\n%s", pingOutput.String())
+	pingOutput := readOutputFile(t, outputFile.Name())
+	preExistingReceived := len(pingReplies.FindAllString(pingOutput, -1))
+	assert.LessOrEqual(t, preExistingReceived, preExistingPackets/2,
+		"the connection established before the chain should be dropped:\n%s", pingOutput)
+	assert.Contains(t, strings.ToLower(pingOutput), "operation not permitted",
+		"the packets of the pre-existing connection should be refused by the kernel:\n%s",
+		pingOutput)
 
 	// A new connection is a new one for conntrack, so it is marked by the first
-	// rule of the chain and is not dropped by the second one.
-	transmitted, received := runPing(t, publicAddress, newConnectionPackets, pingInterval)
-	assert.Equal(t, transmitted, received,
+	// rule of the chain and is not dropped by the second one. It goes through
+	// the same chain to the same destination, which attributes the loss observed
+	// above to the chain rather than to the network. A single packet lost by the
+	// network is tolerated.
+	newTransmitted, newReceived := runPing(t, publicAddress, newConnectionPackets, pingInterval)
+	assert.Equal(t, newConnectionPackets, newTransmitted, "all packets should be sent")
+	assert.GreaterOrEqual(t, newReceived, newTransmitted-1,
 		"a connection created after the chain should go through")
 }
 
@@ -367,8 +403,19 @@ func assertStampedRules(t *testing.T, rules []*nftables.Rule) {
 	t.Helper()
 
 	for i, rule := range rules {
-		assert.Contains(t, string(rule.UserData), "gluetun:v1:", "rule %d user data", i)
+		assert.Contains(t, string(rule.UserData), ruleStampPrefix, "rule %d user data", i)
 	}
+}
+
+// readOutputFile returns what has been written to the given file so far, which a
+// running command writes to as a separate process.
+func readOutputFile(t *testing.T, filepath string) string {
+	t.Helper()
+
+	content, err := os.ReadFile(filepath)
+	require.NoError(t, err)
+
+	return string(content)
 }
 
 // runPing runs the ping command line tool against the given address, and returns

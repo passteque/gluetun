@@ -74,15 +74,18 @@ jobs:
           ./internal/restrictednet ./internal/configuration/settings \
           ./internal/provider/privateinternetaccess ./internal/pmtud/tcp
 
-      # The nftables backend installs DROP policies in the kernel ruleset of the
-      # network namespace it runs in, so it gets its own container instead of
-      # joining the integration tests above. The environment variable enables
-      # the tests talking to the kernel, skipped in a regular test run.
+      # The nftables firewall backend installs DROP policies in the kernel ruleset
+      # of the network namespace it runs in, so these tests get their own container
+      # instead of joining the integration tests above (which run without the
+      # capabilities and skip them). The environment variable enables the tests
+      # talking to the kernel. Tests of two packages share the namespace, hence the
+      # -p flag making them run one package at a time.
       - name: Run nftables firewall integration tests in test container
         run: |
-          docker run --rm --cap-add=NET_ADMIN -e GLUETUN_NFTABLES_INTEGRATION=1 \
-          --entrypoint go test-container test -tags=integration \
-          ./internal/firewall ./internal/firewall/nftables
+          docker run --rm --cap-add=NET_ADMIN --cap-add=NET_RAW \
+          -e GLUETUN_NFTABLES_INTEGRATION=1 --entrypoint go \
+          test-container test -p 1 -tags=integration \
+          ./internal/firewall/nftables ./internal/firewall
 
       - name: Verify dev cross platform compatibility
         run: docker build --target xcompile .
