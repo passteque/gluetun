@@ -224,6 +224,9 @@ func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T
 
 	ctx := t.Context()
 
+	if _, err := exec.LookPath("ping"); err != nil {
+		t.Skip("ping command not available, skipping")
+	}
 	if received, total := runPing(t, publicAddress, 1, pingInterval); received < total {
 		t.Skipf("no outbound connectivity to %s, skipping", publicAddress)
 	}
