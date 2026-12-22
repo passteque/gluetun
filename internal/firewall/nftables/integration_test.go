@@ -159,12 +159,19 @@ func TestIntegration_publicOnlyChain(t *testing.T) {
 
 	//nolint:paralleltest // subtests must run sequentially over a single ruleset
 	t.Run("calling the method again replaces the chain", func(t *testing.T) {
-		err := f.AcceptOutputPublicOnlyNewTraffic(ctx, nil)
+		// Replacing the chain deletes it and creates it again, in the same netlink
+		// batch. Several calls in a row check the kernel does not keep the output
+		// hook busy with the deletion of the previous chain, and that the rules do
+		// not accumulate.
+		const calls = 3
+		for range calls {
+			err := f.AcceptOutputPublicOnlyNewTraffic(ctx, nil)
 
-		require.NoError(t, err)
-		_, rules, found := publicOnlyChain(t, f)
-		require.True(t, found, "public only chain not found")
-		assert.Len(t, rules, markRules)
+			require.NoError(t, err)
+			_, rules, found := publicOnlyChain(t, f)
+			require.True(t, found, "public only chain not found")
+			assert.Len(t, rules, markRules, "rules should not accumulate between calls")
+		}
 	})
 
 	//nolint:paralleltest // subtests must run sequentially over a single ruleset
@@ -200,6 +207,12 @@ func TestIntegration_publicOnlyChain(t *testing.T) {
 		// reverts the rules without knowing if they were set.
 		err = f.RejectOutputPublicTraffic(ctx, nil, true)
 		assert.NoError(t, err)
+
+		// A chain deleted by any of the methods can be created again.
+		require.NoError(t, f.AcceptOutputPublicOnlyNewTraffic(ctx, nil))
+		_, rules, found := publicOnlyChain(t, f)
+		require.True(t, found, "public only chain not created again")
+		assert.Len(t, rules, markRules)
 	})
 
 	//nolint:paralleltest // subtests must run sequentially over a single ruleset

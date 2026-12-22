@@ -23,7 +23,8 @@ const (
 	// publicOnlyConnectionMark is the mark set on the connections created while
 	// the public only chain is in place, which distinguishes them from the
 	// connections that already existed. It is the same mark as the iptables
-	// backend, which never runs at the same time.
+	// backend, which never runs at the same time. Nothing else in gluetun writes
+	// the connection mark, only the packet mark used to route the VPN traffic.
 	publicOnlyConnectionMark = 0x567
 
 	// publicOnlyChainPriority is the priority of the public only base chain, one
