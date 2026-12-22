@@ -6,25 +6,14 @@ import (
 	"github.com/qdm12/gluetun/internal/backoff"
 )
 
-// Delay before the next attempt to fetch the public IP information following a
-// failure. It doubles up to [maxRetryDelay]. The first failure usually follows
-// a tunnel up by a few seconds, when the connection is not carrying traffic
-// reliably yet, and the same fetch succeeds a moment later.
-const defaultRetryDelay = 10 * time.Second
-
-// Delay the doubling of [defaultRetryDelay] stops at, so a set of API servers
-// answering nothing is not knocked at more than once every five minutes.
-const maxRetryDelay = 5 * time.Minute
-
 // retryState is where the run loop books the failures at fetching the public IP
 // information: a [backoff.State] holds the delays, and the timer of the loop
 // holds the retry pending. The channel of that timer is nil when there is
 // nothing pending, so the select of the run loop ignores that case.
 //
-// Unlike port forwarding, the failures never run out. Nothing but a tunnel up
-// fetches the information again, and that can be days later on a long lived
-// connection; a fetch ending up going through is worth the wait, whatever the
-// delay reached.
+// Unlike port forwarding, the failures never run out. An attempt booked by a
+// failure is the only way the information comes back on its own, so a long
+// stretch of failures is worth waiting out rather than giving up on.
 type retryState struct {
 	timer    timer
 	after    <-chan time.Time
@@ -33,23 +22,32 @@ type retryState struct {
 }
 
 func newRetryState(newTimer func(duration time.Duration) timer) retryState {
+	// Delay before the next attempt following a failure, doubled up to the
+	// maximum below. The first failure often follows a fetch attempted while the
+	// network is not carrying traffic reliably yet, and the same fetch succeeds
+	// a moment later.
+	const initialDelay = 10 * time.Second
+	// Delay the doubling stops at, so a set of API servers answering nothing is
+	// not knocked at more than once every five minutes.
+	const maximumDelay = 5 * time.Minute
 	const neverGiveUp = 0
 	return retryState{
-		backoff:  backoff.New(defaultRetryDelay, maxRetryDelay, neverGiveUp),
+		backoff:  backoff.New(initialDelay, maximumDelay, neverGiveUp),
 		newTimer: newTimer,
 	}
 }
 
-// reset forgets the failures booked so far, which the tunnel coming up does: a
-// fresh connection is a fresh chance, and the attempts to come are worth the
-// default delay again rather than what a previous outage worked up to.
+// reset forgets the failures booked so far, which [Loop.RunOnce] does: a fetch
+// asked for is a fresh chance, and the attempts to come are worth the initial
+// delay again rather than what a previous stretch of failures worked up to.
 func (s *retryState) reset() {
 	s.backoff.Reset()
 }
 
-// stop drops a retry pending, which a tunnel up does (it supersedes the attempt
-// scheduled for the failure before it) and the VPN connection going down does
-// (fetching with it down answers nothing but timeouts, see [Loop.ClearData]).
+// stop drops the attempt pending, which [Loop.RunOnce] does (it supersedes the
+// attempt scheduled for the failure before it) and [Loop.ClearData] does (the
+// information having been invalidated, fetching it again is not wanted until it
+// is asked for).
 func (s *retryState) stop() {
 	if s.timer != nil {
 		s.timer.Stop()
