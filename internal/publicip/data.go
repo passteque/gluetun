@@ -22,10 +22,9 @@ func (l *Loop) ClearData() (err error) {
 	l.settingsMutex.RUnlock()
 	err = l.persistPublicIP(filepath, "")
 
-	// Stop the attempt pending until the next tunnel up, the VPN connection going
-	// down being what pulls this: fetching with no connection answers nothing but
-	// timeouts, and the tunnel up which follows triggers a fetch of its own which
-	// starts the delays over. The send waits for the run loop to be back in its
+	// The information is not known anymore, so the attempt the loop booked for
+	// the failure before it is dropped: fetching it again is not wanted until a
+	// fetch is asked for. The send waits for the run loop to be back in its
 	// select, a fetch it already has in hand being the longest it can hold on, and
 	// gives up once the run loop is gone, [Loop.Stop] having canceled the run
 	// context before calling this.

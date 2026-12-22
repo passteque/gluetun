@@ -37,7 +37,7 @@ type Loop struct {
 	updatedResult <-chan error
 	runDone       <-chan struct{}
 	// retryStopTrigger tells the run loop to drop the retry it has pending, the
-	// VPN connection going down being what pulls it, see [Loop.ClearData]. The
+	// public IP data being cleared by [Loop.ClearData] being what pulls it. The
 	// channel is unbuffered, so whoever signals waits for the run loop to be back
 	// in its select rather than leaving a token to be picked up later.
 	retryStopTrigger chan<- struct{}
@@ -118,9 +118,9 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 
 	for {
 		var (
-			// fetchCtx bounds the fetch: the tunnel session context when a tunnel up
-			// asked for the information, and the run context when the loop fetches
-			// for itself, the retry being dropped by [Loop.ClearData].
+			// fetchCtx bounds the fetch: the context of the caller who asked for the
+			// information, see [Loop.RunOnce], and the run context when the loop
+			// fetches for itself, the retry being dropped by [Loop.ClearData].
 			fetchCtx context.Context
 			// fetchedResult carries the outcome back to whoever asked for it, and is
 			// nil when the retry the loop booked for itself woke it up.
@@ -133,18 +133,19 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 		case fetchCtx = <-runTrigger:
 			// Note fetchCtx is canceled if runCtx is canceled.
 			fetchedResult = runResult
-			// The tunnel came up, so the attempt booked for the failure before it is
-			// superseded, and a fresh connection is a fresh chance: the delays of the
-			// failures to come start over, whether the outage before it ended with a
-			// fetch which went through or not.
+			// A fetch asked for supersedes the attempt booked for the failure before
+			// it, and starts the delays over: the failures of the stretch before say
+			// nothing about the fetches to come, whether it ended with a fetch which
+			// went through or not.
 			retries.stop()
 			retries.reset()
 		case partialUpdate := <-updateTrigger:
 			updatedResult <- l.update(partialUpdate)
 			continue
 		case <-retryStop:
-			// The VPN connection went down: fetching with it down answers nothing but
-			// timeouts, and the tunnel up which follows triggers a fetch of its own.
+			// The information has been invalidated, so the attempt booked for the
+			// failure before it is not wanted anymore: a fetch is asked for when it is
+			// wanted again, see [Loop.RunOnce].
 			retries.stop()
 			continue
 		case <-retries.after:
