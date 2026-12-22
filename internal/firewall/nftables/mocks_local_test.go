@@ -82,6 +82,18 @@ func (mr *MockConnMockRecorder) AddTable(table any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddTable", reflect.TypeOf((*MockConn)(nil).AddTable), table)
 }
 
+// DelChain mocks base method.
+func (m *MockConn) DelChain(chain *nftables.Chain) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "DelChain", chain)
+}
+
+// DelChain indicates an expected call of DelChain.
+func (mr *MockConnMockRecorder) DelChain(chain any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DelChain", reflect.TypeOf((*MockConn)(nil).DelChain), chain)
+}
+
 // DelRule mocks base method.
 func (m *MockConn) DelRule(rule *nftables.Rule) error {
 	m.ctrl.T.Helper()
@@ -120,18 +132,6 @@ func (m *MockConn) Flush() error {
 func (mr *MockConnMockRecorder) Flush() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Flush", reflect.TypeOf((*MockConn)(nil).Flush))
-}
-
-// FlushChain mocks base method.
-func (m *MockConn) FlushChain(chain *nftables.Chain) {
-	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "FlushChain", chain)
-}
-
-// FlushChain indicates an expected call of FlushChain.
-func (mr *MockConnMockRecorder) FlushChain(chain any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FlushChain", reflect.TypeOf((*MockConn)(nil).FlushChain), chain)
 }
 
 // GetRules mocks base method.

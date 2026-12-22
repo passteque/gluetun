@@ -26,23 +26,13 @@ func (f *Firewall) AcceptEstablishedRelatedTraffic(_ context.Context) error {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
 
-	const establishedRelatedMask = byte(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED)
-	ctStateExprs := []expr.Any{
-		&expr.Ct{Key: expr.CtKeySTATE, Register: 1},
-		&expr.Bitwise{
-			SourceRegister: 1,
-			DestRegister:   1,
-			Len:            4, //nolint:mnd
-			Mask:           []byte{establishedRelatedMask, 0x00, 0x00, 0x00},
-			Xor:            []byte{0x00, 0x00, 0x00, 0x00},
-		},
-		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0x00, 0x00, 0x00, 0x00}},
-		&expr.Verdict{Kind: expr.VerdictAccept},
-	}
+	const establishedRelated = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
+	acceptEstablishedRelated := append(ctStateExprs(establishedRelated),
+		&expr.Verdict{Kind: expr.VerdictAccept})
 
 	rules := []*nftables.Rule{
-		{Table: table, Chain: inputChain, Exprs: ctStateExprs},
-		{Table: table, Chain: outputChain, Exprs: ctStateExprs},
+		{Table: table, Chain: inputChain, Exprs: acceptEstablishedRelated},
+		{Table: table, Chain: outputChain, Exprs: acceptEstablishedRelated},
 	}
 	for _, rule := range rules {
 		// Even a rule never removed individually is stamped, so every rule of

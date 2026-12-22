@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 
+	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
 )
 
@@ -90,6 +91,90 @@ func destinationIPExprs(addr netip.Addr) []expr.Any {
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: length},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: addr.AsSlice()},
 	)
+}
+
+// destinationNotInSubnetsExprs returns expressions matching packets whose
+// destination IP address is outside of all the given subnets, guarded by the
+// address family of the subnets, which must all be of the same family.
+// Expressions of a rule are evaluated in sequence and all must match, so each
+// subnet adds a negated comparison against its network address.
+func destinationNotInSubnetsExprs(subnets []netip.Prefix) []expr.Any {
+	const ipv4Offset, ipv6Offset = 16, 24
+	const ipv4Len, ipv6Len = 4, 16
+	if len(subnets) == 0 {
+		return nil
+	}
+
+	isIPv4 := subnets[0].Addr().Is4()
+	offset, length := uint32(ipv6Offset), uint32(ipv6Len)
+	if isIPv4 {
+		offset, length = uint32(ipv4Offset), uint32(ipv4Len)
+	}
+
+	exprs := nfprotoGuardExprs(isIPv4)
+	for _, subnet := range subnets {
+		networkAddr := subnet.Masked().Addr().AsSlice()
+		exprs = append(exprs,
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: length},
+			&expr.Bitwise{
+				SourceRegister: 1,
+				DestRegister:   1,
+				Len:            length,
+				Mask:           cidrMask(subnet.Bits(), int(length)),
+				Xor:            make([]byte, length),
+			},
+			&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: networkAddr},
+		)
+	}
+
+	return exprs
+}
+
+// ctStateExprs returns expressions matching any of the given conntrack state
+// bits, such as expr.CtStateBitNew. The conntrack state is loaded into the
+// register 1, masked with the state bits, and compared against zero, so any
+// matching bit makes the expressions match.
+func ctStateExprs(states uint32) []expr.Any {
+	const stateLen = 4
+	return []expr.Any{
+		&expr.Ct{Key: expr.CtKeySTATE, Register: 1},
+		&expr.Bitwise{
+			SourceRegister: 1,
+			DestRegister:   1,
+			Len:            stateLen,
+			Mask:           binaryutil.NativeEndian.PutUint32(states),
+			Xor:            binaryutil.NativeEndian.PutUint32(0),
+		},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: make([]byte, stateLen)},
+	}
+}
+
+// connmarkExprs returns expressions matching the mark of the connection the
+// packet belongs to, equal to the given mark when equal is true and different
+// otherwise. Packets which are not tracked, and tracked packets without a mark,
+// have a zero mark.
+func connmarkExprs(mark uint32, equal bool) []expr.Any {
+	cmpOp := expr.CmpOpNeq
+	if equal {
+		cmpOp = expr.CmpOpEq
+	}
+
+	return []expr.Any{
+		&expr.Ct{Key: expr.CtKeyMARK, Register: 1},
+		&expr.Cmp{Op: cmpOp, Register: 1, Data: binaryutil.NativeEndian.PutUint32(mark)},
+	}
+}
+
+// connmarkSetExprs returns expressions setting the mark of the connection the
+// packet belongs to. The mark is loaded into the register 1 by an immediate
+// expression, and the conntrack expression writes it back: setting the source
+// register flag makes the library send NFTA_CT_SREG instead of NFTA_CT_DREG,
+// which selects the write operations of the kernel.
+func connmarkSetExprs(mark uint32) []expr.Any {
+	return []expr.Any{
+		&expr.Immediate{Register: 1, Data: binaryutil.NativeEndian.PutUint32(mark)},
+		&expr.Ct{Key: expr.CtKeyMARK, Register: 1, SourceRegister: true},
+	}
 }
 
 // destinationSubnetExprs returns expressions matching the destination IP

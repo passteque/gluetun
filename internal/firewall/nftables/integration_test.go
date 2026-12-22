@@ -3,9 +3,15 @@
 package nftables
 
 import (
+	"bytes"
+	"context"
+	"net/netip"
 	"os"
 	"os/exec"
+	"regexp"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
@@ -79,6 +85,345 @@ func TestIntegration_SaveAndRestore_no_leak(t *testing.T) {
 	userRules, err := userConn.GetRules(userTable, userChain)
 	require.NoError(t, err)
 	assert.Len(t, userRules, 1)
+}
+
+// TestIntegration_publicOnlyChain verifies, against a real kernel, that the
+// public only chain used to kill the existing connections is created with the
+// expected hook, priority and rules, that it is replaced when the methods are
+// called again, and that it is removed on request.
+//
+// It is skipped unless GLUETUN_NFTABLES_INTEGRATION=1 is set. It is not marked
+// parallel on purpose, like the other integration tests of this file: they all
+// work on the netfilter ruleset, which is a single shared resource.
+//
+//nolint:paralleltest // subtests must run sequentially over a single ruleset
+func TestIntegration_publicOnlyChain(t *testing.T) {
+	if os.Getenv("GLUETUN_NFTABLES_INTEGRATION") != "1" {
+		t.Skip("set GLUETUN_NFTABLES_INTEGRATION=1 to run")
+	}
+
+	const (
+		markRules   = 4
+		actionRules = 2
+	)
+
+	ctx := t.Context()
+	f := New(testIntegrationCmdRunner{}, testIntegrationLogger{})
+
+	restore, err := f.SaveAndRestore(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { restore(ctx) })
+
+	// The accept policy keeps the network usable, since only the public only
+	// chain is under test here.
+	require.NoError(t, f.SetBaseChainsPolicy(ctx, "accept"))
+
+	//nolint:paralleltest // subtests must run sequentially over a single ruleset
+	t.Run("the mark action creates the chain", func(t *testing.T) {
+		localPrefixes := []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")}
+
+		err := f.AcceptOutputPublicOnlyNewTraffic(ctx, localPrefixes)
+
+		require.NoError(t, err)
+		chain, rules, found := publicOnlyChain(t, f)
+		require.True(t, found, "public only chain not found")
+		assert.Equal(t, nftables.ChainHookOutput, chain.Hooknum)
+		require.NotNil(t, chain.Priority)
+		assert.Equal(t, nftables.ChainPriority(publicOnlyChainPriority), *chain.Priority)
+		require.NotNil(t, chain.Policy)
+		assert.Equal(t, nftables.ChainPolicyAccept, *chain.Policy)
+		require.Len(t, rules, markRules)
+		assertStampedRules(t, rules)
+	})
+
+	//nolint:paralleltest // subtests must run sequentially over a single ruleset
+	t.Run("calling the method again replaces the chain", func(t *testing.T) {
+		err := f.AcceptOutputPublicOnlyNewTraffic(ctx, nil)
+
+		require.NoError(t, err)
+		_, rules, found := publicOnlyChain(t, f)
+		require.True(t, found, "public only chain not found")
+		assert.Len(t, rules, markRules)
+	})
+
+	//nolint:paralleltest // subtests must run sequentially over a single ruleset
+	t.Run("the reject action replaces the rules", func(t *testing.T) {
+		err := f.RejectOutputPublicTraffic(ctx, nil, false)
+
+		require.NoError(t, err)
+		_, rules, found := publicOnlyChain(t, f)
+		require.True(t, found, "public only chain not found")
+		require.Len(t, rules, actionRules)
+		assertStampedRules(t, rules)
+	})
+
+	//nolint:paralleltest // subtests must run sequentially over a single ruleset
+	t.Run("the drop action replaces the rules", func(t *testing.T) {
+		err := f.DropOutputPublicTraffic(ctx, nil, false)
+
+		require.NoError(t, err)
+		_, rules, found := publicOnlyChain(t, f)
+		require.True(t, found, "public only chain not found")
+		assert.Len(t, rules, actionRules)
+	})
+
+	//nolint:paralleltest // subtests must run sequentially over a single ruleset
+	t.Run("removing deletes the chain", func(t *testing.T) {
+		err := f.DropOutputPublicTraffic(ctx, nil, true)
+
+		require.NoError(t, err)
+		_, _, found := publicOnlyChain(t, f)
+		assert.False(t, found, "public only chain still present")
+
+		// Removing a chain which is not there is not an error, since the caller
+		// reverts the rules without knowing if they were set.
+		err = f.RejectOutputPublicTraffic(ctx, nil, true)
+		assert.NoError(t, err)
+	})
+
+	//nolint:paralleltest // subtests must run sequentially over a single ruleset
+	t.Run("the chains of the firewall are left alone", func(t *testing.T) {
+		conn, err := f.dialFunc()
+		require.NoError(t, err)
+		table, found, err := getGluetunTable(conn)
+		require.NoError(t, err)
+		require.True(t, found, "backend-owned table not found")
+		chains, err := conn.ListChains()
+		require.NoError(t, err)
+		assert.Contains(t, chainNamesOfTable(chains, table), inputChainName)
+		assert.Contains(t, chainNamesOfTable(chains, table), outputChainName)
+	})
+}
+
+// TestIntegration_publicOnlyChain_kills_pre_existing_connections verifies,
+// against a real kernel, the behavior of the public only chain: the connections
+// established before the chain is in place are dropped, whereas the connections
+// created after the chain is in place are marked and go through.
+//
+// It needs outbound connectivity, and is skipped unless
+// GLUETUN_NFTABLES_INTEGRATION=1 is set. Run it in a container or a network
+// namespace, since it drops the connections to a public address which existed
+// before the chain was created, in the network namespace of the test process.
+//
+//nolint:paralleltest // shares the netfilter ruleset with the other tests
+func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T) {
+	if os.Getenv("GLUETUN_NFTABLES_INTEGRATION") != "1" {
+		t.Skip("set GLUETUN_NFTABLES_INTEGRATION=1 to run")
+	}
+
+	const (
+		publicAddress = "8.8.8.8"
+		pingInterval  = time.Second
+		// The number of packets of the ping started before the chain is created,
+		// and the time left to it to establish the connection beforehand.
+		preExistingPackets = 8
+		establishDelay     = 2 * time.Second
+		// The number of packets of the ping started once the chain is in place.
+		newConnectionPackets = 4
+	)
+
+	ctx := t.Context()
+
+	if received, total := runPing(t, publicAddress, 1, pingInterval); received < total {
+		t.Skipf("no outbound connectivity to %s, skipping", publicAddress)
+	}
+
+	f := New(testIntegrationCmdRunner{}, testIntegrationLogger{})
+
+	restore, err := f.SaveAndRestore(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { restore(ctx) })
+	require.NoError(t, f.SetBaseChainsPolicy(ctx, "accept"))
+
+	// The kernel only tracks the connections of a network namespace once the
+	// conntrack module is loaded, which happens when a rule reads the conntrack
+	// state. Doing it here makes the ping below tracked from its first packet,
+	// as the connections are in production, where the conntrack table is flushed
+	// before the chain is created. Otherwise the ping would look new when the
+	// chain loads the module, and would be marked instead of dropped.
+	forceConntrackTracking(t, f)
+
+	// All the packets of a single ping use the same ICMP identifier, hence
+	// conntrack considers them a single connection, which the kernel sees as
+	// established once it has received a reply.
+	//nolint:gosec // arguments are test constants
+	pingCmd := exec.CommandContext(ctx, "ping", "-c", strconv.Itoa(preExistingPackets),
+		"-i", strconv.Itoa(int(pingInterval.Seconds())), "-W", "1", publicAddress)
+	var pingOutput bytes.Buffer
+	pingCmd.Stdout = &pingOutput
+	pingCmd.Stderr = &pingOutput
+	require.NoError(t, pingCmd.Start())
+
+	err = sleepContext(ctx, establishDelay)
+	require.NoError(t, err)
+
+	require.NoError(t, f.AcceptOutputPublicOnlyNewTraffic(ctx, nil))
+
+	// The chain is in place while the connection is still in use, so the packets
+	// still to be sent are dropped. The exit code is discarded, since it only
+	// tells there was a problem: the command stops on its own when a send is
+	// refused, and does not print its statistics in that case.
+	_ = pingCmd.Wait()
+	received := len(pingReplies.FindAllString(pingOutput.String(), -1))
+	assert.Greater(t, received, 0,
+		"the connection should work before the chain is created:\n%s", pingOutput.String())
+	assert.Less(t, received, preExistingPackets,
+		"the connection established before the chain should be dropped:\n%s", pingOutput.String())
+
+	// A new connection is a new one for conntrack, so it is marked by the first
+	// rule of the chain and is not dropped by the second one.
+	transmitted, received := runPing(t, publicAddress, newConnectionPackets, pingInterval)
+	assert.Equal(t, transmitted, received,
+		"a connection created after the chain should go through")
+}
+
+// forceConntrackTracking makes the kernel load the conntrack module, so that the
+// connections of the network namespace are tracked from their first packet. It
+// adds a rule reading the conntrack state, without any verdict, to the output
+// chain of the backend-owned table; the caller restores the ruleset afterwards.
+func forceConntrackTracking(t *testing.T, f *Firewall) {
+	t.Helper()
+
+	conn, err := f.dialFunc()
+	require.NoError(t, err)
+	table, found, err := getGluetunTable(conn)
+	require.NoError(t, err)
+	require.True(t, found, "backend-owned table not found")
+
+	chains, err := conn.ListChains()
+	require.NoError(t, err)
+	var outputChain *nftables.Chain
+	for _, chain := range chains {
+		if chain.Name != outputChainName || chain.Table == nil ||
+			chain.Table.Name != table.Name {
+			continue
+		}
+		outputChain = chain
+
+		break
+	}
+	require.NotNil(t, outputChain, "output chain not found")
+
+	conn.AddRule(&nftables.Rule{
+		Table: table,
+		Chain: outputChain,
+		Exprs: ctStateExprs(expr.CtStateBitNEW),
+	})
+	require.NoError(t, conn.Flush())
+}
+
+// publicOnlyChain looks for the public only chain of the backend-owned table in
+// the kernel, and returns it with its rules, as the kernel reports them.
+func publicOnlyChain(t *testing.T, f *Firewall) (
+	chain *nftables.Chain, rules []*nftables.Rule, found bool,
+) {
+	t.Helper()
+
+	conn, err := f.dialFunc()
+	require.NoError(t, err)
+	table, tableFound, err := getGluetunTable(conn)
+	require.NoError(t, err)
+	if !tableFound {
+		return nil, nil, false
+	}
+
+	chains, err := conn.ListChains()
+	require.NoError(t, err)
+	for _, candidate := range chains {
+		if candidate.Name != publicOnlyChainName {
+			continue
+		}
+		if candidate.Table == nil || candidate.Table.Name != table.Name ||
+			candidate.Table.Family != table.Family {
+			continue
+		}
+		rules, err := conn.GetRules(table, candidate)
+		require.NoError(t, err)
+
+		return candidate, rules, true
+	}
+
+	return nil, nil, false
+}
+
+func chainNamesOfTable(chains []*nftables.Chain, table *nftables.Table) (names []string) {
+	for _, chain := range chains {
+		if chain.Table == nil || chain.Table.Name != table.Name ||
+			chain.Table.Family != table.Family {
+			continue
+		}
+		names = append(names, chain.Name)
+	}
+
+	return names
+}
+
+// assertStampedRules asserts every rule carries the user data identifying it as
+// a rule added by gluetun, which the kernel stores and reports back.
+func assertStampedRules(t *testing.T, rules []*nftables.Rule) {
+	t.Helper()
+
+	for i, rule := range rules {
+		assert.Contains(t, string(rule.UserData), "gluetun:v1:", "rule %d user data", i)
+	}
+}
+
+// runPing runs the ping command line tool against the given address, and returns
+// the number of transmitted and received packets. Packets can be lost, either
+// because of the network or because of the firewall rules under test, hence no
+// error is reported in that case.
+func runPing(t *testing.T, address string, count int, interval time.Duration) (
+	transmitted, received int,
+) {
+	t.Helper()
+
+	ctx := t.Context()
+	intervalSeconds := strconv.Itoa(int(interval.Seconds()))
+	//nolint:gosec // arguments are test constants
+	output, err := exec.CommandContext(ctx, "ping", "-c", strconv.Itoa(count),
+		"-i", intervalSeconds, "-W", "1", address).CombinedOutput()
+	if err != nil && len(output) == 0 {
+		t.Fatalf("running ping: %s", err)
+	}
+
+	return parsePingStatistics(t, string(output))
+}
+
+// pingReplies matches the lines of the ping command line tool output telling a
+// packet was received, for example '64 bytes from 8.8.8.8: seq=0 ttl=42'.
+var pingReplies = regexp.MustCompile(`(?m)^\d+ bytes from `)
+
+// pingStatistics matches the statistics line of the ping command line tool, for
+// example '8 packets transmitted, 2 received, 75% packet loss, time 7007ms'.
+var pingStatistics = regexp.MustCompile(`(\d+) packets transmitted, (\d+) (?:packets )?received`)
+
+func parsePingStatistics(t *testing.T, output string) (transmitted, received int) {
+	t.Helper()
+
+	matches := pingStatistics.FindStringSubmatch(output)
+	if matches == nil {
+		t.Fatalf("no ping statistics found in output:\n%s", output)
+	}
+	var err error
+	transmitted, err = strconv.Atoi(matches[1])
+	require.NoError(t, err)
+	received, err = strconv.Atoi(matches[2])
+	require.NoError(t, err)
+
+	return transmitted, received
+}
+
+// sleepContext waits for the given duration, or until the context is done.
+func sleepContext(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // listGluetunTables lists the names of the current inet tables.
