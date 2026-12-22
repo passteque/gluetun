@@ -4,12 +4,12 @@ package nftables
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
-	"regexp"
-	"strconv"
-	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -234,10 +234,15 @@ func TestIntegration_publicOnlyChain(t *testing.T) {
 // established before the chain is in place are dropped, whereas the connections
 // created after the chain is in place are marked and go through.
 //
-// It needs outbound connectivity, and is skipped unless
+// The connections are opened by the test process itself, on a datagram socket, so
+// the refusal of the kernel is read as the error of the write sending the packet.
+// Nothing is left to the buffering of a command line tool, to a lost packet, nor
+// to the delay between the chain and the next packet of another process.
+//
+// It needs outbound connectivity to a public resolver, and is skipped unless
 // GLUETUN_NFTABLES_INTEGRATION=1 is set. Run it in a container or a network
-// namespace, since it drops the connections to a public address which existed
-// before the chain was created, in the network namespace of the test process.
+// namespace, since it drops the connections which existed before the chain was
+// created, in the network namespace of the test process.
 //
 //nolint:paralleltest // shares the netfilter ruleset with the other tests
 func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T) {
@@ -246,113 +251,57 @@ func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T
 	}
 
 	const (
-		publicAddress = "8.8.8.8"
-		pingInterval  = time.Second
-		// The number of packets of the ping started before the chain is created.
-		// It is large so the command is still running, and its connection still in
-		// use, when the chain is created and starts refusing its packets.
-		preExistingPackets = 30
-		// The delay left to the first reply, proving the connection is established
-		// before the chain is created, and to the first refusal, proving the
-		// packets of that connection are dropped once the chain is in place. Both
-		// are far above the round-trip time, so reaching one of them means the
-		// behavior under test is not the one expected, and the test says so.
-		establishTimeout = 10 * time.Second
-		refusalTimeout   = 10 * time.Second
-		// The number of packets of the ping checking the outbound connectivity.
-		connectivityPackets = 3
-		// The number of packets of the ping started once the chain is in place.
-		newConnectionPackets = 4
-		// What the ping command line tool reports when the kernel refuses to send
-		// one of its packets, whatever the implementation of the tool.
-		refusedPacketText = "operation not permitted"
+		// The Cloudflare resolver is used, and any public resolver would do. An
+		// address is used to not depend on the resolution of a name, and a resolver
+		// is preferred to any other service since it answers a single query, which
+		// keeps the round trip short and the connection idle afterwards.
+		resolverAddress = "1.1.1.1"
+		resolverPort    = "53"
 	)
 
 	ctx := t.Context()
-	// The ping command sends packets for longer than the assertions need, so it
-	// gets a cancellable context to stop it once they are done.
-	pingCtx, cancelPing := context.WithCancel(ctx)
-	defer cancelPing()
-
-	if _, err := exec.LookPath("ping"); err != nil {
-		t.Skip("ping command not available, skipping")
-	}
-	// A packet lost by the network is not exceptional, so the connectivity is only
-	// considered missing when nothing at all comes back, rather than skipping a
-	// test which could run.
-	if received, total := runPing(t, publicAddress, connectivityPackets, pingInterval); received == 0 {
-		t.Skipf("no outbound connectivity to %s, skipping (%d/%d packets received)",
-			publicAddress, received, total)
-	}
+	resolver := net.JoinHostPort(resolverAddress, resolverPort)
 
 	f, _ := setupIntegrationFirewall(t)
 	require.NoError(t, f.SetBaseChainsPolicy(ctx, "accept"))
 
 	// The kernel only tracks the connections of a network namespace once the
 	// conntrack module is loaded, which happens when a rule reads the conntrack
-	// state. Doing it here makes the ping below tracked from its first packet,
-	// as the connections are in production, where the conntrack table is flushed
-	// before the chain is created. Otherwise the ping would look new when the
-	// chain loads the module, and would be marked instead of dropped.
+	// state. Doing it here makes the connection below tracked from its first
+	// packet, as the connections are in production, where the conntrack table is
+	// flushed before the chain is created. Otherwise the connection would look
+	// new when the chain loads the module, and would be marked instead of
+	// dropped.
 	forceConntrackTracking(t, f)
 
-	// All the packets of a single ping use the same ICMP identifier, hence
-	// conntrack considers them a single connection, which the kernel sees as
-	// established once it has received a reply.
-	//nolint:gosec // arguments are test constants
-	pingCmd := exec.CommandContext(pingCtx, "ping", "-c", strconv.Itoa(preExistingPackets),
-		"-i", strconv.Itoa(int(pingInterval.Seconds())), "-W", "1", publicAddress)
-	// The output of the command goes to a file, so it can be read while the
-	// command runs, which a bytes.Buffer would not allow without a race.
-	outputFile, err := os.CreateTemp(t.TempDir(), "pre-existing-ping-*.txt")
-	require.NoError(t, err)
-	pingCmd.Stdout = outputFile
-	pingCmd.Stderr = outputFile
-	require.NoError(t, pingCmd.Start())
-	outputPath := outputFile.Name()
+	conn, err := dialResolver(t, resolver)
+	if err != nil {
+		t.Skipf("no outbound connectivity to the resolver %s, skipping: %s", resolver, err)
+	}
+	defer conn.Close()
 
-	// The connection must be established before the chain is created, otherwise
-	// its first packet looks new to conntrack and is marked by the chain instead
-	// of dropped, which makes the test assert nothing. The first reply is waited
-	// for instead of a fixed delay being left, since the time to the first reply
-	// depends on the network, and a lost first packet is not exceptional.
-	establishedOutput := waitForOutputFile(t, outputPath, "a first reply",
-		func(output string) bool { return len(pingReplies.FindAllString(output, -1)) > 0 },
-		establishTimeout)
-	repliesBeforeChain := len(pingReplies.FindAllString(establishedOutput, -1))
+	// The query above was answered, so the kernel has seen a packet going both ways
+	// for this connection, which is the premise of the chain under test: it only
+	// drops a connection which is not a new one, and marks a new one instead.
 
 	require.NoError(t, f.AcceptOutputPublicOnlyNewTraffic(ctx, nil))
 
-	// The chain is in place while the connection is still in use, so the packets
-	// still to be sent are refused by the kernel, which the command reports as
-	// operation not permitted. The report is waited for, since the delay between
-	// the chain being loaded and the next packet of the command depends on when
-	// that packet is sent.
-	refusedOutput := waitForOutputFile(t, outputPath, "a refused packet",
-		func(output string) bool {
-			return strings.Contains(strings.ToLower(output), refusedPacketText)
-		},
-		refusalTimeout)
-	cancelPing()
-	// The exit code is discarded, since canceling tells it was stopped, and the
-	// number of packets it managed to send is not of interest.
-	_ = pingCmd.Wait()
-
-	// Only one reply can still be in flight when the chain is created, so the
-	// connection does not recover once the kernel refuses its packets.
-	assert.LessOrEqual(t, len(pingReplies.FindAllString(refusedOutput, -1)),
-		repliesBeforeChain+1,
-		"the connection established before the chain should stay dropped:\n%s", refusedOutput)
+	// The chain is in place while the connection is still open, so the packets it
+	// still sends are refused by the kernel, which the write reports as an
+	// operation not permitted error. A datagram socket is used rather than a
+	// stream one, since a stream socket hands the data to the kernel without
+	// waiting for the packet to be sent, and reports nothing when it is refused.
+	_, writeErr := conn.Write([]byte(dnsQuery))
+	assert.ErrorIs(t, writeErr, syscall.EPERM,
+		"the packets of the connection established before the chain should be refused")
 
 	// A new connection is a new one for conntrack, so it is marked by the first
-	// rule of the chain and is not dropped by the second one. It goes through
-	// the same chain to the same destination, which attributes the loss observed
-	// above to the chain rather than to the network. A single packet lost by the
-	// network is tolerated.
-	newTransmitted, newReceived := runPing(t, publicAddress, newConnectionPackets, pingInterval)
-	assert.Equal(t, newConnectionPackets, newTransmitted, "all packets should be sent")
-	assert.GreaterOrEqual(t, newReceived, newTransmitted-1,
-		"a connection created after the chain should go through")
+	// rule of the chain and is not dropped by the second one. It goes to the same
+	// resolver, which attributes the refusal observed above to the chain rather
+	// than to the network.
+	newConn, err := dialResolver(t, resolver)
+	require.NoError(t, err, "a connection created after the chain should go through")
+	defer newConn.Close()
 }
 
 // forceConntrackTracking makes the kernel load the conntrack module, so that the
@@ -446,95 +395,61 @@ func assertStampedRules(t *testing.T, rules []*nftables.Rule) {
 	}
 }
 
-// readOutputFile returns what has been written to the given file so far, which a
-// running command writes to as a separate process.
-func readOutputFile(t *testing.T, filepath string) string {
+// dnsQuery is a DNS query for the A record of example.org, small enough to be a
+// single datagram and answered by any resolver.
+const dnsQuery = "\x00\x01" + // identification
+	"\x01\x00" + // flags: recursion desired
+	"\x00\x01" + // questions
+	"\x00\x00" + // answer resource records
+	"\x00\x00" + // authority resource records
+	"\x00\x00" + // additional resource records
+	"\x07" + "example" +
+	"\x03" + "org" +
+	"\x00" +
+	"\x00\x01" + // type A
+	"\x00\x01" // class IN
+
+// dialResolver opens a UDP connection to the given resolver, sends a DNS query
+// and reads the answer, so the kernel has seen packets going both ways. The
+// caller is in charge of closing the connection, and keeps it open until then.
+// An error is returned rather than the test being failed, since the caller may
+// decide the environment does not support the test.
+func dialResolver(t *testing.T, resolver string) (net.Conn, error) {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath)
-	require.NoError(t, err)
+	const (
+		dialTimeout      = 5 * time.Second
+		roundTripTimeout = 5 * time.Second
+		// A DNS answer header is 12 bytes, and any answer carries more.
+		headerLength = 12
+	)
 
-	return string(content)
-}
-
-// runPing runs the ping command line tool against the given address, and returns
-// the number of transmitted and received packets. Packets can be lost, either
-// because of the network or because of the firewall rules under test, hence no
-// error is reported in that case.
-func runPing(t *testing.T, address string, count int, interval time.Duration) (
-	transmitted, received int,
-) {
-	t.Helper()
-
-	ctx := t.Context()
-	intervalSeconds := strconv.Itoa(int(interval.Seconds()))
-	//nolint:gosec // arguments are test constants
-	output, err := exec.CommandContext(ctx, "ping", "-c", strconv.Itoa(count),
-		"-i", intervalSeconds, "-W", "1", address).CombinedOutput()
-	if err != nil && len(output) == 0 {
-		t.Fatalf("running ping: %s", err)
+	dialer := net.Dialer{Timeout: dialTimeout}
+	conn, err := dialer.DialContext(t.Context(), "udp", resolver)
+	if err != nil {
+		return nil, fmt.Errorf("dialing resolver: %w", err)
 	}
 
-	return parsePingStatistics(t, string(output))
-}
-
-// pingReplies matches the lines of the ping command line tool output telling a
-// packet was received, for example '64 bytes from 8.8.8.8: seq=0 ttl=42'.
-var pingReplies = regexp.MustCompile(`(?m)^\d+ bytes from `)
-
-// pingStatistics matches the statistics line of the ping command line tool, for
-// example '8 packets transmitted, 2 received, 75% packet loss, time 7007ms'.
-var pingStatistics = regexp.MustCompile(`(\d+) packets transmitted, (\d+) (?:packets )?received`)
-
-func parsePingStatistics(t *testing.T, output string) (transmitted, received int) {
-	t.Helper()
-
-	matches := pingStatistics.FindStringSubmatch(output)
-	if matches == nil {
-		t.Fatalf("no ping statistics found in output:\n%s", output)
+	if _, err := conn.Write([]byte(dnsQuery)); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("sending dns query: %w", err)
 	}
-	var err error
-	transmitted, err = strconv.Atoi(matches[1])
-	require.NoError(t, err)
-	received, err = strconv.Atoi(matches[2])
-	require.NoError(t, err)
-
-	return transmitted, received
-}
-
-// waitForOutputFile reads the given file until its content matches, and returns
-// that content. The description tells what is waited for, in the failure
-// message, which also carries everything read until the timeout elapses. A
-// command writes to the file as a separate process, so the content grows while
-// the command runs.
-func waitForOutputFile(t *testing.T, filepath string, description string,
-	match func(output string) bool, timeout time.Duration,
-) string {
-	t.Helper()
-
-	ctx := t.Context()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	timeoutTimer := time.NewTimer(timeout)
-	defer timeoutTimer.Stop()
-
-	var output string
-	for {
-		output = readOutputFile(t, filepath)
-		if match(output) {
-			return output
-		}
-
-		select {
-		case <-ctx.Done():
-			t.Fatalf("waiting for %s in %s: %s, content so far:\n%s",
-				description, filepath, ctx.Err(), output)
-		case <-timeoutTimer.C:
-			t.Fatalf("waiting for %s in %s, timed out after %s, content so far:\n%s",
-				description, filepath, timeout, output)
-		case <-ticker.C:
-		}
+	if err := conn.SetReadDeadline(time.Now().Add(roundTripTimeout)); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("setting read deadline: %w", err)
 	}
+	buffer := make([]byte, 512)
+	read, err := conn.Read(buffer)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("reading dns answer: %w", err)
+	}
+	if read <= headerLength {
+		conn.Close()
+		return nil, fmt.Errorf("reading dns answer: only %d bytes received", read)
+	}
+
+	return conn, nil
 }
 
 // listGluetunTables lists the names of the current inet tables.
