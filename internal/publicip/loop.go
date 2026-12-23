@@ -2,6 +2,7 @@ package publicip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -39,7 +40,10 @@ type Loop struct {
 	// retryStopTrigger tells the run loop to drop the retry it has pending, the
 	// public IP data being cleared by [Loop.ClearData] being what pulls it. The
 	// channel is unbuffered, so whoever signals waits for the run loop to be back
-	// in its select rather than leaving a token to be picked up later.
+	// in its select rather than leaving a token to be picked up later. The wait
+	// can last as long as a fetch the loop already has in hand, bounded by the
+	// timeout of the HTTP client the fetch runs with, so nothing is held across
+	// the send.
 	retryStopTrigger chan<- struct{}
 	// Mock functions
 	timeNow  func() time.Time
@@ -162,7 +166,12 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 		}
 
 		err := l.fetchAndStore(fetchCtx)
-		if err != nil {
+
+		calledOff := errors.Is(err, context.Canceled) && fetchCtx.Err() != nil
+		switch {
+		case err == nil:
+			retries.reset()
+		case !calledOff:
 			booked := retries.failure()
 			// The delay of the attempt booked belongs to the report, so whoever reads
 			// it knows the failure is not the end of the story.
@@ -176,7 +185,7 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 			fetchedResult <- err
 			continue
 		}
-		if err != nil {
+		if err != nil && !calledOff {
 			// Nobody asked for this fetch, so nobody else reports its failure.
 			l.logger.Error(err.Error())
 		}
