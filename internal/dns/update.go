@@ -29,7 +29,9 @@ func (l *Loop) OnInternet(ctx context.Context) {
 }
 
 func (l *Loop) updateFiles(ctx context.Context, settings settings.DNS) (err error) {
-	l.logger.Info("downloading hostnames and IP block lists")
+	if *settings.Blacklist.BlockMalicious || *settings.Blacklist.BlockAds {
+		l.logger.Info("downloading hostnames and IP block lists")
+	}
 	blacklistSettings := settings.Blacklist.ToBlockBuilderSettings(l.client)
 
 	blockBuilder, err := blockbuilder.New(blacklistSettings)
