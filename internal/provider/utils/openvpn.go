@@ -12,6 +12,9 @@ import (
 )
 
 type OpenVPNProviderSettings struct {
+	// ExitOnAuthFailure lets the supervisor select a connection again.
+	ExitOnAuthFailure bool
+
 	Ping          int
 	RemoteCertTLS bool
 	Ciphers       []string
@@ -57,12 +60,16 @@ func OpenVPNConfig(provider OpenVPNProviderSettings,
 	var lines openvpnConfigLines
 	lines.add("client")
 	lines.add("nobind")
-	lines.add("tls-exit")                 // exit OpenVPN on a TLS error
-	lines.add("auth-nocache")             // do not cache auth credentials
-	lines.add("mute-replay-warnings")     // these are often ignored by some VPN providers
-	lines.add("auth-retry", "nointeract") // retry authenticating without interaction
-	lines.add("suppress-timestamps")      // do not log timestamps, the Gluetun logger takes care of it
-	lines.add("hand-window", "20")        // default is 60 seconds which is too long
+	lines.add("tls-exit")             // exit OpenVPN on a TLS error
+	lines.add("auth-nocache")         // do not cache auth credentials
+	lines.add("mute-replay-warnings") // these are often ignored by some VPN providers
+	authRetry := "nointeract"
+	if provider.ExitOnAuthFailure {
+		authRetry = "none"
+	}
+	lines.add("auth-retry", authRetry)
+	lines.add("suppress-timestamps") // do not log timestamps, the Gluetun logger takes care of it
+	lines.add("hand-window", "20")   // default is 60 seconds which is too long
 	lines.add("dev", settings.Interface)
 	lines.add("verb", fmt.Sprint(*settings.Verbosity))
 	protocol := connection.Protocol

@@ -12,8 +12,9 @@ func (p *Provider) OpenVPNConfig(connection models.Connection,
 ) (lines []string) {
 	//nolint:mnd
 	providerSettings := utils.OpenVPNProviderSettings{
-		RemoteCertTLS: true,
-		AuthUserPass:  true,
+		ExitOnAuthFailure: true,
+		RemoteCertTLS:     true,
+		AuthUserPass:      true,
 		Ciphers: []string{
 			openvpn.AES256gcm,
 		},
