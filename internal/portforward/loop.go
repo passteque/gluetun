@@ -10,7 +10,7 @@ import (
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/qdm12/gluetun/internal/portforward/service"
-	"github.com/qdm12/gluetun/internal/provider/protonvpn"
+	"github.com/qdm12/gluetun/internal/provider/utils"
 )
 
 // ErrServiceNotRunning is given back to a [Loop.SetPortsForwarded] call asking for
@@ -177,7 +177,7 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 				fmt.Errorf("keeping port forwarded: %w", err),
 				false, updateResult, runErrorCh) {
 				return
-			} else if errors.Is(err, protonvpn.ErrPortForwardedChange) {
+			} else if errors.Is(err, utils.ErrPortForwardedChange) {
 				err := l.publicIP.RunOnce(runCtx)
 				if err != nil && runCtx.Err() == nil {
 					l.logger.Warn("refreshing public IP information: " + err.Error())

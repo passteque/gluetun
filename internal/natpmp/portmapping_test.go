@@ -3,6 +3,7 @@ package natpmp
 import (
 	"context"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ func Test_Client_AddPortMapping(t *testing.T) {
 		assignedInternalPort      uint16
 		assignedExternalPort      uint16
 		assignedLifetime          time.Duration
+		errTarget                 error
 		errMessage                string
 	}{
 		"lifetime_too_long": {
@@ -45,6 +47,7 @@ func Test_Client_AddPortMapping(t *testing.T) {
 			lifetime:                  1200 * time.Second,
 			initialConnectionDuration: time.Millisecond,
 			exchanges:                 []udpExchange{{close: true}},
+			errTarget:                 os.ErrDeadlineExceeded,
 			errMessage: "executing remote procedure call: connection failed: failed attempts: " +
 				"read udp 127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: i/o timeout \\(try 1\\)",
 		},
@@ -136,6 +139,9 @@ func Test_Client_AddPortMapping(t *testing.T) {
 				assert.Regexp(t, "^"+testCase.errMessage+"$", err.Error())
 			} else {
 				assert.NoError(t, err)
+			}
+			if testCase.errTarget != nil {
+				assert.ErrorIs(t, err, testCase.errTarget)
 			}
 		})
 	}

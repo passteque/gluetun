@@ -3,6 +3,7 @@ package service
 import (
 	"testing"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
@@ -47,6 +48,35 @@ func Test_Settings_Validate(t *testing.T) {
 			},
 			forStartup: true,
 			errMessage: "username not set",
+		},
+		"natpmp_with_five_ports": {
+			settings: func(ctrl *gomock.Controller) Settings {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return(constants.NATPMP)
+				return Settings{
+					PortForwarder:  portForwarder,
+					Filepath:       "/tmp/gluetun/forwarded_port",
+					Interface:      "tun0",
+					PortsCount:     5,
+					ListeningPorts: []uint16{0},
+				}
+			},
+			forStartup: true,
+		},
+		"natpmp_with_six_ports": {
+			settings: func(ctrl *gomock.Controller) Settings {
+				portForwarder := NewMockPortForwarder(ctrl)
+				portForwarder.EXPECT().Name().Return(constants.NATPMP)
+				return Settings{
+					PortForwarder:  portForwarder,
+					Filepath:       "/tmp/gluetun/forwarded_port",
+					Interface:      "tun0",
+					PortsCount:     6,
+					ListeningPorts: []uint16{0},
+				}
+			},
+			forStartup: true,
+			errMessage: "ports count too high: 6 > 5",
 		},
 	}
 

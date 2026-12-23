@@ -17,6 +17,23 @@ import (
 // not carry any port.
 const noInternalPort = uint16(0)
 
+// connectionFailedError is returned by [Client.rpc] when no attempt got an
+// answer from the gateway. It wraps the network error of the last attempt,
+// such as [syscall.ECONNREFUSED] or [os.ErrDeadlineExceeded], so that callers
+// can tell them apart.
+type connectionFailedError struct {
+	failedAttempts string
+	lastAttemptErr error
+}
+
+func (e *connectionFailedError) Error() string {
+	return "connection failed: failed attempts: " + e.failedAttempts
+}
+
+func (e *connectionFailedError) Unwrap() error {
+	return e.lastAttemptErr
+}
+
 // rpc sends the request to the gateway over the UDP connection of the client,
 // and returns the response to the request. The exchange is retried until an
 // answer is found, with the connection duration doubling on every network
@@ -57,6 +74,7 @@ func (c *Client) rpc(ctx context.Context, gateway netip.Addr, request []byte,
 
 	var retryCount uint
 	var failedAttempts []string
+	var lastAttemptErr error
 	for retryCount = 0; retryCount < c.maxRetries; retryCount++ { //nolint:intrange
 		select {
 		case <-ctx.Done():
@@ -122,10 +140,14 @@ func (c *Client) rpc(ctx context.Context, gateway netip.Addr, request []byte,
 		}
 		connectionDuration *= 2
 		failedAttempts = append(failedAttempts, failedAttempt)
+		lastAttemptErr = attemptErr
 	}
 
 	if retryCount == c.maxRetries {
-		return nil, fmt.Errorf("connection failed: failed attempts: %s", dedupFailedAttempts(failedAttempts))
+		return nil, &connectionFailedError{
+			failedAttempts: dedupFailedAttempts(failedAttempts),
+			lastAttemptErr: lastAttemptErr,
+		}
 	}
 
 	err = checkResponseResultCode(response)

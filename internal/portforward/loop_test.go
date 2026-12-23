@@ -16,7 +16,6 @@ import (
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gluetun/internal/netlink"
 	"github.com/qdm12/gluetun/internal/portforward/service"
-	"github.com/qdm12/gluetun/internal/provider/protonvpn"
 	"github.com/qdm12/gluetun/internal/provider/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -878,7 +877,7 @@ func Test_Loop_UpdateWith(t *testing.T) {
 // hands out another port and has another exit IP: the one the control server
 // answers with, and the one fetched when the tunnel went up. Only a provider
 // comparing the port it asked the gateway to keep with the port the gateway
-// answers with reports [protonvpn.ErrPortForwardedChange], which is what tells a
+// answers with reports [utils.ErrPortForwardedChange], which is what tells a
 // stale answer of issue 3555 apart from a restart of a working port forwarding -
 // the forwarded port is the new one there, the public IP the old one.
 func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
@@ -886,7 +885,7 @@ func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
 
 	errPortChanged := fmt.Errorf(
 		"%w: TCP external port requested as 45066 but received 61360",
-		protonvpn.ErrPortForwardedChange,
+		utils.ErrPortForwardedChange,
 	)
 
 	testCases := map[string]struct {

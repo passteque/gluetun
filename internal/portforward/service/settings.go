@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gosettings"
 )
@@ -92,7 +93,7 @@ func (s *Settings) Validate(forStartup bool) (err error) {
 		case s.Password == "":
 			return errors.New("password not set")
 		}
-	case providers.Protonvpn:
+	case constants.NATPMP, providers.Protonvpn:
 		const maxPortsCount = 5
 		if s.PortsCount > maxPortsCount {
 			return fmt.Errorf("ports count too high: %d > %d", s.PortsCount, maxPortsCount)

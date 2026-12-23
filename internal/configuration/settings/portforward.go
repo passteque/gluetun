@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/providers"
 	"github.com/qdm12/gosettings"
 	"github.com/qdm12/gosettings/reader"
@@ -18,14 +19,15 @@ type PortForwarding struct {
 	// Enabled is true if port forwarding should be activated.
 	// It cannot be nil for the internal state.
 	Enabled *bool `json:"enabled"`
-	// Provider is set to specify which custom port forwarding code
-	// should be used. This is especially necessary for the custom
-	// provider using Wireguard for a provider where Wireguard is not
-	// natively supported but custom port forwarding code is available.
+	// Implementation is set to specify which port forwarding code should be
+	// used: the code of a VPN provider, for example for the custom provider
+	// connecting to a VPN provider's server, or [constants.NATPMP] to ask the
+	// VPN gateway for ports using NAT-PMP, whatever the VPN provider.
 	// It defaults to the empty string, meaning the current provider
 	// should be the one used for port forwarding.
 	// It cannot be nil for the internal state.
-	Provider *string `json:"provider"`
+	// Its JSON key is still "provider", as it was named before.
+	Implementation *string `json:"provider"`
 	// Filepath is the port forwarding status file path
 	// to use. It can be the empty string to indicate not
 	// to write to a file. It cannot be nil for the
@@ -46,8 +48,8 @@ type PortForwarding struct {
 	// the corresponding listening port.
 	ListeningPorts []uint16 `json:"listening_port"`
 	// PortsCount is the number of ports to forward. It is optional for ProtonVPN
-	// and be between 1 and 5. For other providers, it must be set to 1 if port
-	// forwarding is enabled.
+	// and NAT-PMP and be between 1 and 5. For other providers, it must be set to 1
+	// if port forwarding is enabled.
 	PortsCount uint16 `json:"ports_count"`
 	// Username is only used for Private Internet Access port forwarding.
 	Username string `json:"username"`
@@ -60,17 +62,18 @@ func (p PortForwarding) Validate(vpnProvider string) (err error) {
 		return nil
 	}
 
-	// Validate current provider or custom provider specified
-	providerSelected := vpnProvider
-	if *p.Provider != "" {
-		providerSelected = *p.Provider
+	// Validate the implementation set, or the current provider's one
+	implementation := vpnProvider
+	if *p.Implementation != "" {
+		implementation = *p.Implementation
 	}
-	validProviders := []string{
+	validImplementations := []string{
+		constants.NATPMP,
 		providers.PrivateInternetAccess,
 		providers.Privatevpn,
 		providers.Protonvpn,
 	}
-	if err = validate.IsOneOf(providerSelected, validProviders...); err != nil {
+	if err = validate.IsOneOf(implementation, validImplementations...); err != nil {
 		return fmt.Errorf("port forwarding cannot be enabled: %w", err)
 	}
 
@@ -82,7 +85,7 @@ func (p PortForwarding) Validate(vpnProvider string) (err error) {
 		}
 	}
 
-	switch providerSelected {
+	switch implementation {
 	case providers.PrivateInternetAccess:
 		const maxPortsCount = 1
 		switch {
@@ -93,7 +96,7 @@ func (p PortForwarding) Validate(vpnProvider string) (err error) {
 		case p.Password == "":
 			return errors.New("port forwarding password is empty")
 		}
-	case providers.Protonvpn:
+	case constants.NATPMP, providers.Protonvpn:
 		const maxPortsCount = 5
 		if p.PortsCount > maxPortsCount {
 			return fmt.Errorf("ports count too high: %d > %d", p.PortsCount, maxPortsCount)
@@ -121,7 +124,7 @@ func (p PortForwarding) Validate(vpnProvider string) (err error) {
 func (p *PortForwarding) Copy() (copied PortForwarding) {
 	return PortForwarding{
 		Enabled:        gosettings.CopyPointer(p.Enabled),
-		Provider:       gosettings.CopyPointer(p.Provider),
+		Implementation: gosettings.CopyPointer(p.Implementation),
 		Filepath:       gosettings.CopyPointer(p.Filepath),
 		UpCommand:      gosettings.CopyPointer(p.UpCommand),
 		DownCommand:    gosettings.CopyPointer(p.DownCommand),
@@ -134,7 +137,7 @@ func (p *PortForwarding) Copy() (copied PortForwarding) {
 
 func (p *PortForwarding) OverrideWith(other PortForwarding) {
 	p.Enabled = gosettings.OverrideWithPointer(p.Enabled, other.Enabled)
-	p.Provider = gosettings.OverrideWithPointer(p.Provider, other.Provider)
+	p.Implementation = gosettings.OverrideWithPointer(p.Implementation, other.Implementation)
 	p.Filepath = gosettings.OverrideWithPointer(p.Filepath, other.Filepath)
 	p.UpCommand = gosettings.OverrideWithPointer(p.UpCommand, other.UpCommand)
 	p.DownCommand = gosettings.OverrideWithPointer(p.DownCommand, other.DownCommand)
@@ -146,7 +149,7 @@ func (p *PortForwarding) OverrideWith(other PortForwarding) {
 
 func (p *PortForwarding) setDefaults() {
 	p.Enabled = gosettings.DefaultPointer(p.Enabled, false)
-	p.Provider = gosettings.DefaultPointer(p.Provider, "")
+	p.Implementation = gosettings.DefaultPointer(p.Implementation, "")
 	p.Filepath = gosettings.DefaultPointer(p.Filepath, "/tmp/gluetun/forwarded_port")
 	p.UpCommand = gosettings.DefaultPointer(p.UpCommand, "")
 	p.DownCommand = gosettings.DefaultPointer(p.DownCommand, "")
@@ -174,10 +177,10 @@ func (p PortForwarding) toLinesNode() (node *gotree.Node) {
 		}
 	}
 
-	if *p.Provider == "" {
+	if *p.Implementation == "" {
 		node.Appendf("Use port forwarding code for current provider")
 	} else {
-		node.Appendf("Use code for provider: %s", *p.Provider)
+		node.Appendf("Implementation: %s", *p.Implementation)
 	}
 
 	filepath := *p.Filepath
@@ -212,7 +215,8 @@ func (p *PortForwarding) read(r *reader.Reader) (err error) {
 		return err
 	}
 
-	p.Provider = r.Get("VPN_PORT_FORWARDING_PROVIDER")
+	p.Implementation = r.Get("VPN_PORT_FORWARDING_IMPLEMENTATION",
+		reader.RetroKeys("VPN_PORT_FORWARDING_PROVIDER"))
 
 	p.Filepath = r.Get("VPN_PORT_FORWARDING_STATUS_FILE",
 		reader.ForceLowercase(false),
