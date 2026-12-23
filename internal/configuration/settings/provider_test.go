@@ -89,7 +89,7 @@ func Test_Provider_setDefaults(t *testing.T) {
 		},
 		PortForwarding: PortForwarding{
 			Enabled:        new(false),
-			Provider:       new(""),
+			Implementation: new(""),
 			Filepath:       new("/tmp/gluetun/forwarded_port"),
 			UpCommand:      new(""),
 			DownCommand:    new(""),
