@@ -25,7 +25,7 @@ func (f *Firewall) AcceptIpv6MulticastOutput(_ context.Context, intf string) err
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -54,7 +54,7 @@ func (f *Firewall) AcceptOutputTrafficToVPN(_ context.Context, intf string,
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -87,7 +87,7 @@ func (f *Firewall) AcceptOutput(_ context.Context, protocol, intf string,
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -125,7 +125,7 @@ func (f *Firewall) AcceptOutputFromIPPortToIPPort(_ context.Context, protocol, i
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -164,7 +164,7 @@ func (f *Firewall) AcceptOutputFromIPToSubnet(_ context.Context, intf string,
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -188,7 +188,7 @@ func (f *Firewall) AcceptOutputThroughInterface(_ context.Context, intf string, 
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}

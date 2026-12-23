@@ -12,7 +12,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func Test_AcceptInputThroughInterface(t *testing.T) {
+func Test_Firewall_AcceptInputThroughInterface(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -43,7 +43,7 @@ func Test_AcceptInputThroughInterface(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			mockConn.EXPECT().ListTables().Return(nil, nil)
 			mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
@@ -71,7 +71,7 @@ func Test_AcceptInputThroughInterface(t *testing.T) {
 	}
 }
 
-func Test_AcceptInputToPort(t *testing.T) {
+func Test_Firewall_AcceptInputToPort(t *testing.T) {
 	t.Parallel()
 
 	port := uint16(443)
@@ -104,7 +104,7 @@ func Test_AcceptInputToPort(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }, rules: testCase.tracked}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }, rules: testCase.tracked}
 
 			mockConn.EXPECT().ListTables().Return(nil, nil)
 			mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
@@ -161,7 +161,7 @@ func Test_AcceptInputToPort(t *testing.T) {
 	}
 }
 
-func Test_AcceptInputToSubnet(t *testing.T) {
+func Test_Firewall_AcceptInputToSubnet(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -184,7 +184,7 @@ func Test_AcceptInputToSubnet(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			mockConn.EXPECT().ListTables().Return(nil, nil)
 			mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
@@ -215,7 +215,7 @@ func Test_AcceptInputToSubnet(t *testing.T) {
 	}
 }
 
-func Test_AcceptIpv6MulticastInput(t *testing.T) {
+func Test_Firewall_AcceptIpv6MulticastInput(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -231,7 +231,7 @@ func Test_AcceptIpv6MulticastInput(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			expectNewGluetunTable(mockConn)
 

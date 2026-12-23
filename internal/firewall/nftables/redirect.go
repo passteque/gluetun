@@ -56,7 +56,7 @@ func (f *Firewall) RedirectPort(_ context.Context, intf string,
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -69,8 +69,11 @@ func (f *Firewall) RedirectPort(_ context.Context, intf string,
 	var preroutingChain *nftables.Chain
 	if !remove {
 		preroutingChain = conn.AddChain(newPreroutingChain(table))
-	} else if preroutingChain, _, err = getPreroutingChain(conn, table); err != nil {
-		return fmt.Errorf("listing prerouting chain: %w", err)
+	} else {
+		preroutingChain, _, err = getPreroutingChain(conn, table)
+		if err != nil {
+			return fmt.Errorf("listing prerouting chain: %w", err)
+		}
 	}
 
 	var addedRules []*nftables.Rule
@@ -79,11 +82,13 @@ func (f *Firewall) RedirectPort(_ context.Context, intf string,
 		prerouteRule := buildRedirectPrerouteRule(table, preroutingChain,
 			intf, protocol, sourcePort, destinationPort)
 		inputRule := buildRedirectInputRule(table, inputChain, intf, protocol, destinationPort)
-		if err := stampRule(prerouteRule); err != nil {
-			return err
+		err = stampRule(prerouteRule)
+		if err != nil {
+			return fmt.Errorf("stamping prerouting rule: %w", err)
 		}
-		if err := stampRule(inputRule); err != nil {
-			return err
+		err = stampRule(inputRule)
+		if err != nil {
+			return fmt.Errorf("stamping input rule: %w", err)
 		}
 
 		if !remove {
@@ -95,27 +100,31 @@ func (f *Firewall) RedirectPort(_ context.Context, intf string,
 
 		// The prerouting rule can only exist if the prerouting chain does.
 		if preroutingChain != nil {
-			if err := f.deleteRule(conn, prerouteRule); err != nil {
+			err = f.deleteRule(conn, prerouteRule)
+			if err != nil {
 				return fmt.Errorf("deleting prerouting rule: %w", err)
 			}
 			deletedRules = append(deletedRules, prerouteRule)
 		}
-		if err := f.deleteRule(conn, inputRule); err != nil {
+		err = f.deleteRule(conn, inputRule)
+		if err != nil {
 			return fmt.Errorf("deleting input rule: %w", err)
 		}
 		deletedRules = append(deletedRules, inputRule)
 	}
 
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing nftables changes: %w", err)
 	}
 
 	if !remove {
 		f.rules = append(f.rules, addedRules...)
-	} else {
-		for _, rule := range deletedRules {
-			f.untrackRule(rule)
-		}
+		return nil
+	}
+
+	for _, rule := range deletedRules {
+		f.untrackRule(rule)
 	}
 
 	return nil

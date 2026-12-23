@@ -11,9 +11,8 @@ import (
 )
 
 type Firewall struct {
-	runner   CmdRunner
-	logger   Logger
-	dialFunc dialFunc
+	logger Logger
+	dial   func() (conn, error)
 
 	// rules are only rules added and tracked for later removal.
 	// Not all rules added are tracked for removal.
@@ -21,12 +20,11 @@ type Firewall struct {
 	mutex sync.Mutex
 }
 
-// New creates a new nftables-based Firewall.
-func New(runner CmdRunner, logger Logger) *Firewall {
+// New creates a new nftables-based [Firewall].
+func New(logger Logger) *Firewall {
 	return &Firewall{
-		runner:   runner,
-		logger:   logger,
-		dialFunc: func() (conn, error) { return nftables.New() },
+		logger: logger,
+		dial:   func() (conn, error) { return nftables.New() },
 	}
 }
 
@@ -36,23 +34,27 @@ func (f *Firewall) addOrRemoveRule(conn conn, table *nftables.Table, chain *nfta
 	exprs []expr.Any, remove bool,
 ) error {
 	rule := &nftables.Rule{Table: table, Chain: chain, Exprs: exprs}
-	if err := stampRule(rule); err != nil {
-		return err
+	err := stampRule(rule)
+	if err != nil {
+		return fmt.Errorf("stamping rule: %w", err)
 	}
 
 	if !remove {
 		conn.AddRule(rule)
-		if err := conn.Flush(); err != nil {
+		err = conn.Flush()
+		if err != nil {
 			return fmt.Errorf("flushing: %w", err)
 		}
 		f.rules = append(f.rules, rule)
 		return nil
 	}
 
-	if err := f.deleteRule(conn, rule); err != nil {
+	err = f.deleteRule(conn, rule)
+	if err != nil {
 		return fmt.Errorf("deleting rule: %w", err)
 	}
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing: %w", err)
 	}
 	f.untrackRule(rule)

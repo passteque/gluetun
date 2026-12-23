@@ -20,7 +20,7 @@ const (
 )
 
 // getGluetunTable returns the backend-owned inet table if it exists.
-func getGluetunTable(conn conn) (*nftables.Table, bool, error) {
+func getGluetunTable(conn conn) (table *nftables.Table, found bool, err error) {
 	tables, err := conn.ListTables()
 	if err != nil {
 		return nil, false, fmt.Errorf("listing tables: %w", err)
@@ -65,27 +65,38 @@ func setupBaseChains(conn conn, policy *nftables.ChainPolicy) (table *nftables.T
 		}
 	}
 
-	ensureChain := func(name string, hooknum *nftables.ChainHook) *nftables.Chain {
-		if chain, ok := existingChains[name]; ok {
-			if policy != nil {
-				chain.Policy = policy
-				conn.AddChain(chain)
-			}
-			return chain
-		}
-		return conn.AddChain(&nftables.Chain{
-			Name:     name,
-			Table:    table,
-			Type:     nftables.ChainTypeFilter,
-			Hooknum:  hooknum,
-			Priority: nftables.ChainPriorityFilter,
-			Policy:   policy,
-		})
-	}
-
-	inputChain = ensureChain(inputChainName, nftables.ChainHookInput)
-	forwardChain = ensureChain(forwardChainName, nftables.ChainHookForward)
-	outputChain = ensureChain(outputChainName, nftables.ChainHookOutput)
+	inputChain = ensureChain(conn, table, existingChains, policy,
+		inputChainName, nftables.ChainHookInput)
+	forwardChain = ensureChain(conn, table, existingChains, policy,
+		forwardChainName, nftables.ChainHookForward)
+	outputChain = ensureChain(conn, table, existingChains, policy,
+		outputChainName, nftables.ChainHookOutput)
 
 	return table, inputChain, forwardChain, outputChain, nil
+}
+
+// ensureChain returns the chain with the given name and hook of the given
+// table, creating it if it does not exist yet. If policy is non-nil, it is
+// applied to the chain, existing or newly created.
+func ensureChain(conn conn, table *nftables.Table,
+	existingChains map[string]*nftables.Chain, policy *nftables.ChainPolicy,
+	name string, hooknum *nftables.ChainHook,
+) *nftables.Chain {
+	chain, ok := existingChains[name]
+	if ok {
+		if policy != nil {
+			chain.Policy = policy
+			conn.AddChain(chain)
+		}
+		return chain
+	}
+
+	return conn.AddChain(&nftables.Chain{
+		Name:     name,
+		Table:    table,
+		Type:     nftables.ChainTypeFilter,
+		Hooknum:  hooknum,
+		Priority: nftables.ChainPriorityFilter,
+		Policy:   policy,
+	})
 }

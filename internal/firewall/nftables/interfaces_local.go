@@ -16,5 +16,3 @@ type conn interface {
 	DelTable(table *nftables.Table)
 	Flush() error
 }
-
-type dialFunc func() (conn, error)

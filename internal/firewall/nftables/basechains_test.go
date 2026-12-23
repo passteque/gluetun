@@ -60,7 +60,7 @@ func Test_parseChainPolicy(t *testing.T) {
 	}
 }
 
-func Test_SetBaseChainsPolicy(t *testing.T) {
+func Test_Firewall_SetBaseChainsPolicy(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -105,7 +105,7 @@ func Test_SetBaseChainsPolicy(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			if testCase.expectedError == "" {
 				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)

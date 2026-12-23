@@ -122,11 +122,7 @@ func assertChain(t *testing.T, chain *nftables.Chain, name string,
 	assert.Equal(t, name, chain.Name)
 	assert.Equal(t, nftables.ChainTypeFilter, chain.Type)
 	assert.Equal(t, hook, chain.Hooknum)
-	if policy == nil {
-		assert.Nil(t, chain.Policy)
-	} else {
-		assert.Equal(t, policy, chain.Policy)
-	}
+	assert.Equal(t, policy, chain.Policy)
 }
 
 func testGluetunTables() []*nftables.Table {
@@ -139,6 +135,5 @@ func testBaseChainsAll() []*nftables.Chain {
 }
 
 func testPolicyDrop() *nftables.ChainPolicy {
-	chainPolicy := nftables.ChainPolicyDrop
-	return &chainPolicy
+	return new(nftables.ChainPolicyDrop)
 }

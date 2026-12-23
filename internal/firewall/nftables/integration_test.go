@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"syscall"
 	"testing"
 	"time"
@@ -24,11 +23,6 @@ type testIntegrationLogger struct{}
 
 func (testIntegrationLogger) Warnf(string, ...any) {}
 
-// testIntegrationCmdRunner is a no-op command runner for integration tests.
-type testIntegrationCmdRunner struct{}
-
-func (testIntegrationCmdRunner) Run(*exec.Cmd) (string, error) { return "", nil }
-
 // setupIntegrationFirewall creates a firewall for a test talking to the kernel,
 // and saves the ruleset of the network namespace. The cleanup restores it, and
 // verifies the backend-owned table is gone: the restore function cannot report
@@ -41,7 +35,7 @@ func setupIntegrationFirewall(t *testing.T) (f *Firewall, restore func(context.C
 		t.Skip("nftables not supported by the kernel, skipping")
 	}
 
-	f = New(testIntegrationCmdRunner{}, testIntegrationLogger{})
+	f = New(testIntegrationLogger{})
 
 	restore, err := f.SaveAndRestore(t.Context())
 	require.NoError(t, err)
@@ -217,7 +211,7 @@ func TestIntegration_publicOnlyChain(t *testing.T) {
 
 	//nolint:paralleltest // subtests must run sequentially over a single ruleset
 	t.Run("the chains of the firewall are left alone", func(t *testing.T) {
-		conn, err := f.dialFunc()
+		conn, err := f.dial()
 		require.NoError(t, err)
 		table, found, err := getGluetunTable(conn)
 		require.NoError(t, err)
@@ -311,7 +305,7 @@ func TestIntegration_publicOnlyChain_kills_pre_existing_connections(t *testing.T
 func forceConntrackTracking(t *testing.T, f *Firewall) {
 	t.Helper()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	require.NoError(t, err)
 	table, found, err := getGluetunTable(conn)
 	require.NoError(t, err)
@@ -346,7 +340,7 @@ func publicOnlyChain(t *testing.T, f *Firewall) (
 ) {
 	t.Helper()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	require.NoError(t, err)
 	table, tableFound, err := getGluetunTable(conn)
 	require.NoError(t, err)
@@ -454,7 +448,7 @@ func dialResolver(t *testing.T, resolver string) (net.Conn, error) {
 
 // listGluetunTables lists the names of the current inet tables.
 func (f *Firewall) listGluetunTables() ([]string, error) {
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return nil, err
 	}

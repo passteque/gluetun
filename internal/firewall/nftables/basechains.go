@@ -24,16 +24,19 @@ func (f *Firewall) SetBaseChainsPolicy(_ context.Context, policy string) error {
 		return err
 	}
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	if _, _, _, _, err = setupBaseChains(conn, chainPolicy); err != nil {
+	//nolint:dogsled // the chains are not needed here, only their policy is
+	_, _, _, _, err = setupBaseChains(conn, chainPolicy)
+	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
 
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing nftables changes: %w", err)
 	}
 
@@ -43,11 +46,9 @@ func (f *Firewall) SetBaseChainsPolicy(_ context.Context, policy string) error {
 func parseChainPolicy(policy string) (*nftables.ChainPolicy, error) {
 	switch strings.ToLower(policy) {
 	case "accept":
-		chainPolicy := nftables.ChainPolicyAccept
-		return &chainPolicy, nil
+		return new(nftables.ChainPolicyAccept), nil
 	case "drop":
-		chainPolicy := nftables.ChainPolicyDrop
-		return &chainPolicy, nil
+		return new(nftables.ChainPolicyDrop), nil
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrPolicyUnknown, policy)
 	}

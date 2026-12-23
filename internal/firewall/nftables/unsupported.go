@@ -18,7 +18,7 @@ var errNotImplemented = errors.New("nftables firewall is only supported on linux
 type Firewall struct{}
 
 // New creates a new stub Firewall for platforms other than linux.
-func New(_ CmdRunner, _ Logger) *Firewall {
+func New(_ Logger) *Firewall {
 	return &Firewall{}
 }
 

@@ -85,7 +85,7 @@ func expectExistingGluetunTable(mockConn *MockConn) {
 	mockConn.EXPECT().ListChains().Return(testBaseChainsAll(), nil)
 }
 
-func Test_AcceptIpv6MulticastOutput(t *testing.T) {
+func Test_Firewall_AcceptIpv6MulticastOutput(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -101,7 +101,7 @@ func Test_AcceptIpv6MulticastOutput(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			expectNewGluetunTable(mockConn)
 
@@ -123,7 +123,7 @@ func Test_AcceptIpv6MulticastOutput(t *testing.T) {
 	}
 }
 
-func Test_AcceptOutputTrafficToVPN(t *testing.T) {
+func Test_Firewall_AcceptOutputTrafficToVPN(t *testing.T) {
 	t.Parallel()
 
 	connection := models.Connection{
@@ -149,7 +149,7 @@ func Test_AcceptOutputTrafficToVPN(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
 			expectedExprs := expectedVPNExprs(t, testCase.intf, connection)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			var addedRule *nftables.Rule
 			if testCase.remove {
@@ -183,7 +183,7 @@ func Test_AcceptOutputTrafficToVPN(t *testing.T) {
 	}
 }
 
-func Test_AcceptOutput(t *testing.T) {
+func Test_Firewall_AcceptOutput(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -222,7 +222,7 @@ func Test_AcceptOutput(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			if testCase.protocol == "icmp" {
 				err := f.AcceptOutput(t.Context(), testCase.protocol, testCase.intf,
@@ -270,7 +270,7 @@ func Test_AcceptOutput(t *testing.T) {
 	}
 }
 
-func Test_AcceptOutputFromIPPortToIPPort(t *testing.T) {
+func Test_Firewall_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 	t.Parallel()
 
 	source := netip.MustParseAddrPort("10.8.0.2:44444")
@@ -307,7 +307,7 @@ func Test_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			if testCase.expectedError != "" {
 				err := f.AcceptOutputFromIPPortToIPPort(t.Context(), testCase.protocol, testCase.intf,
@@ -354,7 +354,7 @@ func Test_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 	}
 }
 
-func Test_AcceptOutputFromIPToSubnet(t *testing.T) {
+func Test_Firewall_AcceptOutputFromIPToSubnet(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -394,7 +394,7 @@ func Test_AcceptOutputFromIPToSubnet(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			if testCase.expectedError != "" {
 				err := f.AcceptOutputFromIPToSubnet(t.Context(), testCase.intf,
@@ -441,7 +441,7 @@ func Test_AcceptOutputFromIPToSubnet(t *testing.T) {
 	}
 }
 
-func Test_AcceptOutputThroughInterface(t *testing.T) {
+func Test_Firewall_AcceptOutputThroughInterface(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -461,7 +461,7 @@ func Test_AcceptOutputThroughInterface(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
 			expectedExprs := expectedOutputIntfExprs(testCase.intf)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 			if testCase.remove {
 				f.rules = []*nftables.Rule{trackedOutputRule(t, expectedExprs)}
 				expectExistingGluetunTable(mockConn)

@@ -12,7 +12,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func Test_AcceptEstablishedRelatedTraffic(t *testing.T) {
+func Test_Firewall_AcceptEstablishedRelatedTraffic(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
@@ -35,7 +35,7 @@ func Test_AcceptEstablishedRelatedTraffic(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
 			if len(testCase.tables) > 0 {

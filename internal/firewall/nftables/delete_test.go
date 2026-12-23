@@ -131,7 +131,7 @@ func Test_stampRule(t *testing.T) {
 	})
 }
 
-func Test_deleteRule(t *testing.T) {
+func Test_Firewall_deleteRule(t *testing.T) {
 	t.Parallel()
 
 	table := testTable()
@@ -220,7 +220,7 @@ func Test_deleteRule(t *testing.T) {
 	}
 }
 
-func Test_trackedRuleIndex(t *testing.T) {
+func Test_Firewall_trackedRuleIndex(t *testing.T) {
 	t.Parallel()
 
 	table := testTable()
@@ -282,7 +282,7 @@ func Test_trackedRuleIndex(t *testing.T) {
 	}
 }
 
-func Test_removeTrackedRule(t *testing.T) {
+func Test_Firewall_removeTrackedRule(t *testing.T) {
 	t.Parallel()
 
 	exprsA := testAcceptExprs()
@@ -323,7 +323,7 @@ func Test_removeTrackedRule(t *testing.T) {
 	}
 }
 
-func Test_untrackRule(t *testing.T) {
+func Test_Firewall_untrackRule(t *testing.T) {
 	t.Parallel()
 
 	table := testTable()
@@ -361,7 +361,7 @@ func Test_untrackRule(t *testing.T) {
 	}
 }
 
-func Test_addOrRemoveRule(t *testing.T) {
+func Test_Firewall_addOrRemoveRule(t *testing.T) {
 	t.Parallel()
 
 	table := testTable()

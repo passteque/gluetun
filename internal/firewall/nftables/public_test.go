@@ -78,7 +78,7 @@ func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
 
@@ -203,125 +203,134 @@ func assertPublicOnlyChain(t *testing.T, addedChain *nftables.Chain,
 func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 	t.Parallel()
 
-	testCases := map[string]struct {
-		tables  []*nftables.Table
-		chains  []*nftables.Chain
-		wantErr string
-	}{
-		"table_not_found": {
-			tables:  nil,
-			wantErr: "backend-owned nftables table not found",
-		},
-		"chain_created": {
-			tables: testGluetunTables(),
-			chains: testBaseChainsAll(),
-		},
-	}
+	t.Run("create", func(t *testing.T) {
+		t.Parallel()
 
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		testCases := map[string]struct {
+			tables  []*nftables.Table
+			chains  []*nftables.Chain
+			wantErr string
+		}{
+			"table_not_found": {
+				tables:  nil,
+				wantErr: "backend-owned nftables table not found",
+			},
+			"chain_created": {
+				tables: testGluetunTables(),
+				chains: testBaseChainsAll(),
+			},
+		}
 
-			ctrl := gomock.NewController(t)
-			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+		for name, testCase := range testCases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 
-			mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			var addedRules []*nftables.Rule
-			if len(testCase.tables) > 0 {
-				mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain })
-				// One rule per address family.
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
-					func(rule *nftables.Rule) *nftables.Rule {
-						addedRules = append(addedRules, rule)
-						return rule
-					}).Times(2)
-				mockConn.EXPECT().Flush().Return(nil)
-			}
+				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
 
-			err := f.RejectOutputPublicTraffic(t.Context(), nil, false)
-
-			if testCase.wantErr != "" {
-				assert.ErrorContains(t, err, testCase.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			if len(testCase.tables) == 0 {
-				return
-			}
-
-			require.Len(t, addedRules, 2)
-			const establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
-			for _, rule := range addedRules {
-				rejectExpr, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Reject)
-				require.True(t, ok, "last expression should be a reject")
-				assert.Equal(t, uint32(unix.NFT_REJECT_ICMPX_UNREACH), rejectExpr.Type)
-				assert.Equal(t, uint8(unix.NFT_REJECT_ICMPX_PORT_UNREACH), rejectExpr.Code)
-				assert.Equal(t, establishedRelatedState, conntrackStateMask(t, rule),
-					"only the connections which existed before the chain are rejected")
-				guardedIPv4 := firstGuardedNFproto(t, rule.Exprs) == protocolNumberIPv4
-				assert.Subset(t, comparedSubnets(rule), publicOnlyExcludedSubnets(guardedIPv4),
-					"only the public destinations are rejected")
-			}
-			assert.Equal(t, uint8(protocolNumberIPv4), firstGuardedNFproto(t, addedRules[0].Exprs))
-			assert.Equal(t, uint8(protocolNumberIPv6), firstGuardedNFproto(t, addedRules[1].Exprs))
-		})
-	}
-}
-
-func Test_Firewall_RejectOutputPublicTraffic_remove(t *testing.T) {
-	t.Parallel()
-
-	testCases := map[string]struct {
-		tables      []*nftables.Table
-		chains      []*nftables.Chain
-		wantDeleted bool
-	}{
-		"missing_table": {
-			tables: nil,
-		},
-		"missing_chain": {
-			tables: testGluetunTables(),
-			chains: testBaseChainsAll(),
-		},
-		"existing_chain": {
-			tables:      testGluetunTables(),
-			chains:      append(testBaseChainsAll(), testPublicOnlyChain()),
-			wantDeleted: true,
-		},
-	}
-
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
-
-			deleted := false
-			mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
-			if len(testCase.tables) > 0 {
-				mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-				for _, chain := range testCase.chains {
-					if chain.Name != publicOnlyChainName {
-						continue
-					}
-					deleted = true
-					mockConn.EXPECT().DelChain(chain)
+				var addedRules []*nftables.Rule
+				if len(testCase.tables) > 0 {
+					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
+					mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+						func(chain *nftables.Chain) *nftables.Chain { return chain })
+					// One rule per address family.
+					mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
+						func(rule *nftables.Rule) *nftables.Rule {
+							addedRules = append(addedRules, rule)
+							return rule
+						}).Times(2)
 					mockConn.EXPECT().Flush().Return(nil)
 				}
-			}
 
-			err := f.RejectOutputPublicTraffic(t.Context(), nil, true)
+				err := f.RejectOutputPublicTraffic(t.Context(), nil, false)
 
-			assert.NoError(t, err)
-			assert.Equal(t, testCase.wantDeleted, deleted)
-		})
+				if testCase.wantErr != "" {
+					assert.ErrorContains(t, err, testCase.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assertPublicOnlyRejectRules(t, addedRules)
+			})
+		}
+	})
+
+	t.Run("remove", func(t *testing.T) {
+		t.Parallel()
+
+		testCases := map[string]struct {
+			tables      []*nftables.Table
+			chains      []*nftables.Chain
+			wantDeleted bool
+		}{
+			"missing_table": {
+				tables: nil,
+			},
+			"missing_chain": {
+				tables: testGluetunTables(),
+				chains: testBaseChainsAll(),
+			},
+			"existing_chain": {
+				tables:      testGluetunTables(),
+				chains:      append(testBaseChainsAll(), testPublicOnlyChain()),
+				wantDeleted: true,
+			},
+		}
+
+		for name, testCase := range testCases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+				deleted := false
+				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
+				if len(testCase.tables) > 0 {
+					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
+					for _, chain := range testCase.chains {
+						if chain.Name != publicOnlyChainName {
+							continue
+						}
+						deleted = true
+						mockConn.EXPECT().DelChain(chain)
+						mockConn.EXPECT().Flush().Return(nil)
+					}
+				}
+
+				err := f.RejectOutputPublicTraffic(t.Context(), nil, true)
+
+				assert.NoError(t, err)
+				assert.Equal(t, testCase.wantDeleted, deleted)
+			})
+		}
+	})
+}
+
+// assertPublicOnlyRejectRules asserts that each added rule rejects, with an
+// ICMPX port unreachable, only the established and related connections to
+// public destinations, the first rule guarding IPv4 and the second IPv6.
+func assertPublicOnlyRejectRules(t *testing.T, addedRules []*nftables.Rule) {
+	t.Helper()
+
+	require.Len(t, addedRules, 2)
+	const establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
+	for _, rule := range addedRules {
+		rejectExpr, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Reject)
+		require.True(t, ok, "last expression should be a reject")
+		assert.Equal(t, uint32(unix.NFT_REJECT_ICMPX_UNREACH), rejectExpr.Type)
+		assert.Equal(t, uint8(unix.NFT_REJECT_ICMPX_PORT_UNREACH), rejectExpr.Code)
+		assert.Equal(t, establishedRelatedState, conntrackStateMask(t, rule),
+			"only the connections which existed before the chain are rejected")
+		guardedIPv4 := firstGuardedNFproto(t, rule.Exprs) == protocolNumberIPv4
+		assert.Subset(t, comparedSubnets(rule), publicOnlyExcludedSubnets(guardedIPv4),
+			"only the public destinations are rejected")
 	}
+	assert.Equal(t, uint8(protocolNumberIPv4), firstGuardedNFproto(t, addedRules[0].Exprs))
+	assert.Equal(t, uint8(protocolNumberIPv6), firstGuardedNFproto(t, addedRules[1].Exprs))
 }
 
 func Test_Firewall_DropOutputPublicTraffic(t *testing.T) {
@@ -329,7 +338,7 @@ func Test_Firewall_DropOutputPublicTraffic(t *testing.T) {
 
 	ctrl := gomock.NewController(t)
 	mockConn := NewMockConn(ctrl)
-	f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+	f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 	mockConn.EXPECT().ListTables().Return(testGluetunTables(), nil)
 	mockConn.EXPECT().ListChains().Return(testBaseChainsAll(), nil)

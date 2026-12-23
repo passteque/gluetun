@@ -17,7 +17,7 @@ func (f *Firewall) AcceptInputThroughInterface(_ context.Context, intf string) e
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -41,7 +41,7 @@ func (f *Firewall) AcceptInputToPort(_ context.Context, intf string, port uint16
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -59,8 +59,9 @@ func (f *Firewall) AcceptInputToPort(_ context.Context, intf string, port uint16
 		exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
 
 		rule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: exprs}
-		if err := stampRule(rule); err != nil {
-			return err
+		err = stampRule(rule)
+		if err != nil {
+			return fmt.Errorf("stamping rule: %w", err)
 		}
 
 		if !remove {
@@ -69,22 +70,25 @@ func (f *Firewall) AcceptInputToPort(_ context.Context, intf string, port uint16
 			continue
 		}
 
-		if err := f.deleteRule(conn, rule); err != nil {
+		err = f.deleteRule(conn, rule)
+		if err != nil {
 			return fmt.Errorf("deleting rule: %w", err)
 		}
 		deletedRules = append(deletedRules, rule)
 	}
 
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing: %w", err)
 	}
 
 	if !remove {
 		f.rules = append(f.rules, addedRules...)
-	} else {
-		for _, rule := range deletedRules {
-			f.untrackRule(rule)
-		}
+		return nil
+	}
+
+	for _, rule := range deletedRules {
+		f.untrackRule(rule)
 	}
 
 	return nil
@@ -97,7 +101,7 @@ func (f *Firewall) AcceptInputToSubnet(_ context.Context, intf string, subnet ne
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -123,7 +127,7 @@ func (f *Firewall) AcceptIpv6MulticastInput(_ context.Context, intf string) erro
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}

@@ -22,7 +22,7 @@ func (f *Firewall) SaveAndRestore(_ context.Context) (restore func(context.Conte
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return nil, fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -31,7 +31,8 @@ func (f *Firewall) SaveAndRestore(_ context.Context) (restore func(context.Conte
 	// for example after a crash, in which case it is stale by definition. The
 	// tracked rules are dropped as well, since they are gone with the table.
 	f.rules = nil
-	if err := f.removeOwnedTable(conn); err != nil {
+	err = f.removeOwnedTable(conn)
+	if err != nil {
 		return nil, fmt.Errorf("removing stale %s table: %w", gluetunTableName, err)
 	}
 
@@ -40,13 +41,14 @@ func (f *Firewall) SaveAndRestore(_ context.Context) (restore func(context.Conte
 		f.mutex.Lock()
 		defer f.mutex.Unlock()
 
-		conn, err := f.dialFunc()
+		conn, err := f.dial()
 		if err != nil {
 			f.logger.Warnf("creating nftables connection to remove the %s table: %s",
 				gluetunTableName, err)
 			return
 		}
-		if err := f.removeOwnedTable(conn); err != nil {
+		err = f.removeOwnedTable(conn)
+		if err != nil {
 			f.logger.Warnf("removing the %s table: %s", gluetunTableName, err)
 		}
 		f.rules = nil

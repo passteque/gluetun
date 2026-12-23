@@ -93,8 +93,9 @@ func stampRule(rule *nftables.Rule) error {
 // The rule stays tracked; the caller must flush the connection and, on
 // success, call [Firewall.untrackRule].
 func (f *Firewall) deleteRule(conn conn, rule *nftables.Rule) error {
-	if err := stampRule(rule); err != nil {
-		return err
+	err := stampRule(rule)
+	if err != nil {
+		return fmt.Errorf("stamping rule: %w", err)
 	}
 
 	if f.trackedRuleIndex(rule) == -1 {
@@ -110,7 +111,8 @@ func (f *Firewall) deleteRule(conn conn, rule *nftables.Rule) error {
 		if !bytes.Equal(existing.UserData, rule.UserData) {
 			continue
 		}
-		if err := conn.DelRule(existing); err != nil {
+		err = conn.DelRule(existing)
+		if err != nil {
 			return err
 		}
 		return nil
@@ -146,7 +148,8 @@ func (f *Firewall) removeTrackedRule(index int) {
 
 // untrackRule removes the given rule from the tracked rules, if it is tracked.
 func (f *Firewall) untrackRule(rule *nftables.Rule) {
-	if index := f.trackedRuleIndex(rule); index != -1 {
+	index := f.trackedRuleIndex(rule)
+	if index != -1 {
 		f.removeTrackedRule(index)
 	}
 }

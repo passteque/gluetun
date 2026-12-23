@@ -43,29 +43,18 @@ func NewConfig(ctx context.Context, implementation string,
 	defaultRoutes []routing.DefaultRoute, localNetworks []routing.LocalNetwork,
 	lockFilePath string,
 ) (config *Config, err error) {
+	var impl firewallImpl
 	// Accepted values of implementation, matching the FIREWALL_IMPLEMENTATION
 	// setting validated by the settings package.
-	const (
-		implementationAuto     = "auto"
-		implementationIptables = "iptables"
-		implementationNftables = "nftables"
-	)
-
-	var (
-		impl            firewallImpl
-		customRulesPath string
-	)
 	// TODO after the v3.42 release, auto uses nftables when [nftables.IsSupported] is true.
 	switch implementation {
-	case implementationAuto, implementationIptables:
+	case "auto", "iptables":
 		impl, err = iptables.New(ctx, runner, iptablesLogger, lockFilePath)
 		if err != nil {
 			return nil, fmt.Errorf("creating iptables firewall: %w", err)
 		}
-		customRulesPath = "/iptables/post-rules.txt"
-	case implementationNftables:
-		impl = nftables.New(runner, logger)
-		customRulesPath = "/gluetun/firewall/nftables/post-rules.txt"
+	case "nftables":
+		impl = nftables.New(logger)
 	default:
 		return nil, fmt.Errorf("unknown firewall implementation: %s", implementation)
 	}
@@ -79,6 +68,6 @@ func NewConfig(ctx context.Context, implementation string,
 		defaultRoutes:   defaultRoutes,
 		localNetworks:   localNetworks,
 		impl:            impl,
-		customRulesPath: customRulesPath,
+		customRulesPath: "/iptables/post-rules.txt",
 	}, nil
 }

@@ -16,7 +16,7 @@ func (f *Firewall) AcceptEstablishedRelatedTraffic(_ context.Context) error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -38,13 +38,15 @@ func (f *Firewall) AcceptEstablishedRelatedTraffic(_ context.Context) error {
 		// Even a rule never removed individually is stamped, so every rule of
 		// the gluetun table identifies itself, and the hash differs between the
 		// input and output chains because the chain is part of it.
-		if err := stampRule(rule); err != nil {
-			return err
+		err = stampRule(rule)
+		if err != nil {
+			return fmt.Errorf("stamping rule: %w", err)
 		}
 		conn.AddRule(rule)
 	}
 
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing: %w", err)
 	}
 

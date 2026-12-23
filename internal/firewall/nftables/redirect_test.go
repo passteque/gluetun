@@ -113,7 +113,7 @@ func Test_buildRedirectInputRule(t *testing.T) {
 	}
 }
 
-func Test_RedirectPort(t *testing.T) {
+func Test_Firewall_RedirectPort(t *testing.T) {
 	t.Parallel()
 
 	intf := "tun0"
@@ -153,7 +153,7 @@ func Test_RedirectPort(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dialFunc: func() (conn, error) { return mockConn, nil }}
+			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 			if !testCase.remove {
 				// Add path: create the table/4 chains, add 4 rules.

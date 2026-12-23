@@ -20,14 +20,8 @@ import (
 	"github.com/qdm12/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
-
-// e2eNetlinker is a netlinker which flushes conntrack successfully, so the
-// firewall does not fall back on the public output traffic rules, which the
-// nftables implementation does not support.
-type e2eNetlinker struct{}
-
-func (e2eNetlinker) FlushConntrack() error { return nil }
 
 // TestIntegration_nftables runs the whole firewall enable and disable sequence
 // against the kernel, with the nftables implementation. It verifies the rules
@@ -48,6 +42,13 @@ func TestIntegration_nftables(t *testing.T) { //nolint:tparallel
 
 	ctx := t.Context()
 	conn := newE2EConnection(t)
+
+	// A netlinker which flushes conntrack successfully, so the firewall does
+	// not fall back on the public output traffic rules, which the nftables
+	// implementation does not support. The firewall is enabled twice.
+	ctrl := gomock.NewController(t)
+	netlinker := NewMockNetlinker(ctrl)
+	netlinker.EXPECT().FlushConntrack().Return(nil).Times(2)
 
 	// Pre-existing state not owned by the firewall, which must survive.
 	const userTableName = "gluetun_e2e_user"
@@ -104,7 +105,7 @@ func TestIntegration_nftables(t *testing.T) { //nolint:tparallel
 		IP:            netip.MustParseAddr(lanIP),
 	}}
 
-	config, err := NewConfig(ctx, "nftables", logger, logger, command.New(), e2eNetlinker{},
+	config, err := NewConfig(ctx, "nftables", logger, logger, command.New(), netlinker,
 		defaultRoutes, localNetworks, "")
 	require.NoError(t, err)
 
@@ -302,7 +303,7 @@ func requireTable(t *testing.T, conn *nftableslib.Conn, name string) *nftablesli
 			return table
 		}
 	}
-	require.FailNowf(t, "table not found", "table %s not found", name)
+	t.Fatalf("table %s not found", name)
 	return nil
 }
 

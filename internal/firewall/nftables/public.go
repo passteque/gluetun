@@ -123,21 +123,21 @@ func (f *Firewall) setPublicOnlyChain(action publicOnlyAction, localPrefixes []n
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
 	table, found, err := getGluetunTable(conn)
 	if err != nil {
-		return err
-	}
-	if !found {
+		return fmt.Errorf("getting gluetun table: %w", err)
+	} else if !found {
 		return fmt.Errorf("%w: %s", errGluetunTableNotFound, gluetunTableName)
 	}
 
-	if _, err := deletePublicOnlyChain(conn, table); err != nil {
-		return err
+	_, err = deletePublicOnlyChain(conn, table)
+	if err != nil {
+		return fmt.Errorf("deleting public only chain: %w", err)
 	}
 
 	acceptPolicy := nftables.ChainPolicyAccept
@@ -152,13 +152,15 @@ func (f *Firewall) setPublicOnlyChain(action publicOnlyAction, localPrefixes []n
 
 	for _, ruleExprs := range makePublicOnlyRuleExprs(action, localPrefixes) {
 		rule := &nftables.Rule{Table: table, Chain: chain, Exprs: ruleExprs}
-		if err := stampRule(rule); err != nil {
-			return err
+		err = stampRule(rule)
+		if err != nil {
+			return fmt.Errorf("stamping rule: %w", err)
 		}
 		conn.AddRule(rule)
 	}
 
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing: %w", err)
 	}
 
@@ -171,14 +173,14 @@ func (f *Firewall) removePublicOnlyChain() error {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
 	table, found, err := getGluetunTable(conn)
 	if err != nil {
-		return err
+		return fmt.Errorf("getting gluetun table: %w", err)
 	}
 	if !found {
 		return nil
@@ -186,13 +188,14 @@ func (f *Firewall) removePublicOnlyChain() error {
 
 	deleted, err := deletePublicOnlyChain(conn, table)
 	if err != nil {
-		return err
+		return fmt.Errorf("deleting public only chain: %w", err)
 	}
 	if !deleted {
 		return nil
 	}
 
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return fmt.Errorf("flushing: %w", err)
 	}
 

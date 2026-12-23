@@ -31,7 +31,7 @@ func (f *Firewall) TempDropOutputTCPRST(_ context.Context,
 		return nil, fmt.Errorf("exclude mark out of range: %d", excludeMark)
 	}
 
-	conn, err := f.dialFunc()
+	conn, err := f.dial()
 	if err != nil {
 		return nil, fmt.Errorf("creating nftables connection: %w", err)
 	}
@@ -69,12 +69,14 @@ func (f *Firewall) TempDropOutputTCPRST(_ context.Context,
 	)
 
 	rule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: exprs}
-	if err := stampRule(rule); err != nil {
-		return nil, err
+	err = stampRule(rule)
+	if err != nil {
+		return nil, fmt.Errorf("stamping rule: %w", err)
 	}
 
 	conn.AddRule(rule)
-	if err := conn.Flush(); err != nil {
+	err = conn.Flush()
+	if err != nil {
 		return nil, fmt.Errorf("flushing: %w", err)
 	}
 	f.rules = append(f.rules, rule)
@@ -83,16 +85,18 @@ func (f *Firewall) TempDropOutputTCPRST(_ context.Context,
 		f.mutex.Lock()
 		defer f.mutex.Unlock()
 
-		revertConn, err := f.dialFunc()
+		revertConn, err := f.dial()
 		if err != nil {
 			return fmt.Errorf("creating nftables connection for revert: %w", err)
 		}
 
-		if err := f.deleteRule(revertConn, rule); err != nil {
+		err = f.deleteRule(revertConn, rule)
+		if err != nil {
 			return fmt.Errorf("deleting rule: %w", err)
 		}
 
-		if err := revertConn.Flush(); err != nil {
+		err = revertConn.Flush()
+		if err != nil {
 			return fmt.Errorf("flushing: %w", err)
 		}
 		f.untrackRule(rule)
