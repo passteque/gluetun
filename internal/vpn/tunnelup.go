@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/qdm12/gluetun/internal/constants"
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/netlink"
@@ -198,6 +199,18 @@ func (l *Loop) restartVPN(ctx context.Context, healthErr error) {
 	_, err = l.ApplyStatus(ctx, constants.Running)
 	if err != nil {
 		l.logger.Warnf("restarting vpn: %s", err)
+	}
+}
+
+// isPMTUDEnabled returns false if the user specifies a custom MTU.
+func isPMTUDEnabled(settings settings.VPN) bool {
+	switch settings.Type {
+	case vpn.AmneziaWg:
+		return *settings.AmneziaWg.Wireguard.MTU == 0
+	case vpn.Wireguard:
+		return *settings.Wireguard.MTU == 0
+	default:
+		return true
 	}
 }
 
