@@ -16,16 +16,27 @@ func Test_Firewall_AcceptEstablishedRelatedTraffic(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		tables []*nftables.Table
-		chains []*nftables.Chain
+		configure func(mockConn *MockConn)
 	}{
 		"table_missing": {
-			tables: nil,
-			chains: nil,
+			configure: func(mockConn *MockConn) {
+				mockConn.EXPECT().ListTables().Return(nil, nil)
+				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
+					func(table *nftables.Table) *nftables.Table { return table },
+				)
+				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+					func(chain *nftables.Chain) *nftables.Chain { return chain },
+				).Times(3)
+			},
 		},
 		"table_present": {
-			tables: testGluetunTables(),
-			chains: testBaseChainsAll(),
+			configure: func(mockConn *MockConn) {
+				tables := []*nftables.Table{
+					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+				}
+				mockConn.EXPECT().ListTables().Return(tables, nil)
+				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+			},
 		},
 	}
 
@@ -36,19 +47,7 @@ func Test_Firewall_AcceptEstablishedRelatedTraffic(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
 			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
-
-			mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
-			if len(testCase.tables) > 0 {
-				mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-			}
-			if len(testCase.tables) == 0 {
-				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-					return table
-				})
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-					return chain
-				}).Times(3)
-			}
+			testCase.configure(mockConn)
 
 			var addedRules []*nftables.Rule
 			mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
@@ -80,15 +79,17 @@ func Test_Firewall_AcceptEstablishedRelatedTraffic(t *testing.T) {
 // establishedRelatedExprs returns the expressions matching the nft CLI
 // compilation of ct state established,related.
 func establishedRelatedExprs() []expr.Any {
-	const establishedRelatedMask = byte(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED)
 	return []expr.Any{
 		&expr.Ct{Key: expr.CtKeySTATE, Register: 1},
 		&expr.Bitwise{
 			SourceRegister: 1,
 			DestRegister:   1,
 			Len:            4,
-			Mask:           []byte{establishedRelatedMask, 0x00, 0x00, 0x00},
-			Xor:            []byte{0x00, 0x00, 0x00, 0x00},
+			Mask: []byte{
+				byte(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED),
+				0x00, 0x00, 0x00,
+			},
+			Xor: []byte{0x00, 0x00, 0x00, 0x00},
 		},
 		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0x00, 0x00, 0x00, 0x00}},
 		&expr.Verdict{Kind: expr.VerdictAccept},

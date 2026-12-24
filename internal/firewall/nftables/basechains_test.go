@@ -21,19 +21,19 @@ func Test_parseChainPolicy(t *testing.T) {
 	}{
 		"accept": {
 			policy:   "accept",
-			expected: testPolicyAccept(),
+			expected: new(nftables.ChainPolicyAccept),
 		},
 		"accept_upper": {
 			policy:   "ACCEPT",
-			expected: testPolicyAccept(),
+			expected: new(nftables.ChainPolicyAccept),
 		},
 		"drop": {
 			policy:   "drop",
-			expected: testPolicyDrop(),
+			expected: new(nftables.ChainPolicyDrop),
 		},
 		"drop_mixed_case": {
 			policy:   "DrOp",
-			expected: testPolicyDrop(),
+			expected: new(nftables.ChainPolicyDrop),
 		},
 		"unknown": {
 			policy:        "foo",
@@ -65,33 +65,62 @@ func Test_Firewall_SetBaseChainsPolicy(t *testing.T) {
 
 	testCases := map[string]struct {
 		policy        string
-		tables        []*nftables.Table
-		chains        []*nftables.Chain
-		addTable      bool
-		addChain      int
+		configure     func(mockConn *MockConn)
 		expectedError string
 	}{
 		"accept_new": {
-			policy:   "accept",
-			addTable: true,
-			addChain: 3,
+			policy: "accept",
+			configure: func(mockConn *MockConn) {
+				mockConn.EXPECT().ListTables().Return(nil, nil)
+				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
+					func(table *nftables.Table) *nftables.Table { return table },
+				)
+				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+					func(chain *nftables.Chain) *nftables.Chain { return chain },
+				).Times(3)
+				mockConn.EXPECT().Flush().Return(nil)
+			},
 		},
 		"drop_new": {
-			policy:   "drop",
-			addTable: true,
-			addChain: 3,
+			policy: "drop",
+			configure: func(mockConn *MockConn) {
+				mockConn.EXPECT().ListTables().Return(nil, nil)
+				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
+					func(table *nftables.Table) *nftables.Table { return table },
+				)
+				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+					func(chain *nftables.Chain) *nftables.Chain { return chain },
+				).Times(3)
+				mockConn.EXPECT().Flush().Return(nil)
+			},
 		},
 		"accept_existing": {
-			policy:   "accept",
-			tables:   testGluetunTables(),
-			chains:   testBaseChainsAll(),
-			addChain: 3,
+			policy: "accept",
+			configure: func(mockConn *MockConn) {
+				tables := []*nftables.Table{
+					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+				}
+				mockConn.EXPECT().ListTables().Return(tables, nil)
+				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+					func(chain *nftables.Chain) *nftables.Chain { return chain },
+				).Times(3)
+				mockConn.EXPECT().Flush().Return(nil)
+			},
 		},
 		"drop_existing": {
-			policy:   "drop",
-			tables:   testGluetunTables(),
-			chains:   testBaseChainsAll(),
-			addChain: 3,
+			policy: "drop",
+			configure: func(mockConn *MockConn) {
+				tables := []*nftables.Table{
+					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+				}
+				mockConn.EXPECT().ListTables().Return(tables, nil)
+				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+					func(chain *nftables.Chain) *nftables.Chain { return chain },
+				).Times(3)
+				mockConn.EXPECT().Flush().Return(nil)
+			},
 		},
 		"unknown_policy": {
 			policy:        "foo",
@@ -106,21 +135,8 @@ func Test_Firewall_SetBaseChainsPolicy(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
 			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
-
-			if testCase.expectedError == "" {
-				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
-				if len(testCase.tables) > 0 {
-					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-				}
-				if testCase.addTable {
-					mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-						return table
-					})
-				}
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-					return chain
-				}).Times(testCase.addChain)
-				mockConn.EXPECT().Flush().Return(nil)
+			if testCase.configure != nil {
+				testCase.configure(mockConn)
 			}
 
 			err := f.SetBaseChainsPolicy(t.Context(), testCase.policy)
@@ -132,9 +148,4 @@ func Test_Firewall_SetBaseChainsPolicy(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
-}
-
-func testPolicyAccept() *nftables.ChainPolicy {
-	chainPolicy := nftables.ChainPolicyAccept
-	return &chainPolicy
 }

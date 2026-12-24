@@ -15,28 +15,65 @@ func Test_Firewall_RunUserPostRules(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		fileContent   *string
-		expectedError string
+		setupRulesFile func(t *testing.T) (rulesFilepath string)
+		expectedError  string
 	}{
-		"file_does_not_exist": {},
+		"file_does_not_exist": {
+			setupRulesFile: func(t *testing.T) string {
+				t.Helper()
+				return filepath.Join(t.TempDir(), "user.rules")
+			},
+		},
 		"empty_file": {
-			fileContent:   new(""),
+			setupRulesFile: func(t *testing.T) string {
+				t.Helper()
+				rulesFilepath := filepath.Join(t.TempDir(), "user.rules")
+				err := os.WriteFile(rulesFilepath, []byte(""), 0o600)
+				require.NoError(t, err)
+				return rulesFilepath
+			},
 			expectedError: "the nftables firewall backend does not run commands from it",
 		},
 		"blank_lines_only": {
-			fileContent:   new("\n  \n\t\n"),
+			setupRulesFile: func(t *testing.T) string {
+				t.Helper()
+				rulesFilepath := filepath.Join(t.TempDir(), "user.rules")
+				err := os.WriteFile(rulesFilepath, []byte("\n  \n\t\n"), 0o600)
+				require.NoError(t, err)
+				return rulesFilepath
+			},
 			expectedError: "the nftables firewall backend does not run commands from it",
 		},
 		"comments_only": {
-			fileContent:   new("# comment\n\n# another\n"),
+			setupRulesFile: func(t *testing.T) string {
+				t.Helper()
+				rulesFilepath := filepath.Join(t.TempDir(), "user.rules")
+				err := os.WriteFile(rulesFilepath, []byte("# comment\n\n# another\n"), 0o600)
+				require.NoError(t, err)
+				return rulesFilepath
+			},
 			expectedError: "the nftables firewall backend does not run commands from it",
 		},
 		"iptables_command": {
-			fileContent:   new("iptables -A INPUT -p tcp --dport 22 -j ACCEPT\n"),
+			setupRulesFile: func(t *testing.T) string {
+				t.Helper()
+				rulesFilepath := filepath.Join(t.TempDir(), "user.rules")
+				err := os.WriteFile(rulesFilepath,
+					[]byte("iptables -A INPUT -p tcp --dport 22 -j ACCEPT\n"), 0o600)
+				require.NoError(t, err)
+				return rulesFilepath
+			},
 			expectedError: "the nftables firewall backend does not run commands from it",
 		},
 		"nft_command": {
-			fileContent:   new("nft add rule inet filter input accept\n"),
+			setupRulesFile: func(t *testing.T) string {
+				t.Helper()
+				rulesFilepath := filepath.Join(t.TempDir(), "user.rules")
+				err := os.WriteFile(rulesFilepath,
+					[]byte("nft add rule inet filter input accept\n"), 0o600)
+				require.NoError(t, err)
+				return rulesFilepath
+			},
 			expectedError: "the nftables firewall backend does not run commands from it",
 		},
 	}
@@ -46,12 +83,7 @@ func Test_Firewall_RunUserPostRules(t *testing.T) {
 			t.Parallel()
 
 			f := new(Firewall)
-
-			rulesFilepath := filepath.Join(t.TempDir(), "user.rules")
-			if testCase.fileContent != nil {
-				err := os.WriteFile(rulesFilepath, []byte(*testCase.fileContent), 0o600)
-				require.NoError(t, err)
-			}
+			rulesFilepath := testCase.setupRulesFile(t)
 
 			err := f.RunUserPostRules(t.Context(), rulesFilepath)
 

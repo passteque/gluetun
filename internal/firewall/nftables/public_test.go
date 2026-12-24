@@ -41,96 +41,125 @@ func publicOnlyExcludedSubnets(isIPv4 bool) []netip.Prefix {
 func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 	t.Parallel()
 
-	testCases := map[string]struct {
-		tables        []*nftables.Table
-		chains        []*nftables.Chain
-		flushErr      error
-		localPrefixes []netip.Prefix
-		wantErr       error
-	}{
-		"table_not_found": {
-			tables:  nil,
-			wantErr: errGluetunTableNotFound,
-		},
-		"chain_created": {
-			tables: testGluetunTables(),
-			chains: testBaseChainsAll(),
-		},
-		"local_prefixes_are_added_to_the_private_subnets": {
-			tables:        testGluetunTables(),
-			chains:        testBaseChainsAll(),
-			localPrefixes: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")},
-		},
-		"existing_chain_is_replaced": {
-			tables: testGluetunTables(),
-			chains: append(testBaseChainsAll(), testPublicOnlyChain()),
-		},
-		"flush_fails": {
-			tables:   testGluetunTables(),
-			chains:   testBaseChainsAll(),
-			flushErr: errors.New("boom"),
-		},
-	}
+	t.Run("add", func(t *testing.T) {
+		t.Parallel()
 
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+		testCases := map[string]struct {
+			tables        []*nftables.Table
+			chains        []*nftables.Chain
+			flushErr      error
+			localPrefixes []netip.Prefix
+			wantErr       error
+		}{
+			"table_not_found": {
+				tables:  nil,
+				wantErr: errGluetunTableNotFound,
+			},
+			"chain_created": {
+				tables: []*nftables.Table{testTable()},
+				chains: testBaseChains(),
+			},
+			"local_prefixes_are_added_to_the_private_subnets": {
+				tables:        []*nftables.Table{testTable()},
+				chains:        testBaseChains(),
+				localPrefixes: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")},
+			},
+			"flush_fails": {
+				tables:   []*nftables.Table{testTable()},
+				chains:   testBaseChains(),
+				flushErr: errors.New("boom"),
+			},
+		}
 
-			ctrl := gomock.NewController(t)
-			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+		for name, testCase := range testCases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 
-			mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			var deletedChain *nftables.Chain
-			var addedChain *nftables.Chain
-			var addedRules []*nftables.Rule
-			if len(testCase.tables) > 0 {
-				mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-				for _, chain := range testCase.chains {
-					if chain.Name == publicOnlyChainName {
-						mockConn.EXPECT().DelChain(chain).Do(func(toDelete *nftables.Chain) {
-							deletedChain = toDelete
+				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
+
+				var addedChain *nftables.Chain
+				var addedRules []*nftables.Rule
+				if len(testCase.tables) > 0 {
+					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
+					mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+						func(chain *nftables.Chain) *nftables.Chain {
+							addedChain = chain
+							return chain
 						})
-					}
+					// Two rules per address family, the first one marks the new
+					// connections and the second one drops the unmarked ones.
+					mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
+						func(rule *nftables.Rule) *nftables.Rule {
+							addedRules = append(addedRules, rule)
+							return rule
+						}).Times(4)
 				}
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain {
-						addedChain = chain
-						return chain
-					})
-				// Two rules per address family, the first one marks the new
-				// connections and the second one drops the unmarked ones.
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
-					func(rule *nftables.Rule) *nftables.Rule {
-						addedRules = append(addedRules, rule)
-						return rule
-					}).Times(4)
-			}
-			mockConn.EXPECT().Flush().Return(testCase.flushErr).Times(min(len(testCase.tables), 1))
+				mockConn.EXPECT().Flush().Return(testCase.flushErr).Times(min(len(testCase.tables), 1))
 
-			err := f.AcceptOutputPublicOnlyNewTraffic(t.Context(), testCase.localPrefixes)
+				err := f.AcceptOutputPublicOnlyNewTraffic(t.Context(), testCase.localPrefixes)
 
-			if testCase.wantErr != nil {
-				assert.ErrorIs(t, err, testCase.wantErr)
-				return
-			}
-			if testCase.flushErr != nil {
-				assert.ErrorContains(t, err, "flushing")
-				return
-			}
-			require.NoError(t, err)
-			if len(testCase.tables) == 0 {
-				return
-			}
+				if testCase.wantErr != nil {
+					assert.ErrorIs(t, err, testCase.wantErr)
+					return
+				}
+				if testCase.flushErr != nil {
+					assert.ErrorContains(t, err, "flushing")
+					return
+				}
+				require.NoError(t, err)
+				if len(testCase.tables) == 0 {
+					return
+				}
 
-			assertPublicOnlyChain(t, addedChain, addedRules, testCase.localPrefixes)
-			if deletedChain != nil {
-				assert.Equal(t, addedChain.Table, deletedChain.Table,
-					"the replaced chain should belong to the backend-owned table")
-			}
+				assertPublicOnlyChain(t, addedChain, addedRules, testCase.localPrefixes)
+			})
+		}
+	})
+
+	t.Run("remove_existing_chain", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		mockConn := NewMockConn(ctrl)
+		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+		// The chain already exists, so it is deleted and recreated with the
+		// rules which kill the connections established before it.
+		existingChain := testPublicOnlyChain()
+		chains := append(testBaseChains(), existingChain)
+		mockConn.EXPECT().ListTables().Return([]*nftables.Table{testTable()}, nil)
+		mockConn.EXPECT().ListChains().Return(chains, nil)
+		var deletedChain *nftables.Chain
+		mockConn.EXPECT().DelChain(existingChain).Do(func(toDelete *nftables.Chain) {
+			deletedChain = toDelete
 		})
-	}
+		var addedChain *nftables.Chain
+		mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
+			func(chain *nftables.Chain) *nftables.Chain {
+				addedChain = chain
+				return chain
+			})
+		var addedRules []*nftables.Rule
+		mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
+			func(rule *nftables.Rule) *nftables.Rule {
+				addedRules = append(addedRules, rule)
+				return rule
+			}).Times(4)
+		mockConn.EXPECT().Flush().Return(nil)
+
+		err := f.AcceptOutputPublicOnlyNewTraffic(t.Context(), nil)
+
+		require.NoError(t, err)
+		require.NotNil(t, deletedChain)
+		assert.Equal(t, existingChain.Name, deletedChain.Name)
+		assert.Equal(t, addedChain.Table, deletedChain.Table,
+			"the replaced chain should belong to the backend-owned table")
+		assertPublicOnlyChain(t, addedChain, addedRules, nil)
+	})
 }
 
 // assertPublicOnlyChain verifies the chain created to filter the new traffic to
@@ -216,8 +245,8 @@ func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 				wantErr: "backend-owned nftables table not found",
 			},
 			"chain_created": {
-				tables: testGluetunTables(),
-				chains: testBaseChainsAll(),
+				tables: []*nftables.Table{testTable()},
+				chains: testBaseChains(),
 			},
 		}
 
@@ -269,12 +298,12 @@ func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 				tables: nil,
 			},
 			"missing_chain": {
-				tables: testGluetunTables(),
-				chains: testBaseChainsAll(),
+				tables: []*nftables.Table{testTable()},
+				chains: testBaseChains(),
 			},
 			"existing_chain": {
-				tables:      testGluetunTables(),
-				chains:      append(testBaseChainsAll(), testPublicOnlyChain()),
+				tables:      []*nftables.Table{testTable()},
+				chains:      append(testBaseChains(), testPublicOnlyChain()),
 				wantDeleted: true,
 			},
 		}
@@ -340,8 +369,8 @@ func Test_Firewall_DropOutputPublicTraffic(t *testing.T) {
 	mockConn := NewMockConn(ctrl)
 	f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-	mockConn.EXPECT().ListTables().Return(testGluetunTables(), nil)
-	mockConn.EXPECT().ListChains().Return(testBaseChainsAll(), nil)
+	mockConn.EXPECT().ListTables().Return([]*nftables.Table{testTable()}, nil)
+	mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
 	mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
 		func(chain *nftables.Chain) *nftables.Chain { return chain })
 	var addedRules []*nftables.Rule

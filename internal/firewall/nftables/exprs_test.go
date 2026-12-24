@@ -33,12 +33,13 @@ func Test_parseProtocol(t *testing.T) {
 
 			number, err := parseProtocol(testCase.protocol)
 
+			assert.Equal(t, testCase.expected, number)
+
 			if testCase.expectedError != "" {
 				assert.ErrorContains(t, err, testCase.expectedError)
 				return
 			}
 			assert.NoError(t, err)
-			assert.Equal(t, testCase.expected, number)
 		})
 	}
 }
@@ -70,7 +71,9 @@ func Test_nfprotoGuardExprs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, testCase.expected, nfprotoGuardExprs(testCase.isIPv4))
+			guardExprs := nfprotoGuardExprs(testCase.isIPv4)
+
+			assert.Equal(t, testCase.expected, guardExprs)
 		})
 	}
 }
@@ -78,15 +81,17 @@ func Test_nfprotoGuardExprs(t *testing.T) {
 func Test_protocolExprs(t *testing.T) {
 	t.Parallel()
 
+	tcpExprs := protocolExprs(protocolTCP)
 	assert.Equal(t, []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{protocolTCP}},
-	}, protocolExprs(protocolTCP))
+	}, tcpExprs)
 
+	udpExprs := protocolExprs(protocolUDP)
 	assert.Equal(t, []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{protocolUDP}},
-	}, protocolExprs(protocolUDP))
+	}, udpExprs)
 }
 
 func Test_sourceIPExprs(t *testing.T) {
@@ -116,7 +121,9 @@ func Test_sourceIPExprs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, testCase.expected, sourceIPExprs(testCase.addr))
+			ipExprs := sourceIPExprs(testCase.addr)
+
+			assert.Equal(t, testCase.expected, ipExprs)
 		})
 	}
 }
@@ -148,7 +155,9 @@ func Test_destinationIPExprs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, testCase.expected, destinationIPExprs(testCase.addr))
+			ipExprs := destinationIPExprs(testCase.addr)
+
+			assert.Equal(t, testCase.expected, ipExprs)
 		})
 	}
 }
@@ -235,7 +244,9 @@ func Test_destinationSubnetExprs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, testCase.expected, destinationSubnetExprs(testCase.subnet))
+			subnetExprs := destinationSubnetExprs(testCase.subnet)
+
+			assert.Equal(t, testCase.expected, subnetExprs)
 		})
 	}
 }
@@ -243,15 +254,17 @@ func Test_destinationSubnetExprs(t *testing.T) {
 func Test_sourceAndDestinationPortExprs(t *testing.T) {
 	t.Parallel()
 
+	sourceExprs := sourcePortExprs(1977)
 	assert.Equal(t, []expr.Any{
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 2},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{0x07, 0xb9}}, // 1977
-	}, sourcePortExprs(1977))
+	}, sourceExprs)
 
+	destinationExprs := destinationPortExprs(1977)
 	assert.Equal(t, []expr.Any{
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{0x07, 0xb9}}, // 1977
-	}, destinationPortExprs(1977))
+	}, destinationExprs)
 }
 
 func Test_interfaceExprs(t *testing.T) {
@@ -281,8 +294,11 @@ func Test_interfaceExprs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, testCase.expectedInput, inputInterfaceExprs(testCase.intf))
-			assert.Equal(t, testCase.expectedOutput, outputInterfaceExprs(testCase.intf))
+			inputExprs := inputInterfaceExprs(testCase.intf)
+			outputExprs := outputInterfaceExprs(testCase.intf)
+
+			assert.Equal(t, testCase.expectedInput, inputExprs)
+			assert.Equal(t, testCase.expectedOutput, outputExprs)
 		})
 	}
 }
@@ -334,7 +350,9 @@ func Test_cidrMask(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, testCase.expected, cidrMask(testCase.bits, testCase.addrLen))
+			mask := cidrMask(testCase.bits, testCase.addrLen)
+
+			assert.Equal(t, testCase.expected, mask)
 		})
 	}
 }

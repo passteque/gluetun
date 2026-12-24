@@ -110,21 +110,34 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 		expectedExprs := expectedRSTExprs(src, dst, excludeMark)
 
 		testCases := map[string]struct {
-			delRuleError  error
-			flushError    error
+			configure     func(mockConn *MockConn)
 			revertTwice   bool
 			expectedError string
 		}{
-			"success": {},
+			"success": {
+				configure: func(mockConn *MockConn) {
+					mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+					mockConn.EXPECT().Flush().Return(nil)
+				},
+			},
 			"del_rule_error": {
-				delRuleError:  errors.New("del failed"),
+				configure: func(mockConn *MockConn) {
+					mockConn.EXPECT().DelRule(gomock.Any()).Return(errors.New("del failed"))
+				},
 				expectedError: "deleting rule: del failed",
 			},
 			"flush_error": {
-				flushError:    errors.New("flush failed"),
+				configure: func(mockConn *MockConn) {
+					mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+					mockConn.EXPECT().Flush().Return(errors.New("flush failed"))
+				},
 				expectedError: "flushing: flush failed",
 			},
 			"revert_twice_second_fails": {
+				configure: func(mockConn *MockConn) {
+					mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+					mockConn.EXPECT().Flush().Return(nil)
+				},
 				revertTwice:   true,
 				expectedError: "deleting rule: rule not found for removal",
 			},
@@ -149,10 +162,7 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
 					[]*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}, nil,
 				)
-				mockConn.EXPECT().DelRule(gomock.Any()).Return(testCase.delRuleError)
-				if testCase.delRuleError == nil {
-					mockConn.EXPECT().Flush().Return(testCase.flushError) // revert phase flush
-				}
+				testCase.configure(mockConn)
 
 				revert, err := f.TempDropOutputTCPRST(t.Context(), src, dst, excludeMark)
 				require.NoError(t, err)

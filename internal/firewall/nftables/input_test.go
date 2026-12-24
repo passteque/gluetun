@@ -81,70 +81,48 @@ func Test_Firewall_AcceptInputToPort(t *testing.T) {
 		return append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
 	}
 
-	testCases := map[string]struct {
-		intf    string
-		remove  bool
-		tracked []*nftables.Rule
-	}{
-		"add_no_interface":   {intf: ""},
-		"add_with_interface": {intf: "tun0"},
-		"remove": {
-			intf:   "tun0",
-			remove: true,
-			tracked: []*nftables.Rule{
-				trackedInputRule(t, withInterface(buildRuleExprs(protocolTCP), "tun0")),
-				trackedInputRule(t, withInterface(buildRuleExprs(protocolUDP), "tun0")),
-			},
-		},
+	// Pre-built tracked rules for the remove case (as they were added).
+	trackedRules := []*nftables.Rule{
+		trackedInputRule(t, withInterface(buildRuleExprs(protocolTCP), "tun0")),
+		trackedInputRule(t, withInterface(buildRuleExprs(protocolUDP), "tun0")),
 	}
 
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	t.Run("add", func(t *testing.T) {
+		t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }, rules: testCase.tracked}
+		testCases := map[string]struct {
+			intf string
+		}{
+			"no_interface":   {intf: ""},
+			"with_interface": {intf: "tun0"},
+		}
 
-			mockConn.EXPECT().ListTables().Return(nil, nil)
-			mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-				return table
-			})
-			mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-				return chain
-			}).Times(3)
+		for name, testCase := range testCases {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 
-			var addedRules []*nftables.Rule
-			if !testCase.remove {
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+				mockConn.EXPECT().ListTables().Return(nil, nil)
+				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
+					return table
+				})
+				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
+					return chain
+				}).Times(3)
+
+				var addedRules []*nftables.Rule
 				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
 					addedRules = append(addedRules, rule)
 					return rule
 				}).Times(2)
-			} else {
-				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).DoAndReturn(
-					func(table *nftables.Table, chain *nftables.Chain) ([]*nftables.Rule, error) {
-						// Return the kernel rules matching the tracked rules.
-						var kernelRules []*nftables.Rule
-						handle := uint64(1)
-						for _, tracked := range testCase.tracked {
-							kernelRules = append(kernelRules, &nftables.Rule{
-								Table: table, Chain: chain, Handle: handle, Exprs: tracked.Exprs,
-								UserData: tracked.UserData,
-							})
-							handle++
-						}
-						return kernelRules, nil
-					},
-				).Times(2)
-				mockConn.EXPECT().DelRule(gomock.Any()).Return(nil).Times(2)
-			}
-			mockConn.EXPECT().Flush().Return(nil)
+				mockConn.EXPECT().Flush().Return(nil)
 
-			err := f.AcceptInputToPort(t.Context(), testCase.intf, port, testCase.remove)
+				err := f.AcceptInputToPort(t.Context(), testCase.intf, port, false)
 
-			assert.NoError(t, err)
-
-			if !testCase.remove {
+				assert.NoError(t, err)
 				assert.Len(t, addedRules, 2)
 				expectedTCP := withInterface(buildRuleExprs(protocolTCP), testCase.intf)
 				expectedUDP := withInterface(buildRuleExprs(protocolUDP), testCase.intf)
@@ -154,11 +132,47 @@ func Test_Firewall_AcceptInputToPort(t *testing.T) {
 					assert.Equal(t, inputChainName, rule.Chain.Name)
 				}
 				assert.Len(t, f.rules, 2)
-			} else {
-				assert.Empty(t, f.rules)
-			}
+			})
+		}
+	})
+
+	t.Run("remove", func(t *testing.T) {
+		t.Parallel()
+
+		ctrl := gomock.NewController(t)
+		mockConn := NewMockConn(ctrl)
+		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }, rules: trackedRules}
+
+		mockConn.EXPECT().ListTables().Return(nil, nil)
+		mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
+			return table
 		})
-	}
+		mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
+			return chain
+		}).Times(3)
+		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(table *nftables.Table, chain *nftables.Chain) ([]*nftables.Rule, error) {
+				// Return the kernel rules matching the tracked rules.
+				var kernelRules []*nftables.Rule
+				handle := uint64(1)
+				for _, tracked := range trackedRules {
+					kernelRules = append(kernelRules, &nftables.Rule{
+						Table: table, Chain: chain, Handle: handle, Exprs: tracked.Exprs,
+						UserData: tracked.UserData,
+					})
+					handle++
+				}
+				return kernelRules, nil
+			},
+		).Times(2)
+		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil).Times(2)
+		mockConn.EXPECT().Flush().Return(nil)
+
+		err := f.AcceptInputToPort(t.Context(), "tun0", port, true)
+
+		assert.NoError(t, err)
+		assert.Empty(t, f.rules)
+	})
 }
 
 func Test_Firewall_AcceptInputToSubnet(t *testing.T) {

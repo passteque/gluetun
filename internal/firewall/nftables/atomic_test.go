@@ -20,24 +20,32 @@ func Test_Firewall_SaveAndRestore(t *testing.T) {
 		t.Parallel()
 
 		testCases := map[string]struct {
-			tables        []*nftables.Table
+			configure     func(mockConn *MockConn)
 			dialError     error
-			listError     error
-			flushError    error
 			expectedError string
-			expectDel     bool
 		}{
 			"no_stale_table": {
-				tables: nil,
+				configure: func(mockConn *MockConn) {
+					mockConn.EXPECT().ListTables().Return(nil, nil)
+				},
 			},
 			"stale_table_removed": {
-				tables:    testGluetunTables(),
-				expectDel: true,
+				configure: func(mockConn *MockConn) {
+					tables := []*nftables.Table{
+						{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+					}
+					mockConn.EXPECT().ListTables().Return(tables, nil)
+					mockConn.EXPECT().DelTable(tables[0])
+					mockConn.EXPECT().Flush().Return(nil)
+				},
 			},
 			"foreign_tables_left_alone": {
-				tables: []*nftables.Table{
-					{Family: nftables.TableFamilyINet, Name: "firewalld"},
-					{Family: nftables.TableFamilyINet, Name: "brute"},
+				configure: func(mockConn *MockConn) {
+					tables := []*nftables.Table{
+						{Family: nftables.TableFamilyINet, Name: "firewalld"},
+						{Family: nftables.TableFamilyINet, Name: "brute"},
+					}
+					mockConn.EXPECT().ListTables().Return(tables, nil)
 				},
 			},
 			"dial_error": {
@@ -45,14 +53,21 @@ func Test_Firewall_SaveAndRestore(t *testing.T) {
 				expectedError: "creating nftables connection: dial failed",
 			},
 			"list_tables_error": {
-				listError:     errors.New("list tables failed"),
+				configure: func(mockConn *MockConn) {
+					mockConn.EXPECT().ListTables().Return(nil, errors.New("list tables failed"))
+				},
 				expectedError: "removing stale gluetun table: listing tables: list tables failed",
 			},
 			"flush_error": {
-				tables:        testGluetunTables(),
-				flushError:    errors.New("flush failed"),
+				configure: func(mockConn *MockConn) {
+					tables := []*nftables.Table{
+						{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+					}
+					mockConn.EXPECT().ListTables().Return(tables, nil)
+					mockConn.EXPECT().DelTable(tables[0])
+					mockConn.EXPECT().Flush().Return(errors.New("flush failed"))
+				},
 				expectedError: "removing stale gluetun table: flush failed",
-				expectDel:     true,
 			},
 		}
 
@@ -71,12 +86,8 @@ func Test_Firewall_SaveAndRestore(t *testing.T) {
 					rules: []*nftables.Rule{trackedInputRule(t, testAcceptExprs())},
 				}
 
-				if testCase.dialError == nil {
-					mockConn.EXPECT().ListTables().Return(testCase.tables, testCase.listError)
-					if testCase.expectDel {
-						mockConn.EXPECT().DelTable(testCase.tables[0])
-						mockConn.EXPECT().Flush().Return(testCase.flushError)
-					}
+				if testCase.configure != nil {
+					testCase.configure(mockConn)
 				}
 
 				restore, err := f.SaveAndRestore(t.Context())
@@ -114,7 +125,9 @@ func Test_Firewall_SaveAndRestore(t *testing.T) {
 
 			// Disabling the firewall removes the whole table, and with it the
 			// tracked rules.
-			tables := testGluetunTables()
+			tables := []*nftables.Table{
+				{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+			}
 			mockConn.EXPECT().ListTables().Return(tables, nil)
 			mockConn.EXPECT().DelTable(tables[0])
 			mockConn.EXPECT().Flush().Return(nil)
@@ -163,7 +176,9 @@ func Test_Firewall_SaveAndRestore(t *testing.T) {
 			restore, err := f.SaveAndRestore(t.Context())
 			require.NoError(t, err)
 
-			tables := testGluetunTables()
+			tables := []*nftables.Table{
+				{Family: nftables.TableFamilyINet, Name: gluetunTableName},
+			}
 			mockConn.EXPECT().ListTables().Return(tables, nil)
 			mockConn.EXPECT().DelTable(tables[0])
 			mockConn.EXPECT().Flush().Return(errors.New("flush failed"))
