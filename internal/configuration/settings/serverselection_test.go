@@ -4,8 +4,12 @@ import (
 	"testing"
 
 	"github.com/qdm12/gluetun/internal/constants/providers"
+	"github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/models"
+	"github.com/qdm12/gosettings/reader"
+	"github.com/qdm12/gosettings/reader/sources/env"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -180,6 +184,63 @@ func Test_validateServerFilters(t *testing.T) {
 				return
 			}
 			assert.NoError(t, err)
+		})
+	}
+}
+
+func Test_ServerSelection_read(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		environ  []string
+		expected ServerSelection
+	}{
+		"no_filter": {
+			expected: ServerSelection{VPN: vpn.OpenVPN},
+		},
+		"filter_values_without_spaces_around": {
+			environ: []string{"SERVER_COUNTRIES=United States,Canada"},
+			expected: ServerSelection{
+				VPN:       vpn.OpenVPN,
+				Countries: []string{"united states", "canada"},
+			},
+		},
+		"filter_values_with_spaces_around": {
+			environ: []string{
+				"SERVER_COUNTRIES=United States, Canada",
+				"SERVER_REGIONS= Europe , The Americas",
+				"SERVER_CITIES=New York, Toronto",
+				"ISP=M247, Datapacket ",
+				"SERVER_HOSTNAMES=a.example.com, b.example.com",
+				"SERVER_NAMES=CH#1, CH#2",
+				"SERVER_CATEGORIES=P2P,  Standard VPN servers",
+			},
+			expected: ServerSelection{
+				VPN:        vpn.OpenVPN,
+				Countries:  []string{"united states", "canada"},
+				Regions:    []string{"europe", "the americas"},
+				Cities:     []string{"new york", "toronto"},
+				ISPs:       []string{"m247", "datapacket"},
+				Hostnames:  []string{"a.example.com", "b.example.com"},
+				Names:      []string{"ch#1", "ch#2"},
+				Categories: []string{"p2p", "standard vpn servers"},
+			},
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			settingsReader := reader.New(reader.Settings{
+				Sources: []reader.Source{env.New(env.Settings{Environ: testCase.environ})},
+			})
+
+			var settings ServerSelection
+			err := settings.read(settingsReader, providers.Nordvpn, vpn.OpenVPN)
+			require.NoError(t, err)
+
+			assert.Equal(t, testCase.expected, settings)
 		})
 	}
 }

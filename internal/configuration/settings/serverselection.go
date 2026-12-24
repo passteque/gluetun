@@ -476,15 +476,15 @@ func (ss *ServerSelection) read(r *reader.Reader,
 	if vpnProvider == providers.Cyberghost {
 		countriesRetroKeys = append(countriesRetroKeys, "REGION")
 	}
-	ss.Countries = r.CSV("SERVER_COUNTRIES", reader.RetroKeys(countriesRetroKeys...))
+	ss.Countries = readFilterValues(r, "SERVER_COUNTRIES", reader.RetroKeys(countriesRetroKeys...))
 
-	ss.Regions = r.CSV("SERVER_REGIONS", reader.RetroKeys("REGION"))
-	ss.Cities = r.CSV("SERVER_CITIES", reader.RetroKeys("CITY"))
-	ss.ISPs = r.CSV("ISP")
-	ss.Hostnames = r.CSV("SERVER_HOSTNAMES", reader.RetroKeys("SERVER_HOSTNAME"))
-	ss.Names = r.CSV("SERVER_NAMES", reader.RetroKeys("SERVER_NAME"))
+	ss.Regions = readFilterValues(r, "SERVER_REGIONS", reader.RetroKeys("REGION"))
+	ss.Cities = readFilterValues(r, "SERVER_CITIES", reader.RetroKeys("CITY"))
+	ss.ISPs = readFilterValues(r, "ISP")
+	ss.Hostnames = readFilterValues(r, "SERVER_HOSTNAMES", reader.RetroKeys("SERVER_HOSTNAME"))
+	ss.Names = readFilterValues(r, "SERVER_NAMES", reader.RetroKeys("SERVER_NAME"))
 	ss.Numbers, err = r.CSVUint16("SERVER_NUMBER")
-	ss.Categories = r.CSV("SERVER_CATEGORIES")
+	ss.Categories = readFilterValues(r, "SERVER_CATEGORIES")
 	if err != nil {
 		return err
 	}
@@ -549,4 +549,14 @@ func (ss *ServerSelection) read(r *reader.Reader,
 	}
 
 	return nil
+}
+
+// readFilterValues reads comma separated values and trims the spaces
+// around each of them, for example for "United States, Canada".
+func readFilterValues(r *reader.Reader, key string, options ...reader.Option) (values []string) {
+	values = r.CSV(key, options...)
+	for i, value := range values {
+		values[i] = strings.TrimSpace(value)
+	}
+	return values
 }
