@@ -2,9 +2,11 @@ package wireguard
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 
+	"github.com/qdm12/gluetun/internal/cleanup"
 	"github.com/qdm12/gluetun/internal/netlink"
 )
 
@@ -57,4 +59,47 @@ func addRoute(linkIndex uint32, dst netip.Prefix,
 	}
 
 	return err
+}
+
+// addUnreachableRoutes adds an unreachable route for each destination, with the
+// lowest priority so the route through the Wireguard link is preferred.
+// The kernel removes the routes of a link as soon as the link is down, while its
+// IPv4 addresses are still assigned. Without another route for the destination in the
+// table, packets of connections established through the tunnel would be routed by
+// the main table out of the default route interface, and leak outside the VPN.
+func addUnreachableRoutes(destinations []netip.Prefix, firewallMark uint32,
+	netlinker NetLinker, cleanups *cleanup.Cleanups,
+) error {
+	seen := make(map[netip.Prefix]struct{}, len(destinations))
+	for _, destination := range destinations {
+		destination = destination.Masked()
+		_, duplicate := seen[destination]
+		if duplicate {
+			continue
+		}
+		seen[destination] = struct{}{}
+
+		family := netlink.FamilyV4
+		if destination.Addr().Is6() {
+			family = netlink.FamilyV6
+		}
+		route := netlink.Route{
+			Dst:      destination,
+			Priority: math.MaxUint32,
+			Family:   family,
+			Table:    firewallMark,
+			Type:     netlink.RouteTypeUnreachable,
+			Scope:    netlink.ScopeNowhere,
+			Proto:    netlink.ProtoStatic,
+		}
+		err := netlinker.RouteReplace(route)
+		if err != nil {
+			return fmt.Errorf("replacing unreachable route for destination %s: %w", destination, err)
+		}
+		const cleanupOrder = 9 // after the IP rules
+		cleanups.Add("removing unreachable route", cleanupOrder, func() error {
+			return netlinker.RouteDel(route)
+		})
+	}
+	return nil
 }
