@@ -71,6 +71,26 @@ func Test_PublicIP_read(t *testing.T) {
 				},
 			},
 		},
+		"token_case_kept": {
+			makeReader: func(ctrl *gomock.Controller) *reader.Reader {
+				source := newMockSource(ctrl, []sourceKeyValue{
+					{key: "PUBLICIP_PERIOD"},
+					{key: "PUBLICIP_ENABLED"},
+					{key: "IP_STATUS_FILE"},
+					{key: "PUBLICIP_FILE"},
+					{key: "PUBLICIP_API", value: "ip2location"},
+					{key: "PUBLICIP_API_TOKEN", value: "0A1B2C"},
+				})
+				return reader.New(reader.Settings{
+					Sources: []reader.Source{source},
+				})
+			},
+			settings: PublicIP{
+				APIs: []PublicIPAPI{
+					{Name: "ip2location", Token: "0A1B2C"},
+				},
+			},
+		},
 		"multiple_apis_no_token": {
 			makeReader: func(ctrl *gomock.Controller) *reader.Reader {
 				source := newMockSource(ctrl, []sourceKeyValue{

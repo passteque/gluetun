@@ -90,7 +90,7 @@ func (s *Storage) Read(r *reader.Reader) (err error) {
 		if err != nil {
 			return err
 		}
-		s.ServersPath = r.String("STORAGE_SERVERS_DIRECTORY_PATH")
+		s.ServersPath = r.String("STORAGE_SERVERS_DIRECTORY_PATH", reader.ForceLowercase(false))
 	}
 	return nil
 }
