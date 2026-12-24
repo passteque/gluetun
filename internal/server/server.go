@@ -24,8 +24,8 @@ func New(ctx context.Context, settings settings.ControlServer, logger Logger,
 		return nil, fmt.Errorf("building authentication middleware settings: %w", err)
 	}
 
-	handler, err := newHandler(ctx, logger, *settings.Log, authSettings, buildInfo,
-		openvpnLooper, pf, dnsLooper, updaterLooper, publicIPLooper,
+	handler, err := newHandler(ctx, logger, *settings.Log, settings.CORSAllowedOrigins,
+		authSettings, buildInfo, openvpnLooper, pf, dnsLooper, updaterLooper, publicIPLooper,
 		storage, ipv6Supported)
 	if err != nil {
 		return nil, fmt.Errorf("creating handler: %w", err)
