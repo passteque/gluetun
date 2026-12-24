@@ -49,6 +49,8 @@ func (l *Loop) cleanup() {
 
 func getVPNInterface(settings settings.VPN) string {
 	switch settings.Type {
+	case vpn.AmneziaWg:
+		return settings.AmneziaWg.Wireguard.Interface
 	case vpn.OpenVPN:
 		return settings.OpenVPN.Interface
 	case vpn.Wireguard:
