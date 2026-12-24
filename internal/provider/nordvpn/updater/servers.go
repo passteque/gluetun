@@ -74,14 +74,12 @@ func extractServers(jsonServer serverData, groups map[uint32]groupData,
 		return nil, []string{warning}
 	}
 
-	region := jsonServer.region(groups)
+	// The region group of a server is not used directly, since some servers
+	// have none and others have one which does not match their country.
+	region := countryToRegion[location.Country.Name]
 	if region == "" {
-		// Not all servers belong to a region group, e.g. legacy servers.
-		region = countryToRegion[location.Country.Name]
-		if region == "" {
-			warning := fmt.Sprintf("no region found for server %s", jsonServer.Name)
-			warnings = append(warnings, warning)
-		}
+		warning := fmt.Sprintf("no region found for server %s", jsonServer.Name)
+		warnings = append(warnings, warning)
 	}
 
 	server := models.Server{
