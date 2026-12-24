@@ -7,7 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
+	"github.com/qdm12/gosettings"
 	"gopkg.in/ini.v1"
 )
 
@@ -63,6 +66,19 @@ func ParseWireguardConf(path string) (config WireguardConfig, err error) {
 		return WireguardConfig{}, fmt.Errorf("getting peer section: %w", err)
 	}
 
+	repeatedKeysFile, err := ini.LoadSources(ini.LoadOptions{
+		Insensitive:            true,
+		AllowShadows:           true, // keep all the values of a repeated key
+		AllowNonUniqueSections: true, // do not mix the values of multiple peers
+	}, path)
+	if err != nil {
+		return WireguardConfig{}, fmt.Errorf("loading ini with repeated keys from reader: %w", err)
+	}
+	config.Addresses = gosettings.OverrideWithPointer(config.Addresses,
+		getRepeatedINIKey(repeatedKeysFile, "Interface", "Address"))
+	config.AllowedIPs = gosettings.OverrideWithPointer(config.AllowedIPs,
+		getRepeatedINIKey(repeatedKeysFile, "Peer", "AllowedIPs"))
+
 	return config, nil
 }
 
@@ -102,4 +118,24 @@ func getINIKeyFromSection(section *ini.Section, key string) (value *string) {
 	value = new(string)
 	*value = iniKey.String()
 	return value
+}
+
+// getRepeatedINIKey returns the comma separated values of a key repeated on multiple
+// lines, from the last section containing it, or nil if the key is not repeated.
+func getRepeatedINIKey(file *ini.File, sectionName, key string) (csv *string) {
+	sections, err := file.SectionsByName(sectionName)
+	if err != nil { // section does not exist
+		return nil
+	}
+	for _, section := range slices.Backward(sections) {
+		if !section.HasKey(key) {
+			continue
+		}
+		values := section.Key(key).ValueWithShadows()
+		if len(values) > 1 {
+			return new(strings.Join(values, ","))
+		}
+		return nil
+	}
+	return nil
 }
