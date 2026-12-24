@@ -399,9 +399,12 @@ func Test_Loop_RunOnce(t *testing.T) {
 
 // Test_Loop_ClearData checks the information forgotten drops the attempt the
 // loop has pending with it: the information not being wanted anymore, fetching
-// it again is not wanted either. It also checks the clear never holds up whoever
-// asks the loop what it knows, a fetch of the loop being under way when the clear
-// arrives being the worst it has to wait for.
+// it again is not wanted either. It also checks the clear neither waits for a
+// fetch under way nor holds up whoever asks the loop what it knows: the fetch is
+// called off, and no lock is taken across the wait.
+//
+// The clear of a loop with nothing pending is here too, the case where the wait
+// has nothing to cut short.
 func Test_Loop_ClearData(t *testing.T) {
 	t.Parallel()
 
@@ -452,6 +455,43 @@ func Test_Loop_ClearData(t *testing.T) {
 				// No attempt pending, so no retry timer expected to be stopped, and
 				// one being is what fails the test.
 				require.NoError(t, fixture.loop.ClearData())
+				assert.Equal(t, models.PublicIP{}, fixture.loop.GetData())
+			},
+		},
+		"cuts_short_the_fetch_in_hand": {
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
+
+				// The clear arrives while a request is under way, on a connection which
+				// went down: the answer of that request is worth nothing, and waiting for
+				// it here would hold up the recovery of the connection for as long as the
+				// request takes. The request below never ends by itself, so the clear
+				// coming back is the assertion, and no armed delay below says the fetch
+				// called off booked nothing.
+				entered := make(chan struct{})
+				fixture.hangsUntilCanceled(entered)
+
+				callerCtx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				answered := make(chan error)
+				go func() { answered <- fixture.loop.RunOnce(callerCtx) }()
+				expectWait(t, entered, "the fetch to be under way")
+
+				cleared := make(chan error)
+				go func() { cleared <- fixture.loop.ClearData() }()
+
+				select {
+				case err := <-cleared:
+					require.NoError(t, err)
+				case <-hangContext(t).Done():
+					t.Fatal("timed out waiting for the clear to call the fetch off")
+				}
+				select {
+				case err := <-answered:
+					assert.ErrorIs(t, err, context.Canceled)
+				case <-hangContext(t).Done():
+					t.Fatal("timed out waiting for RunOnce to answer the fetch called off")
+				}
 				assert.Equal(t, models.PublicIP{}, fixture.loop.GetData())
 			},
 		},
