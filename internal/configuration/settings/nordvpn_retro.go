@@ -1,24 +1,27 @@
 package settings
 
+import "strings"
+
 // Retro-compatibility because SERVER_REGIONS changed to SERVER_COUNTRIES
 // and SERVER_REGIONS is now the continent field for servers.
 // TODO v4 remove.
 func nordvpnRetroRegion(selection ServerSelection, validRegions, validCountries []string) (
 	updatedSelection ServerSelection,
 ) {
-	validRegionsMap := stringSliceToMap(validRegions)
-	validCountriesMap := stringSliceToMap(validCountries)
+	validRegionsMap := stringSliceToLowercaseMap(validRegions)
+	validCountriesMap := stringSliceToLowercaseMap(validCountries)
 
 	updatedSelection = selection.copy()
 	updatedSelection.Regions = make([]string, 0, len(selection.Regions))
 	for _, region := range selection.Regions {
-		_, isValid := validRegionsMap[region]
+		lowercaseRegion := strings.ToLower(region)
+		_, isValid := validRegionsMap[lowercaseRegion]
 		if isValid {
 			updatedSelection.Regions = append(updatedSelection.Regions, region)
 			continue
 		}
 
-		_, isValid = validCountriesMap[region]
+		_, isValid = validCountriesMap[lowercaseRegion]
 		if !isValid {
 			// Region is not valid for the country or region
 			// just leave it to the validation to fail it later
@@ -34,10 +37,10 @@ func nordvpnRetroRegion(selection ServerSelection, validRegions, validCountries 
 	return updatedSelection
 }
 
-func stringSliceToMap(slice []string) (m map[string]struct{}) {
+func stringSliceToLowercaseMap(slice []string) (m map[string]struct{}) {
 	m = make(map[string]struct{}, len(slice))
 	for _, s := range slice {
-		m[s] = struct{}{}
+		m[strings.ToLower(s)] = struct{}{}
 	}
 	return m
 }
