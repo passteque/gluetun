@@ -157,6 +157,57 @@ func Test_deleteIPTablesRule(t *testing.T) {
 				return logger
 			},
 		},
+		"rule_found_after_unsupported_rules": {
+			instruction: "--delete INPUT -i tun0 -p tcp -m tcp --dport 43210 -j ACCEPT",
+			makeRunner: func(ctrl *gomock.Controller) *MockCmdRunner {
+				runner := NewMockCmdRunner(ctrl)
+				runner.EXPECT().Run(newCmdMatcherListRules(iptablesBinary, "filter", "INPUT")).
+					Return("Chain INPUT (policy DROP 0 packets, 0 bytes)\n"+
+						"num   pkts bytes target     prot opt in     out     source               destination         \n"+
+						"1        0     0 ACCEPT     udp  --  eth0   *       0.0.0.0/0            0.0.0.0/0            udp dpts:6881:6889\n"+ //nolint:lll
+						"2        0     0 ACCEPT     tcp  --  eth0   *       0.0.0.0/0            0.0.0.0/0            multiport dports 80,443\n"+ //nolint:lll
+						"3        0     0 LOG        all  --  *      *       0.0.0.0/0            0.0.0.0/0            LOG flags 0 level 4\n"+ //nolint:lll
+						"4        0     0 ACCEPT     tcp  --  tun0   *       0.0.0.0/0            0.0.0.0/0            tcp dpt:43210\n", //nolint:lll
+						nil)
+				runner.EXPECT().Run(newCmdMatcher(iptablesBinary, "^-t$", "^filter$",
+					"^-D$", "^INPUT$", "^4$")).Return("", nil)
+				return runner
+			},
+			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
+				logger := NewMockLogger(ctrl)
+				logger.EXPECT().Debug("/sbin/iptables -t filter -L INPUT --line-numbers -n -v")
+				logger.EXPECT().Debug("found iptables chain rule matching \"--delete INPUT " +
+					"-i tun0 -p tcp -m tcp --dport 43210 -j ACCEPT\" at line number 4")
+				logger.EXPECT().Debug("/sbin/iptables -t filter -D INPUT 4")
+				return logger
+			},
+		},
+		"rule_not_found_with_unsupported_rules": {
+			instruction: "--delete INPUT -i tun0 -p tcp -m tcp --dport 43210 -j ACCEPT",
+			makeRunner: func(ctrl *gomock.Controller) *MockCmdRunner {
+				runner := NewMockCmdRunner(ctrl)
+				runner.EXPECT().Run(newCmdMatcherListRules(iptablesBinary, "filter", "INPUT")).
+					Return("Chain INPUT (policy DROP 0 packets, 0 bytes)\n"+
+						"num   pkts bytes target     prot opt in     out     source               destination         \n"+
+						"1        0     0 LOG        all  --  *      *       0.0.0.0/0            0.0.0.0/0            LOG flags 0 level 4\n"+ //nolint:lll
+						"2        0     0 ACCEPT     udp  --  eth0   *       0.0.0.0/0            0.0.0.0/0            udp dpts:6881:6889\n", //nolint:lll
+						nil)
+				return runner
+			},
+			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
+				logger := NewMockLogger(ctrl)
+				logger.EXPECT().Debug("/sbin/iptables -t filter -L INPUT --line-numbers -n -v")
+				return logger
+			},
+			errMessage: "finding iptables chain rule line number: rule not found and 2 rules could not be parsed: " +
+				"parsing chain rule \"1        0     0 LOG        all  --  *      *       0.0.0.0/0            " +
+				"0.0.0.0/0            LOG flags 0 level 4\": parsing chain rule field: " +
+				"checking target: unknown target: LOG\n" +
+				"parsing chain rule \"2        0     0 ACCEPT     udp  --  eth0   *       0.0.0.0/0            " +
+				"0.0.0.0/0            udp dpts:6881:6889\": parsing optional fields: " +
+				"parsing destination port \"dpts:6881:6889\": " +
+				"strconv.ParseUint: parsing \"dpts:6881:6889\": invalid syntax",
+		},
 	}
 
 	for name, testCase := range testCases {
@@ -177,9 +228,13 @@ func Test_deleteIPTablesRule(t *testing.T) {
 
 			err := deleteIPTablesRule(ctx, iptablesBinary, instruction, runner, logger)
 
-			assert.ErrorIs(t, err, testCase.errWrapped)
 			if testCase.errWrapped != nil {
+				assert.ErrorIs(t, err, testCase.errWrapped)
+			}
+			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
 			}
 		})
 	}

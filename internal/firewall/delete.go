@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -67,7 +68,8 @@ func deleteIPTablesRule(ctx context.Context, iptablesBinary, instruction string,
 }
 
 // findLineNumber finds the line number of an iptables rule.
-// It returns 0 if the rule is not found.
+// It returns 0 if the rule is not found, and an error if it is not found
+// and other rules could not be parsed, since it could be one of them.
 func findLineNumber(ctx context.Context, iptablesBinary string,
 	instruction iptablesInstruction, runner CmdRunner, logger Logger) (
 	lineNumber uint16, err error,
@@ -98,5 +100,9 @@ func findLineNumber(ctx context.Context, iptablesBinary string,
 		}
 	}
 
+	if len(chain.ruleErrors) > 0 {
+		return 0, fmt.Errorf("rule not found and %d rules could not be parsed: %w",
+			len(chain.ruleErrors), errors.Join(chain.ruleErrors...))
+	}
 	return 0, nil
 }
