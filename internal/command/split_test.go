@@ -72,6 +72,14 @@ func Test_Split(t *testing.T) {
 			command: "word1\"word2\"word3",
 			words:   []string{"word1word2word3"},
 		},
+		"escaped_character_starting_word": {
+			command: `echo \$HOME`,
+			words:   []string{"echo", "$HOME"},
+		},
+		"escaped_double_quotes": {
+			command: `/bin/sh -c \"echo 123\"`,
+			words:   []string{"/bin/sh", "-c", `"echo`, `123"`},
+		},
 		"unterminated_single_quote": {
 			command:    "'abc'\\''def",
 			errWrapped: ErrSingleQuoteUnterminated,

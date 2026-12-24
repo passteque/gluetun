@@ -39,15 +39,10 @@ func Split(command string) (words []string, err error) {
 		switch {
 		case strings.ContainsRune(" \n\t", character):
 			startIndex += runeSize
-		case character == '\\':
-			// Look ahead to eventually skip an escaped newline
-			if command[startIndex+runeSize:] == "" {
-				return nil, fmt.Errorf("%w: %q", ErrEscapeUnterminated, command)
-			}
-			character, runeSize := utf8.DecodeRuneInString(command[startIndex+runeSize:])
-			if character == '\n' {
-				startIndex += runeSize + runeSize // backslash and newline
-			}
+		case command[startIndex:] == `\`:
+			return nil, fmt.Errorf("%w: %q", ErrEscapeUnterminated, command)
+		case strings.HasPrefix(command[startIndex:], "\\\n"): // escaped newline
+			startIndex += len("\\\n")
 		default:
 			var word string
 			buffer.Reset()
