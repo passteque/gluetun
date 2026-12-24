@@ -74,6 +74,87 @@ PersistentKeepalive = 25
 				PersistentKeepalive: ptrTo("25"),
 			},
 		},
+		"repeated_addresses_and_allowed_ips": {
+			fileContent: `
+[Interface]
+PrivateKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
+Address = 10.38.22.35/32
+Address = fd00::2/128
+
+[Peer]
+AllowedIPs = 0.0.0.0/0
+AllowedIPs = ::/0
+`,
+			wireguard: WireguardConfig{
+				PrivateKey: ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				Addresses:  ptrTo("10.38.22.35/32,fd00::2/128"),
+				AllowedIPs: ptrTo("0.0.0.0/0,::/0"),
+			},
+		},
+		"last_values_used_with_multiple_peers": {
+			fileContent: `
+[Peer]
+PublicKey = YJ680VN+dGrdsWNjSFqZ6vvwuiNhbq502ZL3G7Q3o3g=
+PresharedKey = oMNSf/zJ0pt1ciy+qIRk8Rlyfs9accwuRLnKd85Yl1Q=
+AllowedIPs = 0.0.0.0/0
+Endpoint = 1.2.3.4:51820
+PersistentKeepalive = 25
+
+[Peer]
+PublicKey = oMNSf/zJ0pt1ciy+qIRk8Rlyfs9accwuRLnKd85Yl1Q=
+AllowedIPs = 192.168.0.0/16
+Endpoint = 5.6.7.8:51821
+PersistentKeepalive = 0
+
+[Peer]
+PublicKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
+PresharedKey =
+AllowedIPs = 10.0.0.0/8
+AllowedIPs = 172.16.0.0/12
+Endpoint = 1.2.3.4:51820
+PersistentKeepalive = 25
+`,
+			wireguard: WireguardConfig{
+				PublicKey:           ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				PreSharedKey:        ptrTo(""),
+				AllowedIPs:          ptrTo("10.0.0.0/8,172.16.0.0/12"),
+				EndpointIP:          ptrTo("1.2.3.4"),
+				EndpointPort:        ptrTo("51820"),
+				PersistentKeepalive: ptrTo("25"),
+			},
+		},
+		"lowercase_keys_and_last_peer_without_allowed_ips": {
+			fileContent: `
+[interface]
+address = 10.38.22.35/32
+address = fd00::2/128
+
+[peer]
+allowedips = 0.0.0.0/0
+allowedips = ::/0
+
+[peer]
+publickey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
+`,
+			wireguard: WireguardConfig{
+				Addresses:  ptrTo("10.38.22.35/32,fd00::2/128"),
+				PublicKey:  ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+				AllowedIPs: ptrTo("0.0.0.0/0,::/0"),
+			},
+		},
+		"repeated_allowed_ips_of_previous_peer_ignored": {
+			fileContent: `
+[Peer]
+AllowedIPs = 0.0.0.0/0
+AllowedIPs = ::/0
+
+[Peer]
+AllowedIPs = 10.0.0.0/8
+`,
+			wireguard: WireguardConfig{
+				AllowedIPs: ptrTo("10.0.0.0/8"),
+			},
+		},
 	}
 
 	for testName, testCase := range testCases {
