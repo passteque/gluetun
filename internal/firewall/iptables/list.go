@@ -15,6 +15,9 @@ type chain struct {
 	packets uint64
 	bytes   uint64
 	rules   []chainRule
+	// ruleErrors are the parsing errors of the rules not supported by
+	// the parser, for example user defined rules.
+	ruleErrors []error
 }
 
 type chainRule struct {
@@ -87,12 +90,14 @@ func parseChain(iptablesOutput string) (c chain, err error) {
 		return c, nil
 	}
 
-	c.rules = make([]chainRule, len(lines))
-	for i, line := range lines {
-		c.rules[i], err = parseChainRuleLine(line)
+	c.rules = make([]chainRule, 0, len(lines))
+	for _, line := range lines {
+		rule, err := parseChainRuleLine(line)
 		if err != nil {
-			return chain{}, fmt.Errorf("parsing chain rule %q: %w", line, err)
+			c.ruleErrors = append(c.ruleErrors, fmt.Errorf("parsing chain rule %q: %w", line, err))
+			continue
 		}
+		c.rules = append(c.rules, rule)
 	}
 
 	return c, nil
