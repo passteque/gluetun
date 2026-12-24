@@ -25,8 +25,8 @@ func (h *handler) isAuthorized(responseWriter http.ResponseWriter, request *http
 		responseWriter.WriteHeader(http.StatusUnauthorized)
 		return false
 	}
-	usernamePassword := strings.Split(string(b), ":")
 	const expectedFields = 2
+	usernamePassword := strings.SplitN(string(b), ":", expectedFields)
 	if len(usernamePassword) != expectedFields {
 		responseWriter.WriteHeader(http.StatusBadRequest)
 		return false
