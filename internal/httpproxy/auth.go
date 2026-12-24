@@ -25,17 +25,16 @@ func (h *handler) isAuthorized(responseWriter http.ResponseWriter, request *http
 		responseWriter.WriteHeader(http.StatusUnauthorized)
 		return false
 	}
-	usernamePassword := strings.Split(string(b), ":")
 	const expectedFields = 2
+	usernamePassword := strings.SplitN(string(b), ":", expectedFields)
 	if len(usernamePassword) != expectedFields {
 		responseWriter.WriteHeader(http.StatusBadRequest)
 		return false
 	}
 	if h.username != usernamePassword[0] || h.password != usernamePassword[1] {
-		h.logger.Info(fmt.Sprintf("Username (%q) or password (%q) mismatch from %s",
-			usernamePassword[0], usernamePassword[1], request.RemoteAddr))
-		h.logger.Debug("username provided \"" + usernamePassword[0] +
-			"\" and password provided \"" + usernamePassword[1] + "\"")
+		h.logger.Info(fmt.Sprintf("Username (%q) or password mismatch from %s",
+			usernamePassword[0], request.RemoteAddr))
+		h.logger.Debug("username provided \"" + usernamePassword[0] + "\"")
 		responseWriter.WriteHeader(http.StatusUnauthorized)
 		return false
 	}
