@@ -24,6 +24,8 @@ func Test_extractServers(t *testing.T) {
 				"type": {"identifier": "legacy_group_category"}},
 			{"id": 15, "identifier": "legacy_p2p", "title": "P2P",
 				"type": {"identifier": "legacy_group_category"}},
+			{"id": 19, "identifier": "europe", "title": "Europe",
+				"type": {"identifier": "regions"}},
 			{"id": 21, "identifier": "the_americas", "title": "The Americas",
 				"type": {"identifier": "regions"}}
 		],
@@ -159,6 +161,35 @@ func Test_extractServers(t *testing.T) {
 					TCP:        true,
 					UDP:        true,
 					IPs:        []netip.Addr{netip.MustParseAddr("186.247.35.1")},
+				},
+			},
+		},
+		"server_with_region_group_not_matching_country": {
+			serverJSON: `{
+				"name": "United States - Canada #96",
+				"hostname": "us-ca96.nordvpn.com",
+				"status": "online",
+				"location_ids": [269],
+				"group_ids": [11, 19],
+				"service_ids": [1],
+				"technologies": [
+					{"id": 3, "status": "online"},
+					{"id": 5, "status": "online"}
+				],
+				"ips": [{"type": "entry", "ip": {"ip": "89.46.62.59"}}]
+			}`,
+			servers: []models.Server{
+				{
+					VPN:        vpn.OpenVPN,
+					Country:    "Canada",
+					Region:     "The Americas",
+					City:       "Toronto",
+					Categories: []string{"Standard VPN servers"},
+					Number:     96,
+					Hostname:   "us-ca96.nordvpn.com",
+					TCP:        true,
+					UDP:        true,
+					IPs:        []netip.Addr{netip.MustParseAddr("89.46.62.59")},
 				},
 			},
 		},

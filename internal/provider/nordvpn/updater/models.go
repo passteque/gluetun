@@ -119,8 +119,8 @@ func (s serversData) idToData() (
 }
 
 // countryToRegion returns a map of country name to region name, built with the
-// servers belonging to a region group. A few servers are not associated with
-// any region group, and they get their region from this map.
+// servers belonging to a region group. All servers get their region from this map,
+// since a few servers have no region group, or one which does not match their country.
 //
 // The region of a country is the one shared by most of its servers, ties being
 // broken alphabetically to remain deterministic whatever the API order is.
