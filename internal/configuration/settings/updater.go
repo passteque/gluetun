@@ -171,7 +171,7 @@ func (u *Updater) read(r *reader.Reader) (err error) {
 			u.ProtonEmail = &protonEmail
 		}
 	}
-	u.ProtonPassword = r.Get("UPDATER_PROTONVPN_PASSWORD")
+	u.ProtonPassword = r.Get("UPDATER_PROTONVPN_PASSWORD", reader.ForceLowercase(false))
 	u.ProtonTOTPSecret = r.Get("UPDATER_PROTONVPN_TOTP_SECRET")
 
 	return nil

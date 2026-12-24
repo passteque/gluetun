@@ -54,6 +54,6 @@ func (s Storage) toLinesNode() (node *gotree.Node) {
 }
 
 func (s *Storage) read(r *reader.Reader) (err error) {
-	s.Filepath = r.Get("STORAGE_FILEPATH", reader.AcceptEmpty(true))
+	s.Filepath = r.Get("STORAGE_FILEPATH", reader.AcceptEmpty(true), reader.ForceLowercase(false))
 	return nil
 }
