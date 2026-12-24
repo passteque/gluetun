@@ -60,6 +60,7 @@ func (u *Updater) FetchServers(ctx context.Context, minServers int) (
 			City:     server.City,
 			Hostname: server.Hostname,
 			IPs:      []netip.Addr{server.IP},
+			TCP:      true,
 			UDP:      true,
 		}
 	}
