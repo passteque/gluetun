@@ -1,7 +1,7 @@
 name: Monthly pre-release
 on:
   schedule:
-    - cron: "0 6 1 * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -28,6 +28,16 @@ jobs:
       - name: Find what to release
         id: next
         run: |
+          # Days since the last feature release, release candidates included:
+          # v3.42.0 and v3.42.0-rc1 count, v3.41.4 and v3.41.4-rc1 do not.
+          days="$(gh release list --exclude-drafts --limit 100 --json tagName,publishedAt --jq '
+            [.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.0(-rc[0-9]+)?$")) | .publishedAt | fromdate]
+            | if length == 0 then "" else (now - max) / 86400 | floor end')"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ -n "$days" ] && [ "$days" -lt 30 ]; then
+            echo "::notice::the last feature release is only $days days old"
+            exit 0
+          fi
+
           # Release the tip of the default branch: the workflow token cannot tag an older
           # commit if workflow files changed since.
           commit="$(git rev-parse HEAD)"
@@ -36,8 +46,8 @@ jobs:
           read -r tested conclusion <<< "$(gh run list --workflow ci.yml --branch "$BRANCH" --event push \
             --limit 1 --json headSha,conclusion --jq '.[0] | "\(.headSha) \(.conclusion)"')"
           if [ "$conclusion" != "success" ]; then
-            echo "::error::the last CI run on $BRANCH did not succeed"
-            exit 1
+            echo "::warning::the last CI run on $BRANCH did not succeed, not releasing"
+            exit 0
           fi
 
           # For example v3.42.0 if the last stable release is v3.41.3
@@ -71,18 +81,10 @@ jobs:
           PREVIOUS: ${{ steps.next.outputs.previous }}
           TAG: ${{ steps.next.outputs.tag }}
         run: |
-          section() {
-            local commits
-            commits="$(git log --no-merges --format='- %s (%h)' "$PREVIOUS..$COMMIT" | grep -iE "$2" || true)"
-            if [ -n "$commits" ]; then
-              printf '## %s\n\n%s\n\n' "$1" "$commits"
-            fi
-          }
-
           {
             printf 'Automated pre-release of the %s branch, for testing before the next stable release.\n\n' "$BRANCH"
-            section Features '^- feat(\([^)]*\))?!?:'
-            section Fixes '^- (hot)?fix(\([^)]*\))?!?:'
+            git log --no-merges --format='- %s (%h)' "$PREVIOUS..$COMMIT"
+            printf '\n'
             echo "**All changes**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...$TAG"
           } > "$RUNNER_TEMP/notes.md"
 
