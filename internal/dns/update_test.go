@@ -4,10 +4,12 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 
+	"github.com/qdm12/dns/v2/pkg/middlewares/filter/mapfilter"
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,9 +20,9 @@ func Test_Loop_updateFiles(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		blacklist   settings.DNSBlacklist
-		makeLogger  func(ctrl *gomock.Controller) Logger
-		listFetches uint32
+		blacklist     settings.DNSBlacklist
+		makeLogger    func(ctrl *gomock.Controller) Logger
+		requestedURLs []string
 	}{
 		"no_block_list": {
 			blacklist: settings.DNSBlacklist{
@@ -58,7 +60,10 @@ func Test_Loop_updateFiles(t *testing.T) {
 				logger.EXPECT().Debug("filter updated: 1 hostnames, 0 IPs, 0 IP prefixes blocked")
 				return logger
 			},
-			listFetches: 2,
+			requestedURLs: []string{
+				"https://raw.githubusercontent.com/qdm12/files/master/malicious-hostnames.updated",
+				"https://raw.githubusercontent.com/qdm12/files/master/malicious-ips.updated",
+			},
 		},
 		"ads": {
 			blacklist: settings.DNSBlacklist{
@@ -72,7 +77,10 @@ func Test_Loop_updateFiles(t *testing.T) {
 				logger.EXPECT().Debug("filter updated: 1 hostnames, 0 IPs, 0 IP prefixes blocked")
 				return logger
 			},
-			listFetches: 2,
+			requestedURLs: []string{
+				"https://raw.githubusercontent.com/qdm12/files/master/ads-hostnames.updated",
+				"https://raw.githubusercontent.com/qdm12/files/master/ads-ips.updated",
+			},
 		},
 	}
 
@@ -81,10 +89,13 @@ func Test_Loop_updateFiles(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
-			var listFetches atomic.Uint32
+			var requestedURLsMutex sync.Mutex
+			var requestedURLs []string
 			client := &http.Client{
 				Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-					listFetches.Add(1)
+					requestedURLsMutex.Lock()
+					requestedURLs = append(requestedURLs, request.URL.String())
+					requestedURLsMutex.Unlock()
 					body := ""
 					if strings.HasSuffix(request.URL.Path, "-hostnames.updated") {
 						body = "blocked.example.com\n"
@@ -96,14 +107,22 @@ func Test_Loop_updateFiles(t *testing.T) {
 				}),
 			}
 
-			dnsSettings := settings.DNS{Blacklist: testCase.blacklist}
-			loop, err := NewLoop(dnsSettings, client, testCase.makeLogger(ctrl), nil, nil)
+			logger := testCase.makeLogger(ctrl)
+			filter, err := mapfilter.New(mapfilter.Settings{
+				Logger: buildFilterLogger(logger),
+			})
 			require.NoError(t, err)
+			loop := &Loop{
+				filter: filter,
+				client: client,
+				logger: logger,
+			}
 
-			err = loop.updateFiles(t.Context(), dnsSettings)
+			err = loop.updateFiles(t.Context(), settings.DNS{Blacklist: testCase.blacklist})
 
 			require.NoError(t, err)
-			assert.Equal(t, testCase.listFetches, listFetches.Load())
+			slices.Sort(requestedURLs)
+			assert.Equal(t, testCase.requestedURLs, requestedURLs)
 			assert.True(t, loop.listsLoaded.Load())
 		})
 	}
