@@ -217,7 +217,9 @@ func (f *loopFixture) successMessage() string {
 // up to a maximum and starts over once a fetch has gone through; a fetch asked
 // for which drops the attempt pending, so the information is never fetched twice
 // for the same failure; a fetch the caller walks away from, which is no failure
-// of the sources and books nothing; and no fetch at all when asked to not fetch.
+// of the sources and books nothing; a fetch which answered but could not be
+// written down, which is no failure of the sources either and books nothing; and
+// no fetch at all when asked to not fetch.
 func Test_Loop_RunOnce(t *testing.T) {
 	t.Parallel()
 
@@ -303,6 +305,40 @@ func Test_Loop_RunOnce(t *testing.T) {
 				assert.ErrorIs(t, err, context.Canceled)
 				// A delay only rides along with a failure the loop booked for.
 				assert.NotContains(t, err.Error(), "retrying in")
+			},
+		},
+		"file_write_fails": {
+			enabled: true,
+			steps: func(t *testing.T, fixture *loopFixture) {
+				t.Helper()
+
+				// The sources answer and the file will not take it: asking the sources
+				// again cannot repair a filesystem, so the loop reports it and books
+				// nothing - no armed delay below, and a timer armed is a mock called
+				// without expectation.
+				require.NoError(t, os.Mkdir(fixture.filepath, 0o755))
+				fixture.answers()
+				fixture.logger.EXPECT().Info(fixture.successMessage())
+
+				// Bounded, since a loop which booked a retry here never answers the fetch
+				// it was asked for: the wait below would otherwise hang the package.
+				answered := make(chan error)
+				go func() { answered <- fixture.loop.RunOnce(t.Context()) }()
+
+				var err error
+				select {
+				case err = <-answered:
+				case <-hangContext(t).Done():
+					t.Fatal("timed out waiting for RunOnce, which says a retry was booked")
+				}
+				require.ErrorContains(t, err, "persisting public ip address")
+				// The information is known and held all the same: whoever asks the loop
+				// what it knows is better served by the answer than by nothing.
+				assert.Equal(t, fixture.address, fixture.loop.GetData())
+
+				// Out of the way again, so the stop ending the test can write the file it
+				// writes there.
+				require.NoError(t, os.Remove(fixture.filepath))
 			},
 		},
 		"supersedes_the_pending_retry": {

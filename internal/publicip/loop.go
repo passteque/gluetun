@@ -165,13 +165,13 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 			continue
 		}
 
-		err := l.fetchAndStore(fetchCtx)
+		obtained, err := l.fetchAndStore(fetchCtx)
 
 		calledOff := errors.Is(err, context.Canceled) && fetchCtx.Err() != nil
 		switch {
 		case err == nil:
 			retries.reset()
-		case !calledOff:
+		case !obtained && !calledOff:
 			booked := retries.failure()
 			// The delay of the attempt booked belongs to the report, so whoever reads
 			// it knows the failure is not the end of the story.
@@ -192,10 +192,14 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 	}
 }
 
-func (l *Loop) fetchAndStore(ctx context.Context) (err error) {
+// fetchAndStore fetches the public IP address information, stores it in the
+// loop's data and persists it to the file path. It reports whether the
+// information was obtained, which tells a failure of the sources apart from a
+// failure to write down what they answered.
+func (l *Loop) fetchAndStore(ctx context.Context) (obtained bool, err error) {
 	result, err := l.fetcher.FetchInfo(ctx, netip.Addr{})
 	if err != nil {
-		return fmt.Errorf("fetching information: %w", err)
+		return false, fmt.Errorf("fetching information: %w", err)
 	}
 
 	message := "Public IP address is " + result.IP.String()
@@ -210,10 +214,13 @@ func (l *Loop) fetchAndStore(ctx context.Context) (err error) {
 	filepath := *l.settings.IPFilepath
 	err = l.persistPublicIP(filepath, result.IP.String())
 	if err != nil {
-		return fmt.Errorf("persisting public ip address: %w", err)
+		// The information is known and held, and fetching it again cannot repair a
+		// file which will not be written, so the run loop books no retry on the
+		// strength of it, see [Loop.run].
+		return true, fmt.Errorf("persisting public ip address: %w", err)
 	}
 
-	return nil
+	return true, nil
 }
 
 func (l *Loop) RunOnce(ctx context.Context) (err error) {
