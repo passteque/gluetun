@@ -56,7 +56,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		tunnelUpData := tunnelUpData{
 			upCommand: *settings.UpCommand,
 			pmtud: tunnelUpPMTUDData{
-				enabled:   settings.Type != vpn.Wireguard || *settings.Wireguard.MTU == 0,
+				enabled:   isPMTUDEnabled(settings),
 				vpnType:   settings.Type,
 				network:   connection.Protocol,
 				icmpAddrs: settings.PMTUD.ICMPAddresses,
