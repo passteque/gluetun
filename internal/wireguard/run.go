@@ -17,7 +17,8 @@ import (
 // Run runs the wireguard interface and waits until the context is done, then it cleans up the
 // interface and returns any error that occurred during setup or waiting. It sends an error to
 // waitError if any error occurs during setup or waiting, otherwise it sends nil when the context
-// is done. It sends a signal to ready when the setup is complete and the interface is ready to use.
+// is done. It sends a signal to ready when the setup is complete and the interface is ready to use,
+// unless the context is done.
 // See https://git.zx2c4.com/wireguard-go/tree/main.go
 func (w *Wireguard) Run(ctx context.Context, waitError chan<- error, ready chan<- struct{}) {
 	kernelSupported, err := w.netlink.IsWireguardSupported()
@@ -156,7 +157,12 @@ func Run(ctx context.Context, waitError chan<- error, ready chan<- struct{},
 	}
 
 	cleanups.Add("removing IPv4 rule", ruleCleanupOrder, ruleCleanup)
-	ready <- struct{}{}
+
+	select {
+	case ready <- struct{}{}:
+	case <-ctx.Done():
+		// The VPN loop no longer receives from ready when it is stopping.
+	}
 
 	waitError <- waitAndCleanup()
 }
