@@ -55,8 +55,8 @@ func Test_handler_isAuthorized(t *testing.T) {
 			proxyAuthorization: "Basic dXNlcjpwYXNzOndvcmQ=", // user:pass:word
 			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info(`Username ("user") or password mismatch from 192.0.2.1:1234`)
-				logger.EXPECT().Debug(`username provided "user"`)
+				logger.EXPECT().Info(`Username ("user") or password ("pass:word") mismatch from 192.0.2.1:1234`)
+				logger.EXPECT().Debug(`username provided "user" and password provided "pass:word"`)
 				return logger
 			},
 			statusCode: http.StatusUnauthorized,
@@ -67,8 +67,8 @@ func Test_handler_isAuthorized(t *testing.T) {
 			proxyAuthorization: "Basic dXNyZTpwYXNzOndvcmQ=", // usre:pass:word
 			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info(`Username ("usre") or password mismatch from 192.0.2.1:1234`)
-				logger.EXPECT().Debug(`username provided "usre"`)
+				logger.EXPECT().Info(`Username ("usre") or password ("pass:word") mismatch from 192.0.2.1:1234`)
+				logger.EXPECT().Debug(`username provided "usre" and password provided "pass:word"`)
 				return logger
 			},
 			statusCode: http.StatusUnauthorized,
