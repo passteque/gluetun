@@ -83,29 +83,10 @@ func (d DNS) validate() (err error) {
 			*d.UpdatePeriod, minUpdatePeriod)
 	}
 
-	if d.UpstreamType == DNSUpstreamTypePlain {
-		selectedHasPlainIPv4, selectedHasPlainIPv6 := false, false
-		for _, addrPort := range d.UpstreamPlainAddresses {
-			if !selectedHasPlainIPv4 && addrPort.Addr().Is4() {
-				selectedHasPlainIPv4 = true
-			}
-			if !selectedHasPlainIPv6 && addrPort.Addr().Is6() {
-				selectedHasPlainIPv6 = true
-			}
-			if selectedHasPlainIPv4 && selectedHasPlainIPv6 {
-				break
-			}
-		}
-		switch {
-		case *d.IPv6 && !selectedHasPlainIPv6:
-			return fmt.Errorf("upstream plain addresses do not contain any IPv6 address: "+
-				"in %d addresses", len(d.UpstreamPlainAddresses))
-		case !*d.IPv6 && !selectedHasPlainIPv4:
-			return fmt.Errorf("upstream plain addresses do not contain any IPv4 address: "+
-				"in %d addresses", len(d.UpstreamPlainAddresses))
-		}
+	err = d.validateUpstreams()
+	if err != nil {
+		return err
 	}
-	// Note: all DNS built in providers have both IPv4 and IPv6 addresses for all modes
 
 	err = d.Blacklist.validate()
 	if err != nil {
@@ -121,6 +102,46 @@ func (d DNS) validate() (err error) {
 		}
 	}
 
+	return nil
+}
+
+func (d DNS) validateUpstreams() (err error) {
+	if d.UpstreamType != DNSUpstreamTypePlain || len(d.UpstreamPlainAddresses) == 0 {
+		providers := provider.NewProviders()
+		for _, providerName := range d.Providers {
+			provider, err := providers.Get(providerName)
+			if err != nil {
+				return fmt.Errorf("upstream resolver is not valid: %w", err)
+			}
+			err = provider.ValidateForType(d.UpstreamType, *d.IPv6)
+			if err != nil {
+				return fmt.Errorf("upstream resolver %s is not valid for type %s: %w",
+					providerName, d.UpstreamType, err)
+			}
+		}
+		return nil
+	}
+
+	selectedHasPlainIPv4, selectedHasPlainIPv6 := false, false
+	for _, addrPort := range d.UpstreamPlainAddresses {
+		if !selectedHasPlainIPv4 && addrPort.Addr().Is4() {
+			selectedHasPlainIPv4 = true
+		}
+		if !selectedHasPlainIPv6 && addrPort.Addr().Is6() {
+			selectedHasPlainIPv6 = true
+		}
+		if selectedHasPlainIPv4 && selectedHasPlainIPv6 {
+			break
+		}
+	}
+	switch {
+	case *d.IPv6 && !selectedHasPlainIPv6:
+		return fmt.Errorf("upstream plain addresses do not contain any IPv6 address: "+
+			"in %d addresses", len(d.UpstreamPlainAddresses))
+	case !*d.IPv6 && !selectedHasPlainIPv4:
+		return fmt.Errorf("upstream plain addresses do not contain any IPv4 address: "+
+			"in %d addresses", len(d.UpstreamPlainAddresses))
+	}
 	return nil
 }
 
