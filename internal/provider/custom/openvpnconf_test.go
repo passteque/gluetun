@@ -66,7 +66,7 @@ func Test_modifyConfig(t *testing.T) {
 				"auth-retry nointeract",
 				"suppress-timestamps",
 				"hand-window 20",
-				"auth-user-pass /etc/openvpn/auth.conf",
+				"auth-user-pass /tmp/gluetun/auth.conf",
 				"verb 0",
 				"data-ciphers-fallback cipher",
 				"data-ciphers cipher",
