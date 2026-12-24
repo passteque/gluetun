@@ -19,6 +19,13 @@ func SkipWithoutTun(t *testing.T) {
 	t.Skip("skipping test: the TUN device probe is only implemented on Linux")
 }
 
+// SkipWithoutWireguard always skips the test, since the Wireguard kernel support
+// probe is only implemented on Linux.
+func SkipWithoutWireguard(t *testing.T) {
+	t.Helper()
+	t.Skip("skipping test: the Wireguard kernel support probe is only implemented on Linux")
+}
+
 // SkipWithoutRawSockets always skips the test, since the raw socket probe is only
 // implemented on Linux.
 func SkipWithoutRawSockets(t *testing.T) {

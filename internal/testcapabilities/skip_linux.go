@@ -3,10 +3,13 @@ package testcapabilities
 import (
 	"errors"
 	"fmt"
+	"os"
 	"syscall"
 	"testing"
 
 	"github.com/jsimonetti/rtnetlink"
+	"github.com/mdlayher/genetlink"
+	"github.com/qdm12/gluetun/internal/mod"
 	"golang.org/x/sys/unix"
 )
 
@@ -87,6 +90,48 @@ func SkipWithoutTun(t *testing.T) {
 		t.Skipf("skipping test: creating a TUN device requires the CAP_NET_ADMIN capability, "+
 			"which the process does not have: %s", err)
 	}
+}
+
+// SkipWithoutWireguard skips the test when the kernel does not support Wireguard.
+// It tries loading the wireguard kernel module if the kernel does not expose the
+// wireguard netlink family, since some systems do not load it after a boot.
+//
+// It does not use the netlink package to do so, since the tests of that package
+// use this package.
+func SkipWithoutWireguard(t *testing.T) {
+	t.Helper()
+
+	err := findWireguardFamily()
+	switch {
+	case err == nil:
+		return
+	case !errors.Is(err, os.ErrNotExist):
+		t.Skipf("skipping test: checking the kernel supports Wireguard: %s", err)
+	}
+
+	err = mod.Probe("wireguard")
+	if err != nil {
+		t.Skipf("skipping test: loading the wireguard kernel module: %s", err)
+	}
+
+	err = findWireguardFamily()
+	if err != nil {
+		t.Skipf("skipping test: kernel does not support Wireguard: %s", err)
+	}
+}
+
+func findWireguardFamily() error {
+	conn, err := genetlink.Dial(nil)
+	if err != nil {
+		return fmt.Errorf("dialing generic netlink: %w", err)
+	}
+	defer conn.Close()
+
+	_, err = conn.GetFamily("wireguard")
+	if err != nil {
+		return fmt.Errorf("getting wireguard family: %w", err)
+	}
+	return nil
 }
 
 // SkipWithoutRawSockets skips the test when the process running it cannot create a
