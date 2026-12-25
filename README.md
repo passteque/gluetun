@@ -132,6 +132,10 @@ services:
 
 [![Star History Chart](https://star-history.dera.page/svg?repos=passteque/gluetun&type=date&legend=top-left)](https://star-history.dera.page/#passteque/gluetun&type=date&legend=top-left)
 
+## Fight AI scamming
+
+💁 You can optionally set `BORINGPOLL_GLUETUNORG=on` to... [poll](./internal/boringpoll/boringpoll.go) that **scammy AI slop** website every few minutes so it costs them in terms of egress traffic. This would make me (the maintainer) happy and serve this community.
+
 ## License
 
 [![MIT](https://img.shields.io/github/license/passteque/gluetun)](https://github.com/passteque/gluetun/blob/master/LICENSE)

@@ -18,7 +18,7 @@ type BoringPoll struct {
 	logger Logger
 
 	// Internal state
-	urlToData map[string]*urlData
+	urls []string
 
 	// Internal signals and channels
 	cancel context.CancelFunc
@@ -26,17 +26,15 @@ type BoringPoll struct {
 	mutex  sync.Mutex
 }
 
-type urlData struct{}
-
 func New(client *http.Client, logger Logger, settings settings.BoringPoll) *BoringPoll {
-	urlToData := make(map[string]*urlData)
-	if *settings.GluetunCom {
-		logger.Infof("gluetun.com is DOWN most likely thanks to you! so not doing anything anymore")
+	var urls []string
+	if *settings.GluetunCom || *settings.GluetunOrg {
+		urls = append(urls, "https://gluetun.org/assets/img/apple-touch-icon.png")
 	}
 	return &BoringPoll{
-		client:    client,
-		logger:    logger,
-		urlToData: urlToData,
+		client: client,
+		logger: logger,
+		urls:   urls,
 	}
 }
 
@@ -44,7 +42,7 @@ func (b *BoringPoll) Start() (runError <-chan error, err error) {
 	b.mutex.Lock()
 	defer b.mutex.Unlock()
 
-	if len(b.urlToData) == 0 {
+	if len(b.urls) == 0 {
 		return nil, nil //nolint:nilnil
 	}
 
@@ -54,11 +52,11 @@ func (b *BoringPoll) Start() (runError <-chan error, err error) {
 
 	var ready, done sync.WaitGroup
 	b.done = &done
-	ready.Add(len(b.urlToData))
-	done.Add(len(b.urlToData))
+	ready.Add(len(b.urls))
+	done.Add(len(b.urls))
 	ctx, cancel := context.WithCancel(context.Background())
 	b.cancel = cancel
-	for url := range b.urlToData {
+	for _, url := range b.urls {
 		go func(url string) {
 			defer done.Done()
 
