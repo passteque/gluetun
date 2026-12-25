@@ -2,8 +2,12 @@
 
 package natpmp
 
-import "syscall"
+import (
+	"errors"
+	"fmt"
+	"syscall"
+)
 
-func bindToInterface(string) func(network, address string, connection syscall.RawConn) error {
-	return nil
+func bindToInterface(syscall.RawConn, string) error {
+	return fmt.Errorf("%w: %w", errInterfaceBind, errors.ErrUnsupported)
 }

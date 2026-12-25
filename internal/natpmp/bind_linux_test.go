@@ -1,51 +1,102 @@
 package natpmp
 
 import (
+	"net"
 	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"golang.org/x/sys/unix"
 )
 
-func Test_Client_connectionFor_vpnInterface(t *testing.T) {
+func Test_Client_connectionFor(t *testing.T) {
 	t.Parallel()
 
-	gateway := netip.AddrFrom4([4]byte{127, 0, 0, 1})
+	testCases := map[string]struct {
+		vpnInterface   string
+		makeLogger     func(ctrl *gomock.Controller) Logger
+		boundInterface string
+	}{
+		"vpn_interface": {
+			vpnInterface: "lo",
+			makeLogger: func(ctrl *gomock.Controller) Logger {
+				return NewMockLogger(ctrl)
+			},
+			boundInterface: "lo",
+		},
+		"vpn_interface_not_found": {
+			vpnInterface: "doesnotexist",
+			makeLogger: func(ctrl *gomock.Controller) Logger {
+				logger := NewMockLogger(ctrl)
+				const connectionsOpened = 2
+				logger.EXPECT().Debug("NAT-PMP requests might not go through VPN interface doesnotexist: " +
+					"cannot bind socket to network interface: no such device").Times(connectionsOpened)
+				return logger
+			},
+		},
+	}
 
-	t.Run("bound_to_interface", func(t *testing.T) {
-		t.Parallel()
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
 
-		const loopbackInterface = "lo"
-		client := New(loopbackInterface)
-		t.Cleanup(func() { _ = client.Close() })
-		client.mutex.Lock()
-		defer client.mutex.Unlock()
+			client := Client{
+				vpnInterface: testCase.vpnInterface,
+				logger:       testCase.makeLogger(ctrl),
+				serverPort:   5351,
+			}
+			// The caller of connectionFor has to hold the mutex of the client.
+			connectionFor := func(gateway netip.Addr) (connection *net.UDPConn, err error) {
+				client.mutex.Lock()
+				defer client.mutex.Unlock()
+				return client.connectionFor(t.Context(), gateway)
+			}
 
-		connection, err := client.connectionFor(t.Context(), gateway)
-		require.NoError(t, err)
+			gatewayAddress := netip.AddrFrom4([4]byte{127, 0, 0, 1})
+			firstConnection, err := connectionFor(gatewayAddress)
+			require.NoError(t, err)
+			require.NotNil(t, firstConnection)
+			assert.Equal(t, "127.0.0.1:5351", firstConnection.RemoteAddr().String())
+			assert.Equal(t, testCase.boundInterface, getBoundInterface(t, firstConnection))
 
-		rawConnection, err := connection.SyscallConn()
-		require.NoError(t, err)
-		var boundInterface string
-		var getErr error
-		err = rawConnection.Control(func(fd uintptr) {
-			boundInterface, getErr = unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE)
+			secondConnection, err := connectionFor(gatewayAddress)
+			require.NoError(t, err)
+			assert.Same(t, firstConnection, secondConnection,
+				"a new connection has been opened for the same gateway")
+
+			otherGatewayAddress := netip.AddrFrom4([4]byte{127, 0, 0, 2})
+			otherConnection, err := connectionFor(otherGatewayAddress)
+			require.NoError(t, err)
+			assert.NotSame(t, firstConnection, otherConnection,
+				"the connection to the previous gateway has been reused")
+			assert.Equal(t, testCase.boundInterface, getBoundInterface(t, otherConnection))
+
+			_, err = firstConnection.Write([]byte{0, 0})
+			assert.ErrorIs(t, err, net.ErrClosed,
+				"the connection to the previous gateway has not been closed")
+
+			err = client.Close()
+			require.NoError(t, err)
+
+			_, err = connectionFor(otherGatewayAddress)
+			assert.ErrorContains(t, err, "client is closed")
 		})
-		require.NoError(t, err)
-		require.NoError(t, getErr)
-		assert.Equal(t, loopbackInterface, boundInterface)
+	}
+}
+
+func getBoundInterface(t *testing.T, connection *net.UDPConn) (interfaceName string) {
+	t.Helper()
+
+	rawConnection, err := connection.SyscallConn()
+	require.NoError(t, err)
+	var getErr error
+	err = rawConnection.Control(func(fd uintptr) {
+		interfaceName, getErr = unix.GetsockoptString(int(fd), unix.SOL_SOCKET, unix.SO_BINDTODEVICE)
 	})
-
-	t.Run("interface_not_found", func(t *testing.T) {
-		t.Parallel()
-
-		client := New("doesnotexist")
-		client.mutex.Lock()
-		defer client.mutex.Unlock()
-
-		_, err := client.connectionFor(t.Context(), gateway)
-		assert.ErrorIs(t, err, unix.ENODEV)
-	})
+	require.NoError(t, err)
+	require.NoError(t, getErr)
+	return interfaceName
 }

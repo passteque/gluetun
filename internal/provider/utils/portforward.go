@@ -13,7 +13,7 @@ type PortForwardObjects struct {
 	// Gateway is the VPN gateway IP address, used by Private Internet Access
 	// and ProtonVPN.
 	Gateway netip.Addr
-	// Interface is the VPN network interface name, used by ProtonVPN.
+	// Interface is the VPN network interface name.
 	Interface string
 	// InternalIP is the VPN internal IP address assigned, used by PrivateVPN.
 	InternalIP netip.Addr
