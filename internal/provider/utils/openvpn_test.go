@@ -51,6 +51,8 @@ func Test_OpenVPNConfig(t *testing.T) {
 			}
 
 			lines := OpenVPNConfig(providerSettings, connection, openvpnSettings, true)
+			assert.Contains(t, lines, "auth-retry none")
+			assert.NotContains(t, lines, "auth-retry nointeract")
 
 			for _, line := range testCase.findLines {
 				assert.Contains(t, lines, line)
