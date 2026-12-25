@@ -1,17 +1,20 @@
 package utils
 
 import (
+	"errors"
 	"net/http"
 	"net/netip"
 )
 
+var ErrPortForwardedChange = errors.New("external port changed")
+
 // PortForwardObjects contains fields that may or may not need to be set
 // depending on the port forwarding provider code.
 type PortForwardObjects struct {
-	// Logger is a logger, used by both Private Internet Access and ProtonVPN.
+	// Logger is a logger, used by Private Internet Access, ProtonVPN and NAT-PMP.
 	Logger Logger
-	// Gateway is the VPN gateway IP address, used by Private Internet Access
-	// and ProtonVPN.
+	// Gateway is the VPN gateway IP address, used by Private Internet Access,
+	// ProtonVPN and NAT-PMP.
 	Gateway netip.Addr
 	// InternalIP is the VPN internal IP address assigned, used by PrivateVPN.
 	InternalIP netip.Addr
@@ -30,7 +33,7 @@ type PortForwardObjects struct {
 	Username string
 	// Password is used by Private Internet Access for port forwarding.
 	Password string
-	// PortsCount is used by ProtonVPN for port forwarding.
+	// PortsCount is used by ProtonVPN and NAT-PMP for port forwarding.
 	PortsCount uint16
 }
 

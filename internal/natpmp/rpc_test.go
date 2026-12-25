@@ -3,6 +3,8 @@ package natpmp
 import (
 	"context"
 	"net/netip"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,6 +38,7 @@ func Test_Client_rpc(t *testing.T) {
 		exchanges                 []udpExchange
 		closedPort                bool
 		expectedResponse          []byte
+		errTarget                 error
 		errMessage                string
 	}{
 		"gateway_ip_unspecified": {
@@ -57,6 +60,7 @@ func Test_Client_rpc(t *testing.T) {
 			gateway:    netip.AddrFrom4([4]byte{127, 0, 0, 1}),
 			request:    []byte{0, 0},
 			maxRetries: 1,
+			errTarget:  os.ErrDeadlineExceeded,
 			errMessage: `connection failed: failed attempts: writing to connection: ` +
 				`write udp 127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: ` +
 				`i/o timeout \(try 1\)`,
@@ -70,6 +74,7 @@ func Test_Client_rpc(t *testing.T) {
 			exchanges: []udpExchange{
 				{request: []byte{0, 1}, close: true},
 			},
+			errTarget: os.ErrDeadlineExceeded,
 			errMessage: "connection failed: failed attempts: " +
 				"read udp 127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: i/o timeout \\(try 1\\)",
 		},
@@ -80,6 +85,7 @@ func Test_Client_rpc(t *testing.T) {
 			initialConnectionDuration: 50 * time.Millisecond,
 			maxRetries:                3,
 			closedPort:                true,
+			errTarget:                 syscall.ECONNREFUSED,
 			errMessage: "connection failed: failed attempts: " +
 				"read udp 127.0.0.1:[1-9][0-9]{0,4}->127.0.0.1:[1-9][0-9]{0,4}: " +
 				"recvfrom: connection refused \\(tries 1, 2, 3\\)",
@@ -263,6 +269,13 @@ func Test_Client_rpc(t *testing.T) {
 				assert.Regexp(t, "^"+testCase.errMessage+"$", err.Error())
 			} else {
 				assert.NoError(t, err)
+			}
+			if testCase.errTarget != nil {
+				// No attempt got an answer: the error is a connection failure
+				// wrapping the network error of the last attempt.
+				var connectionFailed *connectionFailedError
+				assert.ErrorAs(t, err, &connectionFailed)
+				assert.ErrorIs(t, err, testCase.errTarget)
 			}
 			assert.Equal(t, testCase.expectedResponse, response)
 		})

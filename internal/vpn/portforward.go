@@ -4,16 +4,24 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/qdm12/gluetun/internal/constants"
+	"github.com/qdm12/gluetun/internal/natpmp"
 	"github.com/qdm12/gluetun/internal/portforward"
 	"github.com/qdm12/gluetun/internal/portforward/service"
 	pfutils "github.com/qdm12/gluetun/internal/provider/utils"
 )
 
-func getPortForwarder(provider Provider, providers Providers, //nolint:ireturn
-	customPortForwarderName string,
+func getPortForwarder(provider Provider, allProviders Providers, //nolint:ireturn
+	implementation string,
 ) (portForwarder PortForwarder) {
-	if customPortForwarderName != "" {
-		provider = providers.Get(customPortForwarderName)
+	switch implementation {
+	case "": // the VPN provider's own code
+	case constants.NATPMP:
+		const connectionFailedHint = "check NAT-PMP is enabled for your connection, " +
+			"some providers need a username suffix such as @pf (hide.me) or +pmp"
+		return natpmp.NewPortForwarder(connectionFailedHint)
+	default:
+		provider = allProviders.Get(implementation)
 	}
 	portForwarder, ok := provider.(PortForwarder)
 	if ok {
