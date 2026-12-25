@@ -13,8 +13,7 @@ func (h *handler) isAuthorized(responseWriter http.ResponseWriter, request *http
 	}
 	basicAuth := request.Header.Get("Proxy-Authorization")
 	if basicAuth == "" {
-		responseWriter.Header().Set("Proxy-Authenticate", `Basic realm="Access to Gluetun over HTTP"`)
-		responseWriter.WriteHeader(http.StatusProxyAuthRequired)
+		requestAuthentication(responseWriter)
 		return false
 	}
 	b64UsernamePassword := strings.TrimPrefix(basicAuth, "Basic ")
@@ -22,7 +21,7 @@ func (h *handler) isAuthorized(responseWriter http.ResponseWriter, request *http
 	if err != nil {
 		h.logger.Info("Cannot decode Proxy-Authorization header value from " +
 			request.RemoteAddr + ": " + err.Error())
-		responseWriter.WriteHeader(http.StatusUnauthorized)
+		requestAuthentication(responseWriter)
 		return false
 	}
 	const expectedFields = 2
@@ -36,8 +35,13 @@ func (h *handler) isAuthorized(responseWriter http.ResponseWriter, request *http
 			usernamePassword[0], usernamePassword[1], request.RemoteAddr))
 		h.logger.Debug("username provided \"" + usernamePassword[0] +
 			"\" and password provided \"" + usernamePassword[1] + "\"")
-		responseWriter.WriteHeader(http.StatusUnauthorized)
+		requestAuthentication(responseWriter)
 		return false
 	}
 	return true
+}
+
+func requestAuthentication(responseWriter http.ResponseWriter) {
+	responseWriter.Header().Set("Proxy-Authenticate", `Basic realm="Access to Gluetun over HTTP"`)
+	responseWriter.WriteHeader(http.StatusProxyAuthRequired)
 }
