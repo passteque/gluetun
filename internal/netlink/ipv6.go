@@ -49,7 +49,7 @@ func (n *NetLink) IsIPv6Supported() (supported bool, err error) {
 // support.
 func isUnusableRouteType(routeType int) bool {
 	switch routeType {
-	case routeTypeUnreachable, routeTypeProhibit, routeTypeBlackhole:
+	case RouteTypeUnreachable, RouteTypeProhibit, RouteTypeBlackhole:
 		return true
 	default:
 		return false

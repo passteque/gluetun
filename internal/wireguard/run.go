@@ -115,7 +115,14 @@ func (w *Wireguard) Run(ctx context.Context, waitError chan<- error, ready chan<
 		return
 	}
 
-	// The IP rules must be removed last, after the link is deleted
+	err = addUnreachableRoutes(w.settings.AllowedIPs, w.settings.FirewallMark,
+		w.netlink, &closers)
+	if err != nil {
+		waitError <- fmt.Errorf("adding unreachable routes: %w", err)
+		return
+	}
+
+	// The IP rules must be removed after the link is deleted
 	// together with its addresses. Otherwise, once a rule is removed,
 	// packets of connections established through the tunnel would be
 	// routed out of the default route interface, with the tunnel

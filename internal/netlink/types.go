@@ -30,6 +30,7 @@ type Route struct {
 	Family    int
 	Table     int
 	Type      int
+	Scope     int
 }
 
 type Rule struct {

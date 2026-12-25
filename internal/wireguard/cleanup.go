@@ -59,10 +59,14 @@ const (
 	stepSix
 	// stepSeven closes the bind connection and the TUN device file.
 	stepSeven
-	// stepEight removes the IP rules. It is the last step, since removing a
-	// rule before the link and its addresses are gone makes packets of the
-	// connections established through the tunnel leave through the default
-	// route interface with the tunnel address as source, leaking outside
-	// the VPN (the firewall accepts established connections).
+	// stepEight removes the IP rules, after the link is deleted. Indeed
+	// removing a rule before the link and its addresses are gone makes
+	// packets of the connections established through the tunnel leave
+	// through the default route interface with the tunnel address as
+	// source, leaking outside the VPN (the firewall accepts established
+	// connections).
 	stepEight
+	// stepNine removes the unreachable routes of the firewall mark table,
+	// once the IP rules have been removed.
+	stepNine
 )

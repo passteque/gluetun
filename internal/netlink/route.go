@@ -52,6 +52,7 @@ func netlinkRouteToRoute(netlinkRoute netlink.Route) (route Route) {
 		Family:    netlinkRoute.Family,
 		Table:     netlinkRoute.Table,
 		Type:      netlinkRoute.Type,
+		Scope:     int(netlinkRoute.Scope),
 	}
 }
 
@@ -65,5 +66,6 @@ func routeToNetlinkRoute(route Route) (netlinkRoute netlink.Route) {
 		Family:    route.Family,
 		Table:     route.Table,
 		Type:      route.Type,
+		Scope:     netlink.Scope(route.Scope), //nolint:gosec // scope values fit in 8 bits, see RT_SCOPE_*
 	}
 }

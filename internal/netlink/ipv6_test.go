@@ -13,9 +13,9 @@ func Test_isUnusableRouteType(t *testing.T) {
 		routeType int
 		expected  bool
 	}{
-		"unreachable": {routeTypeUnreachable, true},
-		"prohibit":    {routeTypeProhibit, true},
-		"blackhole":   {routeTypeBlackhole, true},
+		"unreachable": {RouteTypeUnreachable, true},
+		"prohibit":    {RouteTypeProhibit, true},
+		"blackhole":   {RouteTypeBlackhole, true},
 		// Linux route types that can deliver packets, see
 		// include/uapi/linux/rtnetlink.h.
 		"unspecified": {0, false},

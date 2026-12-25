@@ -2,6 +2,7 @@ package wireguard
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"strings"
 
@@ -51,4 +52,52 @@ func (w *Wireguard) addRoute(link netlink.Link, dst netip.Prefix,
 	}
 
 	return err
+}
+
+// addUnreachableRoutes adds an unreachable route for each destination, with
+// the lowest priority so the route through the Wireguard link is preferred.
+// The kernel removes the routes of a link as soon as the link is down, while
+// its IPv4 addresses are still assigned. Without another route for the
+// destination in the table, packets of connections established through the
+// tunnel would be routed by the main table out of the default route
+// interface, and leak outside the VPN.
+func addUnreachableRoutes(destinations []netip.Prefix, firewallMark uint32,
+	netlinker NetLinker, closers *closers,
+) error {
+	seen := make(map[netip.Prefix]struct{}, len(destinations))
+	for _, destination := range destinations {
+		destination = destination.Masked()
+		_, duplicate := seen[destination]
+		if duplicate {
+			continue
+		}
+		seen[destination] = struct{}{}
+
+		family := netlink.FamilyV4
+		if destination.Addr().Is6() {
+			family = netlink.FamilyV6
+		}
+		// The kernel route priority is a 32 bits unsigned integer, but the
+		// netlink library uses an int, which is 32 bits on 32 bits platforms.
+		// Therefore math.MaxInt32 is the lowest priority representable on
+		// every supported platform.
+		const lowestPriority = math.MaxInt32
+		route := netlink.Route{
+			Dst:      destination,
+			Priority: lowestPriority,
+			Family:   family,
+			Table:    int(firewallMark),
+			Type:     netlink.RouteTypeUnreachable,
+			Scope:    netlink.ScopeNowhere,
+		}
+		err := netlinker.RouteReplace(route)
+		if err != nil {
+			return fmt.Errorf("replacing unreachable route for destination %s: %w",
+				destination, err)
+		}
+		closers.add("removing unreachable route", stepNine, func() error {
+			return netlinker.RouteDel(route)
+		})
+	}
+	return nil
 }
