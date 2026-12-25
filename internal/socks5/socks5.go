@@ -177,6 +177,7 @@ func (c *socksConn) handleConnectRequest(ctx context.Context,
 		if err != nil {
 			err = fmt.Errorf("from backend to client: %w", err)
 		}
+		closeWrite(c.clientConn)
 		errc <- err
 	}()
 	go func() {
@@ -184,16 +185,34 @@ func (c *socksConn) handleConnectRequest(ctx context.Context,
 		if err != nil {
 			err = fmt.Errorf("from client to backend: %w", err)
 		}
+		closeWrite(destinationConn)
 		errc <- err
 	}()
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
-		_ = destinationConn.Close()
-		_ = c.clientConn.Close()
-		return nil
+	// Wait for both directions, since a peer can be done sending and still be receiving.
+	for range capacity {
+		select {
+		case err := <-errc:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			_ = destinationConn.Close()
+			_ = c.clientConn.Close()
+			return nil
+		}
 	}
+	return nil
+}
+
+// closeWrite tells the peer there is no more data to receive, and leaves
+// the connection open for reading if it supports it.
+func closeWrite(connection net.Conn) {
+	tcpConnection, ok := connection.(*net.TCPConn)
+	if !ok {
+		_ = connection.Close()
+		return
+	}
+	_ = tcpConnection.CloseWrite()
 }
 
 func (c *socksConn) handleUDPAssociateRequest(ctx context.Context,
