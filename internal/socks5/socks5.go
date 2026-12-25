@@ -170,13 +170,14 @@ func (c *socksConn) handleConnectRequest(ctx context.Context,
 		return fmt.Errorf("writing successful %s response: %w", request.command, err)
 	}
 
-	const capacity = 2 // if one goroutine fails, we don't want to leak the other one
-	errc := make(chan error, capacity)
+	const copies = 2 // number of copy goroutines; if one fails, we don't want to leak the other one
+	errc := make(chan error, copies)
 	go func() {
 		_, err := io.Copy(c.clientConn, destinationConn)
 		if err != nil {
 			err = fmt.Errorf("from backend to client: %w", err)
 		}
+		closeWrite(c.clientConn)
 		errc <- err
 	}()
 	go func() {
@@ -184,16 +185,35 @@ func (c *socksConn) handleConnectRequest(ctx context.Context,
 		if err != nil {
 			err = fmt.Errorf("from client to backend: %w", err)
 		}
+		closeWrite(destinationConn)
 		errc <- err
 	}()
-	select {
-	case err := <-errc:
-		return err
-	case <-ctx.Done():
-		_ = destinationConn.Close()
-		_ = c.clientConn.Close()
-		return nil
+	// Wait for both directions, since a peer can be done sending and still be receiving.
+	for range copies {
+		select {
+		case err := <-errc:
+			if err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			_ = destinationConn.Close()
+			_ = c.clientConn.Close()
+			return nil
+		}
 	}
+	return nil
+}
+
+// closeWrite tells the peer there is no more data to receive. It falls back
+// to closing the whole connection when the transport does not support a
+// half-close.
+func closeWrite(connection net.Conn) {
+	halfCloser, ok := connection.(interface{ CloseWrite() error })
+	if !ok {
+		_ = connection.Close()
+		return
+	}
+	_ = halfCloser.CloseWrite()
 }
 
 func (c *socksConn) handleUDPAssociateRequest(ctx context.Context,
