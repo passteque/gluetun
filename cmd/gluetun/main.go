@@ -253,6 +253,21 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		return err
 	}
 
+	// Detected before the firewall is enabled, since the firewall drops the
+	// outbound probes of the IPv6 internet access check.
+	ipv6Supported, err := netLinker.IsIPv6Supported()
+	if err != nil {
+		return fmt.Errorf("checking for IPv6 support: %w", err)
+	}
+
+	// Provider IPv6 endpoints are unreachable without IPv6 access to the
+	// Internet, even when the IPv6 stack is supported, e.g. on a host with
+	// link local addresses only.
+	ipv6Internet := false
+	if ipv6Supported {
+		ipv6Internet = netLinker.IsIPv6Internet(ctx)
+	}
+
 	firewallLogger := logger.New(log.SetComponent("firewall"))
 	if *allSettings.Firewall.Debug { // To remove in v4
 		firewallLogger.Patch(log.SetLevel(log.LevelDebug))
@@ -278,11 +293,6 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	storage, err := storage.New(storageLogger, *allSettings.Storage.Filepath)
 	if err != nil {
 		return err
-	}
-
-	ipv6Supported, err := netLinker.IsIPv6Supported()
-	if err != nil {
-		return fmt.Errorf("checking for IPv6 support: %w", err)
 	}
 
 	err = allSettings.Validate(storage, ipv6Supported, logger)
@@ -469,7 +479,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		httpClient, unzipper, parallelResolver, openvpnFileExtractor, allSettings.Updater)
 
 	vpnLogger := logger.New(log.SetComponent("vpn"))
-	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6Supported, allSettings.Firewall.VPNInputPorts,
+	vpnLooper := vpn.NewLoop(allSettings.VPN, ipv6Supported, ipv6Internet, allSettings.Firewall.VPNInputPorts,
 		providers, storage, allSettings.Health, healthChecker, healthcheckServer, ovpnConf, netLinker, firewallConf,
 		routingConf, portForwardLooper, cmder, publicIPLooper, dnsLooper, vpnLogger, httpClient,
 		buildInfo, *allSettings.Version.Enabled)
@@ -640,6 +650,7 @@ type netLinker interface {
 	Linker
 	IsWireguardSupported() bool
 	IsIPv6Supported() (ok bool, err error)
+	IsIPv6Internet(ctx context.Context) (supported bool)
 	PatchLoggerLevel(level log.Level)
 }
 

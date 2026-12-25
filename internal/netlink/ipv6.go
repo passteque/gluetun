@@ -1,7 +1,11 @@
 package netlink
 
 import (
+	"context"
 	"fmt"
+	"net"
+	"net/netip"
+	"time"
 )
 
 func (n *NetLink) IsIPv6Supported() (supported bool, err error) {
@@ -42,6 +46,40 @@ func (n *NetLink) IsIPv6Supported() (supported bool, err error) {
 	n.debugLogger.Debugf("IPv6 is not supported after searching %d routes",
 		len(routes))
 	return false, nil
+}
+
+// IsIPv6Internet reports if the Internet is reachable through IPv6, tested by
+// dialing well-known IPv6 addresses over TCP. IPv6 routes are not enough:
+// link local routes exist on every IPv6 enabled interface of a host without
+// IPv6 access to the Internet, for which a VPN tunnel is what brings IPv6 to
+// its containers. Only a successful dial proves IPv6 access to the Internet,
+// and IPv6 VPN endpoints are unreachable without it.
+//
+// It must be called before the firewall is enabled, since the firewall drops
+// the outbound traffic it probes.
+func (n *NetLink) IsIPv6Internet(ctx context.Context) (supported bool) {
+	const protocol = "tcp"
+	const dialTimeout = time.Second
+	dialer := &net.Dialer{Timeout: dialTimeout}
+	for _, checkAddress := range [...]netip.AddrPort{
+		netip.MustParseAddrPort("[2606:4700:4700::1111]:53"), // Cloudflare
+		netip.MustParseAddrPort("[2001:4860:4860::8888]:53"), // Google
+	} {
+		conn, err := dialer.DialContext(ctx, protocol, checkAddress.String())
+		if err != nil {
+			n.debugLogger.Debugf("IPv6 query to %s failed: %s", checkAddress, err)
+			continue
+		}
+		err = conn.Close()
+		if err != nil {
+			n.debugLogger.Debugf("closing connection to %s: %s", checkAddress, err)
+		}
+		n.debugLogger.Debugf("IPv6 internet is accessible")
+		return true
+	}
+
+	n.debugLogger.Debugf("IPv6 internet is not accessible")
+	return false
 }
 
 // isUnusableRouteType reports whether a route of the given type can

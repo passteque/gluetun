@@ -15,7 +15,7 @@ import (
 // It returns a serverName for port forwarding (PIA) and an error if it fails.
 func setupOpenVPN(ctx context.Context, fw Firewall,
 	openvpnConf OpenVPN, providerConf provider.Provider,
-	settings settings.VPN, ipv6Supported bool, starter CmdStarter,
+	settings settings.VPN, ipv6Supported, ipv6Internet bool, starter CmdStarter,
 	logger openvpn.Logger) (runner *openvpn.Runner, connection models.Connection, err error,
 ) {
 	err = tun.Setup()
@@ -23,7 +23,8 @@ func setupOpenVPN(ctx context.Context, fw Firewall,
 		return nil, models.Connection{}, fmt.Errorf("setting up tun device: %w", err)
 	}
 
-	connection, err = providerConf.GetConnection(settings.Provider.ServerSelection, ipv6Supported)
+	// IPv6 endpoints are unreachable without IPv6 access to the Internet.
+	connection, err = providerConf.GetConnection(settings.Provider.ServerSelection, ipv6Internet)
 	if err != nil {
 		return nil, models.Connection{}, fmt.Errorf("finding a valid server connection: %w", err)
 	}

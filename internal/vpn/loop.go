@@ -24,6 +24,7 @@ type Loop struct {
 	buildInfo     models.BuildInformation
 	versionInfo   bool
 	ipv6Supported bool
+	ipv6Internet  bool
 	vpnInputPorts []uint16 // TODO make changeable through stateful firewall
 	// Configurators
 	openvpnConf OpenVPN
@@ -52,7 +53,7 @@ const (
 	defaultBackoffTime = 15 * time.Second
 )
 
-func NewLoop(vpnSettings settings.VPN, ipv6Supported bool, vpnInputPorts []uint16,
+func NewLoop(vpnSettings settings.VPN, ipv6Supported, ipv6Internet bool, vpnInputPorts []uint16,
 	providers Providers, storage Storage, healthSettings settings.Health,
 	healthChecker HealthChecker, healthServer HealthServer, openvpnConf OpenVPN,
 	netLinker NetLinker, fw Firewall, routing Routing,
@@ -85,6 +86,7 @@ func NewLoop(vpnSettings settings.VPN, ipv6Supported bool, vpnInputPorts []uint1
 		buildInfo:      buildInfo,
 		versionInfo:    versionInfo,
 		ipv6Supported:  ipv6Supported,
+		ipv6Internet:   ipv6Internet,
 		vpnInputPorts:  vpnInputPorts,
 		openvpnConf:    openvpnConf,
 		netLinker:      netLinker,
