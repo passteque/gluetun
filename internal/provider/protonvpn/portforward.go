@@ -25,7 +25,7 @@ func (p *Provider) PortForward(ctx context.Context, objects utils.PortForwardObj
 		return nil, nil //nolint:nilnil
 	}
 
-	client := natpmp.New()
+	client := natpmp.New(objects.Interface)
 	defer func() { _ = client.Close() }()
 
 	_, externalIPv4Address, err := client.ExternalAddress(ctx, objects.Gateway)
@@ -129,7 +129,7 @@ func checkLifetime(logger utils.Logger, protocol string,
 func (p *Provider) KeepPortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (err error) {
-	client := natpmp.New()
+	client := natpmp.New(objects.Interface)
 	defer func() { _ = client.Close() }()
 
 	const refreshTimeout = 45 * time.Second

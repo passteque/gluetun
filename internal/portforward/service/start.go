@@ -36,6 +36,7 @@ func (s *Service) Start(ctx context.Context) (runError <-chan error, err error) 
 	obj := utils.PortForwardObjects{
 		Logger:         s.logger,
 		Gateway:        gateway,
+		Interface:      s.settings.Interface,
 		InternalIP:     internalIP,
 		Client:         s.client,
 		ServerIP:       s.settings.ServerIP,

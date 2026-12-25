@@ -14,11 +14,12 @@ func Test_New(t *testing.T) {
 	t.Parallel()
 
 	expectedClient := &Client{
+		vpnInterface:              "tun0",
 		serverPort:                5351,
 		initialConnectionDuration: 250 * time.Millisecond,
 		maxRetries:                9,
 	}
-	client := New()
+	client := New("tun0")
 	assert.Equal(t, expectedClient, client)
 }
 
@@ -34,7 +35,7 @@ func Test_Client_connectionFor(t *testing.T) {
 	connectionFor := func(gateway netip.Addr) (connection *net.UDPConn, err error) {
 		client.mutex.Lock()
 		defer client.mutex.Unlock()
-		return client.connectionFor(gateway)
+		return client.connectionFor(t.Context(), gateway)
 	}
 
 	firstConnection, err := connectionFor(gatewayAddress)
@@ -88,7 +89,7 @@ func Test_Client_Close(t *testing.T) {
 
 			if testCase.openConnection {
 				client.mutex.Lock()
-				_, err := client.connectionFor(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
+				_, err := client.connectionFor(t.Context(), netip.AddrFrom4([4]byte{127, 0, 0, 1}))
 				client.mutex.Unlock()
 				require.NoError(t, err)
 			}

@@ -1,6 +1,7 @@
 package natpmp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -22,6 +23,8 @@ import (
 // Close has to be called when the client is not used anymore, to close the
 // underlying UDP connection.
 type Client struct {
+	// vpnInterface is the network interface the requests are sent through.
+	vpnInterface              string
 	serverPort                uint16
 	initialConnectionDuration time.Duration
 	maxRetries                uint
@@ -34,14 +37,16 @@ type Client struct {
 	closed     bool
 }
 
-// New creates a new NAT-PMP client.
-func New() (client *Client) {
+// New creates a new NAT-PMP client sending its requests through the VPN
+// interface given, whatever the routing rules are for the gateway address.
+func New(vpnInterface string) (client *Client) {
 	const natpmpPort = 5351
 
 	// Parameters described in https://www.ietf.org/rfc/rfc6886.html#section-3.1
 	const initialConnectionDuration = 250 * time.Millisecond
 	const maxTries = 9 // 64 seconds
 	return &Client{
+		vpnInterface:              vpnInterface,
 		serverPort:                natpmpPort,
 		initialConnectionDuration: initialConnectionDuration,
 		maxRetries:                maxTries,
@@ -65,7 +70,7 @@ func (c *Client) Close() (err error) {
 // connectionFor returns the UDP connection to the gateway, opening one the
 // first time it is needed, and replacing it when the gateway has changed.
 // The caller has to hold the mutex.
-func (c *Client) connectionFor(gateway netip.Addr) (connection *net.UDPConn, err error) {
+func (c *Client) connectionFor(ctx context.Context, gateway netip.Addr) (connection *net.UDPConn, err error) {
 	if c.closed {
 		return nil, errors.New("client is closed")
 	}
@@ -78,11 +83,9 @@ func (c *Client) connectionFor(gateway netip.Addr) (connection *net.UDPConn, err
 	}
 
 	if c.connection == nil {
-		gatewayAddress := &net.UDPAddr{
-			IP:   gateway.AsSlice(),
-			Port: int(c.serverPort),
-		}
-		connection, err = net.DialUDP("udp", nil, gatewayAddress)
+		dialer := net.Dialer{Control: bindToInterface(c.vpnInterface)}
+		gatewayAddress := netip.AddrPortFrom(gateway, c.serverPort)
+		connection, err = dialer.DialUDP(ctx, "udp", netip.AddrPort{}, gatewayAddress)
 		if err != nil {
 			return nil, fmt.Errorf("dialing udp: %w", err)
 		}
