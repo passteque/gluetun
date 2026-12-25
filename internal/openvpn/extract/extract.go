@@ -24,9 +24,7 @@ func extractDataFromLines(lines []string) (
 		if connection.IP.IsValid() && line == "</connection>" {
 			// Lines after a connection block do not apply to its remote line.
 			break
-		}
-
-		if connection.Protocol != "" && connection.IP.IsValid() && !strings.HasPrefix(line, "port ") {
+		} else if connection.Protocol != "" && connection.IP.IsValid() && !strings.HasPrefix(line, "port ") {
 			// Only the port is missing, and it can be set by a port line
 			// located after the remote line.
 			continue
