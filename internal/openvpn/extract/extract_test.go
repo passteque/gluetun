@@ -62,6 +62,64 @@ func Test_extractDataFromLines(t *testing.T) {
 				Protocol: constants.UDP,
 			},
 		},
+		"port after remote": {
+			lines: []string{"proto udp", "remote 1.2.3.4", "port 51820"},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     51820,
+				Protocol: constants.UDP,
+			},
+		},
+		"port after multiple remotes": {
+			lines: []string{"proto udp", "remote 1.2.3.4", "remote 5.2.3.4 443 tcp", "remote domain.com", "port 51820"},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     51820,
+				Protocol: constants.UDP,
+			},
+		},
+		"port after remote with port": {
+			lines: []string{"proto udp", "remote 1.2.3.4 443", "port 51820"},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     443,
+				Protocol: constants.UDP,
+			},
+		},
+		"port in other connection block": {
+			lines: []string{
+				"proto udp",
+				"<connection>", "remote 1.2.3.4", "</connection>",
+				"<connection>", "remote 5.2.3.4", "port 51820", "</connection>",
+			},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1194,
+				Protocol: constants.UDP,
+			},
+		},
+		"port in other connection block without protocol": {
+			lines: []string{
+				"<connection>", "remote 1.2.3.4", "</connection>",
+				"<connection>", "remote 5.2.3.4", "port 51820", "</connection>",
+			},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1194,
+				Protocol: constants.UDP,
+			},
+		},
+		"remote with port and protocol in other connection block": {
+			lines: []string{
+				"<connection>", "remote 1.2.3.4", "</connection>",
+				"<connection>", "remote 5.2.3.4 443 tcp", "</connection>",
+			},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1194,
+				Protocol: constants.UDP,
+			},
+		},
 		"leading_whitespace": {
 			lines: []string{"  proto tcp", "\tremote 1.2.3.4 443 tcp"},
 			connection: models.Connection{
