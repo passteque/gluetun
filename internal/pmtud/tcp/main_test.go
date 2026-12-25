@@ -9,11 +9,13 @@
 package tcp
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -44,9 +46,11 @@ const privateNetnsEnv = "GLUETUN_TEST_PRIVATE_NETNS"
 // The tests are therefore run by a second copy of the test binary, whose every
 // thread descends from the one created in the new namespace.
 //
-// Without unshare(1), for example in a container which does not install it, the
-// tests run as they always did. The containers of the continuous integration
-// each get their own network namespace, so nothing is leaked there.
+// Without unshare(1), or when the runtime refuses the creation of a namespace,
+// for example in the test containers of the continuous integration which run
+// under a seccomp profile denying unprivileged user namespaces, the tests run
+// as they always did. Those containers each get their own network namespace,
+// so nothing is leaked there.
 func TestMain(m *testing.M) {
 	if os.Getenv(privateNetnsEnv) == "1" {
 		err := setUpLoopback()
@@ -66,12 +70,45 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 
+	err = probePrivateNetns(unsharePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: running the tests in the network namespace of the host,"+
+			" which the iptables rules of the probes modify\n", err)
+
+		os.Exit(m.Run())
+	}
+
 	code, err := runInPrivateNetns(unsharePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "running the tests in a private network namespace:", err)
 	}
 
 	os.Exit(code)
+}
+
+// probePrivateNetns asks unshare(1) to create the private namespace and to run
+// a command which does nothing in it, to check the kernel and the runtime allow
+// it before running the whole suite through it. The test containers of the
+// continuous integration run under a seccomp profile which refuses the
+// CLONE_NEWUSER flag of unprivileged user namespaces, and without CAP_SYS_ADMIN
+// the CLONE_NEWNET flag is refused too, both with EPERM. The error carries the
+// message of unshare(1), which names the refused flags and their number.
+func probePrivateNetns(unsharePath string) (err error) {
+	probeCmd := exec.Command(unsharePath, "-r", "-n", "--", "/bin/sh", "-c", "exit 0")
+	stderr := new(bytes.Buffer)
+	probeCmd.Stderr = stderr
+
+	err = probeCmd.Run()
+	if err == nil {
+		return nil
+	}
+
+	message := strings.TrimSpace(stderr.String())
+	if message == "" {
+		return fmt.Errorf("probing the creation of a private network namespace with %s: %w", unsharePath, err)
+	}
+
+	return fmt.Errorf("probing the creation of a private network namespace with %s: %w: %s", unsharePath, err, message)
 }
 
 // runInPrivateNetns executes the test binary again, with unshare(1), and
