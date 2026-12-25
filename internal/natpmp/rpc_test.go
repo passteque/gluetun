@@ -250,7 +250,6 @@ func Test_Client_rpc(t *testing.T) {
 			}
 
 			client := Client{
-				logger:                    noopLogger{},
 				serverPort:                serverPort,
 				initialConnectionDuration: testCase.initialConnectionDuration,
 				maxRetries:                testCase.maxRetries,

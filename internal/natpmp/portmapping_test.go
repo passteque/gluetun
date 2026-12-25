@@ -117,7 +117,6 @@ func Test_Client_AddPortMapping(t *testing.T) {
 			remoteAddress := launchUDPServer(t, testCase.exchanges)
 
 			client := Client{
-				logger:                    noopLogger{},
 				serverPort:                uint16(remoteAddress.Port), //nolint:gosec
 				initialConnectionDuration: testCase.initialConnectionDuration,
 				maxRetries:                1,

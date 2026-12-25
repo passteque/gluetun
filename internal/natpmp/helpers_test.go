@@ -13,10 +13,6 @@ import (
 // enough for slow machines for local UDP server.
 const initialConnectionDuration = 3 * time.Second
 
-type noopLogger struct{}
-
-func (noopLogger) Debug(string) {}
-
 type udpExchange struct {
 	request  []byte
 	response []byte

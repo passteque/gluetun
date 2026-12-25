@@ -4,10 +4,13 @@ package natpmp
 
 import (
 	"errors"
-	"fmt"
 	"syscall"
 )
 
-func bindToInterface(syscall.RawConn, string) error {
-	return fmt.Errorf("%w: %w", errInterfaceBind, errors.ErrUnsupported)
+func bindToInterface(_ syscall.RawConn, interfaceName string) (err error) {
+	// As on Linux, an empty interface name does not bind the socket.
+	if interfaceName == "" {
+		return nil
+	}
+	return errors.New("not supported on this platform")
 }

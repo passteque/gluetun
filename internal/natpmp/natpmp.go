@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-var errInterfaceBind = errors.New("cannot bind socket to network interface")
-
 // Client is a NAT-PMP protocol client.
 //
 // All its requests share a single UDP connection to the gateway, serialized
@@ -88,16 +86,14 @@ func (c *Client) connectionFor(ctx context.Context, gateway netip.Addr) (connect
 
 	if c.connection == nil {
 		dialer := net.Dialer{
-			Control: func(_, _ string, connection syscall.RawConn) error {
-				err := bindToInterface(connection, c.vpnInterface)
-				if errors.Is(err, errInterfaceBind) {
+			Control: func(_, _ string, rawConnection syscall.RawConn) error {
+				err := bindToInterface(rawConnection, c.vpnInterface)
+				if err != nil {
 					// The routing rules are enough as long as the gateway is not in
 					// an outbound subnet.
-					c.logger.Debug(fmt.Sprintf("NAT-PMP requests might not go through VPN interface %s: %s",
-						c.vpnInterface, err))
-					return nil
+					c.logger.Warn(fmt.Sprintf("binding to VPN interface %s failed: %s", c.vpnInterface, err))
 				}
-				return err
+				return nil
 			},
 		}
 		gatewayAddress := netip.AddrPortFrom(gateway, c.serverPort)

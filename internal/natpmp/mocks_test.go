@@ -39,14 +39,14 @@ func (m *MockLogger) EXPECT() *MockLoggerMockRecorder {
 	return m.recorder
 }
 
-// Debug mocks base method.
-func (m *MockLogger) Debug(s string) {
+// Warn mocks base method.
+func (m *MockLogger) Warn(s string) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Debug", s)
+	m.ctrl.Call(m, "Warn", s)
 }
 
-// Debug indicates an expected call of Debug.
-func (mr *MockLoggerMockRecorder) Debug(s any) *gomock.Call {
+// Warn indicates an expected call of Warn.
+func (mr *MockLoggerMockRecorder) Warn(s any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Debug", reflect.TypeOf((*MockLogger)(nil).Debug), s)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Warn", reflect.TypeOf((*MockLogger)(nil).Warn), s)
 }
