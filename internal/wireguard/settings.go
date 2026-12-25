@@ -12,6 +12,10 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
+// defaultImplementation selects the kernel implementation when the kernel
+// supports WireGuard, and the userspace implementation otherwise.
+const defaultImplementation = "auto"
+
 type Settings struct {
 	// Interface name for the Wireguard interface.
 	// It defaults to wg0 if unset.
@@ -83,7 +87,6 @@ func (s *Settings) SetDefaults() {
 	}
 
 	if s.Implementation == "" {
-		const defaultImplementation = "auto"
 		s.Implementation = defaultImplementation
 	}
 }
@@ -178,7 +181,7 @@ func (s *Settings) Check() (err error) {
 	}
 
 	switch s.Implementation {
-	case "auto", "kernelspace", "userspace":
+	case defaultImplementation, "kernelspace", "userspace":
 	default:
 		return fmt.Errorf("%w: %s", ErrImplementationInvalid, s.Implementation)
 	}
@@ -267,7 +270,7 @@ func (s Settings) ToLines(settings ToLinesSettings) (lines []string) {
 		lines = append(lines, fieldPrefix+"Rule priority: "+fmt.Sprint(s.RulePriority))
 	}
 
-	if s.Implementation != "auto" {
+	if s.Implementation != defaultImplementation {
 		lines = append(lines, fieldPrefix+"Implementation: "+s.Implementation)
 	}
 
