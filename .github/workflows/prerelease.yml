@@ -1,0 +1,101 @@
+name: Monthly pre-release
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  prerelease:
+    # Forks can only run this manually
+    if: github.repository == 'passteque/gluetun' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Find what to release
+        id: next
+        run: |
+          # Days since the last feature release, release candidates included:
+          # v3.42.0 and v3.42.0-rc1 count, v3.41.4 and v3.41.4-rc1 do not.
+          days="$(gh release list --exclude-drafts --limit 100 --json tagName,publishedAt --jq '
+            [.[] | select(.tagName | test("^v[0-9]+\\.[0-9]+\\.0(-rc[0-9]+)?$")) | .publishedAt | fromdate]
+            | if length == 0 then "" else (now - max) / 86400 | floor end')"
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ -n "$days" ] && [ "$days" -lt 30 ]; then
+            echo "::notice::the last feature release is only $days days old"
+            exit 0
+          fi
+
+          # Release the tip of the default branch: the workflow token cannot tag an older
+          # commit if workflow files changed since.
+          commit="$(git rev-parse HEAD)"
+
+          # The CI only runs on some file paths, so its last run can be for an older commit
+          read -r tested conclusion <<< "$(gh run list --workflow ci.yml --branch "$BRANCH" --event push \
+            --limit 1 --json headSha,conclusion --jq '.[0] | "\(.headSha) \(.conclusion)"')"
+          if [ "$conclusion" != "success" ]; then
+            echo "::warning::the last CI run on $BRANCH did not succeed, not releasing"
+            exit 0
+          fi
+
+          # For example v3.42.0 if the last stable release is v3.41.3
+          stable="$(git tag --list --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)"
+          IFS=. read -r major minor _ <<< "$stable"
+          next="$major.$((minor + 1)).0"
+
+          # v3.42.0-rc1 if there is no release candidate yet, v3.42.0-rc2 after v3.42.0-rc1, etc.
+          candidate="$(git tag --list "$next-rc*" --sort=-version:refname | head -n 1)"
+          previous="${candidate:-$stable}"
+          number=1
+          if [ -n "$candidate" ]; then
+            number="$((${candidate##*-rc} + 1))"
+          fi
+
+          if git merge-base --is-ancestor "$tested" "$previous"; then
+            echo "::notice::nothing new to release since $previous"
+            exit 0
+          fi
+
+          {
+            echo "commit=$commit"
+            echo "previous=$previous"
+            echo "tag=$next-rc$number"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write release notes
+        if: steps.next.outputs.tag != ''
+        env:
+          COMMIT: ${{ steps.next.outputs.commit }}
+          PREVIOUS: ${{ steps.next.outputs.previous }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          {
+            printf 'Automated pre-release of the %s branch, for testing before the next stable release.\n\n' "$BRANCH"
+            git log --no-merges --format='- %s (%h)' "$PREVIOUS..$COMMIT"
+            printf '\n'
+            echo "**All changes**: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$PREVIOUS...$TAG"
+          } > "$RUNNER_TEMP/notes.md"
+
+      - name: Publish pre-release
+        if: steps.next.outputs.tag != ''
+        env:
+          COMMIT: ${{ steps.next.outputs.commit }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          gh release create "$TAG" --target "$COMMIT" --title "$TAG" --prerelease \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          # A release created with the workflow token does not trigger the CI workflow,
+          # so trigger it to test the tag, and build and push its image.
+          gh workflow run ci.yml --ref "$TAG"
