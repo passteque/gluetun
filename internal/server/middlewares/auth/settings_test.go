@@ -19,7 +19,7 @@ func Test_Role_Validate(t *testing.T) {
 				Auth:   AuthNone,
 				Routes: []string{"GET /v1/vpn/status", "/v1/portforward"},
 			},
-			errMessage: `route 2 of 2: route is not in the format "HTTP_METHOD PATH": /v1/portforward`,
+			errMessage: `route 2 of 2: route is not in the format "<http method> <path>": "/v1/portforward"`,
 		},
 		"route_empty": {
 			role: Role{
@@ -27,7 +27,7 @@ func Test_Role_Validate(t *testing.T) {
 				Auth:   AuthNone,
 				Routes: []string{""},
 			},
-			errMessage: `route 1 of 1: route is not in the format "HTTP_METHOD PATH": `,
+			errMessage: `route 1 of 1: route is not in the format "<http method> <path>": ""`,
 		},
 		"route_path_not_supported": {
 			role: Role{
