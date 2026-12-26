@@ -21,6 +21,16 @@ func extractDataFromLines(lines []string) (
 		if hashSymbolIndex >= 0 {
 			line = line[:hashSymbolIndex]
 		}
+		line = strings.TrimSpace(line)
+
+		if connection.IP.IsValid() && line == "</connection>" {
+			// Lines after a connection block do not apply to its remote line.
+			break
+		} else if connection.Protocol != "" && connection.IP.IsValid() && !strings.HasPrefix(line, "port ") {
+			// Only the port is missing, and it can be set by a port line
+			// located after the remote line.
+			continue
+		}
 
 		ip, port, protocol, err := extractDataFromLine(line)
 		if err != nil {
@@ -29,7 +39,7 @@ func extractDataFromLines(lines []string) (
 
 		connection.UpdateEmptyWith(ip, port, protocol)
 
-		if connection.Protocol != "" && connection.IP.IsValid() {
+		if connection.Protocol != "" && connection.IP.IsValid() && connection.Port != 0 {
 			break
 		}
 	}
