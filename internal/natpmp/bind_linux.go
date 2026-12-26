@@ -19,9 +19,8 @@ func bindToInterface(rawConnection syscall.RawConn, interfaceName string) (err e
 	})
 	if err != nil {
 		return fmt.Errorf("controlling socket: %w", err)
-	}
-	if bindErr != nil {
-		return fmt.Errorf("setting SO_BINDTODEVICE socket option: %w", bindErr)
+	} else if bindErr != nil {
+		return fmt.Errorf("binding socket to interface: %w", bindErr)
 	}
 	return nil
 }

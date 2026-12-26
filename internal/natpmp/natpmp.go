@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -87,13 +88,7 @@ func (c *Client) connectionFor(ctx context.Context, gateway netip.Addr) (connect
 	if c.connection == nil {
 		dialer := net.Dialer{
 			Control: func(_, _ string, rawConnection syscall.RawConn) error {
-				err := bindToInterface(rawConnection, c.vpnInterface)
-				if err != nil {
-					// The routing rules are enough as long as the gateway is not in
-					// an outbound subnet.
-					c.logger.Warn(fmt.Sprintf("binding to VPN interface %s failed: %s", c.vpnInterface, err))
-				}
-				return nil
+				return c.bindControl(rawConnection)
 			},
 		}
 		gatewayAddress := netip.AddrPortFrom(gateway, c.serverPort)
@@ -106,6 +101,26 @@ func (c *Client) connectionFor(ctx context.Context, gateway netip.Addr) (connect
 	}
 
 	return c.connection, nil
+}
+
+// bindControl binds the socket of the raw connection to the VPN interface.
+// On failure the connection is still established, it just is not bound to the
+// VPN interface and uses whatever the routing table specifies, which is enough
+// as long as the gateway is not in an outbound subnet.
+func (c *Client) bindControl(rawConnection syscall.RawConn) error {
+	if c.vpnInterface == "" {
+		// No interface to bind to, the routing rules apply.
+		return nil
+	}
+	err := bindToInterface(rawConnection, c.vpnInterface)
+	if err != nil {
+		message := fmt.Sprintf("binding to VPN interface %s failed: %s", c.vpnInterface, err)
+		if errors.Is(err, os.ErrPermission) {
+			message += ": you can try adding NET_RAW capability to resolve this"
+		}
+		c.logger.Warn(message)
+	}
+	return nil
 }
 
 // closeConnection closes the UDP connection if there is one, and drops it.

@@ -9,6 +9,4 @@ import (
 
 // assertBoundInterface checks nothing, a socket cannot be bound to a network
 // interface on this platform.
-func assertBoundInterface(t *testing.T, _ *net.UDPConn, _ string) {
-	t.Helper()
-}
+func assertBoundInterface(_ *testing.T, _ *net.UDPConn, _ string) {}

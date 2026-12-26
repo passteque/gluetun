@@ -7,10 +7,6 @@ import (
 	"syscall"
 )
 
-func bindToInterface(_ syscall.RawConn, interfaceName string) (err error) {
-	// As on Linux, an empty interface name does not bind the socket.
-	if interfaceName == "" {
-		return nil
-	}
+func bindToInterface(_ syscall.RawConn, _ string) (err error) {
 	return errors.New("not supported on this platform")
 }

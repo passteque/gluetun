@@ -15,13 +15,17 @@ import (
 func Test_New(t *testing.T) {
 	t.Parallel()
 
+	ctrl := gomock.NewController(t)
+	logger := NewMockLogger(ctrl)
+
 	expectedClient := &Client{
 		vpnInterface:              "tun0",
+		logger:                    logger,
 		serverPort:                5351,
 		initialConnectionDuration: 250 * time.Millisecond,
 		maxRetries:                9,
 	}
-	client := New("tun0", nil)
+	client := New("tun0", logger)
 	assert.Equal(t, expectedClient, client)
 }
 
@@ -57,7 +61,7 @@ func Test_Client_connectionFor(t *testing.T) {
 			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
 				reason := "not supported on this platform"
 				if runtime.GOOS == "linux" {
-					reason = "setting SO_BINDTODEVICE socket option: no such device"
+					reason = "binding socket to interface: no such device"
 				}
 				logger := NewMockLogger(ctrl)
 				const connectionsOpened = 2
