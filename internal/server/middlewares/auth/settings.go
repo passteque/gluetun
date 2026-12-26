@@ -123,7 +123,7 @@ func (r Role) Validate() (err error) {
 	for i, route := range r.Routes {
 		method, path, ok := strings.Cut(route, " ")
 		if !ok {
-			return fmt.Errorf("route %d of %d: route is not in the format \"HTTP_METHOD PATH\": %s",
+			return fmt.Errorf("route %d of %d: route is not in the format \"<http method> <path>\": %q",
 				i+1, len(r.Routes), route)
 		}
 		methods, ok := validRoutes[path]
