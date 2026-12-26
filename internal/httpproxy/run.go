@@ -64,6 +64,13 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				l.stopped <- struct{}{}
 			case err := <-errorCh:
 				close(errorCh)
+				if err == nil {
+					// The server stopped because the run context was
+					// canceled, which races with the context done case
+					// above: behave like that case and exit.
+					runCancel()
+					return
+				}
 				l.statusManager.SetStatus(constants.Crashed)
 				l.logAndWait(ctx, err)
 				stayHere = false
