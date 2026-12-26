@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/qdm12/gluetun/internal/firewall/iptables"
+	"github.com/qdm12/gluetun/internal/firewall/nftables"
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/routing"
 )
@@ -33,17 +34,29 @@ type Config struct {
 	stateMutex        sync.Mutex
 }
 
-// NewConfig creates a new Config instance and returns an error
-// if no iptables implementation is available. See [iptables.New] for the
-// meaning of lockFilePath, which is empty for a program owning the ruleset.
-func NewConfig(ctx context.Context, logger, iptablesLogger Logger,
-	runner CmdRunner, netlinker Netlinker,
+// NewConfig creates a new Config instance, using the firewall implementation
+// identified by implementation. It returns an error if the implementation is
+// unknown, or not available. See [iptables.New] for the meaning of
+// lockFilePath, which is empty for a program owning the ruleset.
+func NewConfig(ctx context.Context, implementation string,
+	logger, iptablesLogger Logger, runner CmdRunner, netlinker Netlinker,
 	defaultRoutes []routing.DefaultRoute, localNetworks []routing.LocalNetwork,
 	lockFilePath string,
 ) (config *Config, err error) {
-	impl, err := iptables.New(ctx, runner, iptablesLogger, lockFilePath)
-	if err != nil {
-		return nil, fmt.Errorf("creating iptables firewall: %w", err)
+	var impl firewallImpl
+	// Accepted values of implementation, matching the FIREWALL_IMPLEMENTATION
+	// setting validated by the settings package.
+	// TODO after the v3.42 release, auto uses nftables when [nftables.IsSupported] is true.
+	switch implementation {
+	case "auto", "iptables":
+		impl, err = iptables.New(ctx, runner, iptablesLogger, lockFilePath)
+		if err != nil {
+			return nil, fmt.Errorf("creating iptables firewall: %w", err)
+		}
+	case "nftables":
+		impl = nftables.New(logger)
+	default:
+		return nil, fmt.Errorf("unknown firewall implementation: %s", implementation)
 	}
 
 	return &Config{

@@ -250,8 +250,9 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// Gluetun is the only process changing the rules of the network namespace it
 	// runs in, so no advisory file lock is needed to wait for the other processes.
 	const lockFilePath = ""
-	firewallConf, err := firewall.NewConfig(ctx, firewallLogger, iptablesLogger, cmder,
-		netLinker, defaultRoutes, localNetworks, lockFilePath)
+	firewallConf, err := firewall.NewConfig(ctx, allSettings.Firewall.Implementation,
+		firewallLogger, iptablesLogger, cmder, netLinker, defaultRoutes, localNetworks,
+		lockFilePath)
 	if err != nil {
 		return err
 	}

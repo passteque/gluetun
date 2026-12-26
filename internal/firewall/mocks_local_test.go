@@ -281,32 +281,18 @@ func (mr *MockfirewallImplMockRecorder) SaveAndRestore(ctx any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SaveAndRestore", reflect.TypeOf((*MockfirewallImpl)(nil).SaveAndRestore), ctx)
 }
 
-// SetIPv4AllPolicies mocks base method.
-func (m *MockfirewallImpl) SetIPv4AllPolicies(ctx context.Context, policy string) error {
+// SetBaseChainsPolicy mocks base method.
+func (m *MockfirewallImpl) SetBaseChainsPolicy(ctx context.Context, policy string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetIPv4AllPolicies", ctx, policy)
+	ret := m.ctrl.Call(m, "SetBaseChainsPolicy", ctx, policy)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
-// SetIPv4AllPolicies indicates an expected call of SetIPv4AllPolicies.
-func (mr *MockfirewallImplMockRecorder) SetIPv4AllPolicies(ctx, policy any) *gomock.Call {
+// SetBaseChainsPolicy indicates an expected call of SetBaseChainsPolicy.
+func (mr *MockfirewallImplMockRecorder) SetBaseChainsPolicy(ctx, policy any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetIPv4AllPolicies", reflect.TypeOf((*MockfirewallImpl)(nil).SetIPv4AllPolicies), ctx, policy)
-}
-
-// SetIPv6AllPolicies mocks base method.
-func (m *MockfirewallImpl) SetIPv6AllPolicies(ctx context.Context, policy string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetIPv6AllPolicies", ctx, policy)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// SetIPv6AllPolicies indicates an expected call of SetIPv6AllPolicies.
-func (mr *MockfirewallImplMockRecorder) SetIPv6AllPolicies(ctx, policy any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetIPv6AllPolicies", reflect.TypeOf((*MockfirewallImpl)(nil).SetIPv6AllPolicies), ctx, policy)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetBaseChainsPolicy", reflect.TypeOf((*MockfirewallImpl)(nil).SetBaseChainsPolicy), ctx, policy)
 }
 
 // TempDropOutputTCPRST mocks base method.
