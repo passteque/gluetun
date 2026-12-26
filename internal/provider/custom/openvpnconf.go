@@ -41,11 +41,11 @@ func modifyConfig(lines []string, connection models.Connection,
 			line == "mute-replay-warnings",
 			line == "auth-nocache",
 			line == "pull-filter ignore \"auth-token\"",
-			line == "auth-retry nointeract",
 			line == "suppress-timestamps",
 			line == "persist-tun",
 			line == "persist-key",
 			// Remove values always modified
+			hasAuthRetryDirective(line),
 			strings.HasPrefix(line, "verb "),
 			strings.HasPrefix(line, "auth-user-pass "),
 			strings.HasPrefix(line, "user "),
@@ -76,7 +76,7 @@ func modifyConfig(lines []string, connection models.Connection,
 	modified = append(modified, "mute-replay-warnings")
 	modified = append(modified, "auth-nocache")
 	modified = append(modified, "pull-filter ignore \"auth-token\"") // prevent auth failed loop
-	modified = append(modified, "auth-retry nointeract")
+	modified = append(modified, "auth-retry none")
 	modified = append(modified, "suppress-timestamps")
 	modified = append(modified, "hand-window 20") // default is 60 seconds which is too long
 	if *settings.User != "" {
@@ -118,4 +118,9 @@ func hasPrefixOneOf(s string, prefixes ...string) bool {
 		}
 	}
 	return false
+}
+
+func hasAuthRetryDirective(line string) bool {
+	fields := strings.Fields(line)
+	return len(fields) > 0 && strings.TrimPrefix(fields[0], "--") == "auth-retry"
 }
