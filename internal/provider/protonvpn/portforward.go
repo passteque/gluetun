@@ -21,7 +21,7 @@ func (p *Provider) PortForward(ctx context.Context, objects utils.PortForwardObj
 		return nil, fmt.Errorf("%w", ErrServerPortForwardNotSupported)
 	}
 
-	client := natpmp.New()
+	client := natpmp.New(objects.Interface, objects.Logger)
 	defer func() { _ = client.Close() }()
 
 	_, externalIPv4Address, err := client.ExternalAddress(ctx, objects.Gateway)
@@ -83,7 +83,7 @@ var ErrExternalPortChanged = errors.New("external port changed")
 func (p *Provider) KeepPortForward(ctx context.Context,
 	objects utils.PortForwardObjects,
 ) (err error) {
-	client := natpmp.New()
+	client := natpmp.New(objects.Interface, objects.Logger)
 	defer func() { _ = client.Close() }()
 
 	const refreshTimeout = 45 * time.Second

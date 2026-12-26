@@ -71,7 +71,7 @@ func (c *Client) rpc(ctx context.Context, gateway netip.Addr, request []byte,
 
 		// The connection is dropped after a write error, so it is obtained
 		// again at every attempt.
-		connection, err := c.connectionFor(gateway)
+		connection, err := c.connectionFor(ctx, gateway)
 		if err != nil {
 			return nil, err
 		}
