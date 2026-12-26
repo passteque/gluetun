@@ -15,8 +15,6 @@ import (
 func Test_receiveEchoReply(t *testing.T) {
 	t.Parallel()
 
-	errTest := errors.New("test error")
-
 	testCases := map[string]struct {
 		ipVersion  string
 		makeConn   func(ctrl *gomock.Controller, buffer []byte) *MockPacketConn
@@ -28,13 +26,13 @@ func Test_receiveEchoReply(t *testing.T) {
 			ipVersion: "v4",
 			makeConn: func(ctrl *gomock.Controller, buffer []byte) *MockPacketConn {
 				conn := NewMockPacketConn(ctrl)
-				conn.EXPECT().ReadFrom(buffer).Return(0, nil, errTest)
+				conn.EXPECT().ReadFrom(buffer).Return(0, nil, net.ErrClosed)
 				return conn
 			},
 			makeLogger: func(_ *gomock.Controller) *MockLogger {
 				return nil
 			},
-			err: errTest,
+			err: net.ErrClosed,
 		},
 		"echo_reply": {
 			ipVersion: "v4",
