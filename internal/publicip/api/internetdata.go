@@ -31,8 +31,10 @@ func (i *internetData) String() string {
 	return string(InternetData)
 }
 
+// CanFetchAnyIP returns false without a token, since looking up another
+// IP address is for servers data, where the region and city are needed.
 func (i *internetData) CanFetchAnyIP() bool {
-	return true
+	return i.token != ""
 }
 
 func (i *internetData) Token() string {
@@ -42,7 +44,9 @@ func (i *internetData) Token() string {
 // FetchInfo obtains information on the ip address provided
 // using the api.internetdata.io API. If the ip is the zero value,
 // the public IP address of the machine is used as the IP.
-// Without a token, the region, city, postal code and location are empty.
+// The region, city, postal code and location are only set with the token
+// of a paid plan. An error is returned if the ip is set and both its
+// region and city are empty.
 func (i *internetData) FetchInfo(ctx context.Context, ip netip.Addr) (
 	result models.PublicIP, err error,
 ) {
@@ -61,8 +65,7 @@ func (i *internetData) FetchInfo(ctx context.Context, ip netip.Addr) (
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return result, err
-	}
-	if i.token != "" {
+	} else if i.token != "" {
 		request.Header.Set("Authorization", "Bearer "+i.token)
 	}
 
@@ -104,13 +107,19 @@ func (i *internetData) FetchInfo(ctx context.Context, ip netip.Addr) (
 			Name   string `json:"name,omitempty"`
 		} `json:"asn"`
 	}
-	if err := decoder.Decode(&data); err != nil {
+	err = decoder.Decode(&data)
+	if err != nil {
 		return result, fmt.Errorf("decoding response: %w", err)
 	}
 
-	country := data.Location.Country
-	if name, ok := i.countryCodes[strings.ToLower(country)]; ok {
-		country = name
+	if ip.IsValid() && data.Location.Region == "" && data.Location.City == "" {
+		return result, fmt.Errorf("no region and city for ip address %s: "+
+			"the token may not be for a paid plan", ip)
+	}
+
+	country, ok := i.countryCodes[strings.ToLower(data.Location.Country)]
+	if !ok {
+		country = data.Location.Country
 	}
 
 	var location string

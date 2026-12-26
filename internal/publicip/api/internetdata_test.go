@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/netip"
@@ -14,16 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type roundTripFunc func(request *http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
-	return f(request)
-}
-
 func Test_internetData_FetchInfo(t *testing.T) {
 	t.Parallel()
-
-	const ownIPURL = "https://api.internetdata.io/myip"
 
 	testCases := map[string]struct {
 		ip                 netip.Addr
@@ -37,7 +28,7 @@ func Test_internetData_FetchInfo(t *testing.T) {
 		errMessage         string
 	}{
 		"own_ip_without_token": {
-			expectedURL:    ownIPURL,
+			expectedURL:    "https://api.internetdata.io/myip",
 			responseStatus: http.StatusOK,
 			responseBody: `{"ip":"146.70.116.130","hostname":"","location":{"country":"AT",` +
 				`"timezone":"Europe/Vienna"},"asn":{"asn":9009,"name":"M247 Europe SRL"}}`,
@@ -69,20 +60,31 @@ func Test_internetData_FetchInfo(t *testing.T) {
 				Timezone:     "America/Los_Angeles",
 			},
 		},
+		"ip_with_free_plan_token": {
+			ip:                 netip.MustParseAddr("8.8.8.8"),
+			token:              "abc",
+			expectedURL:        "https://api.internetdata.io/8.8.8.8",
+			expectedAuthHeader: "Bearer abc",
+			responseStatus:     http.StatusOK,
+			responseBody: `{"ip":"8.8.8.8","hostname":"dns.google","location":{"country":"US",` +
+				`"timezone":"America/Chicago"},"asn":{"asn":15169,"name":"Google LLC"}}`,
+			errMessage: "no region and city for ip address 8.8.8.8: the token may not be for a paid plan",
+		},
 		"invalid_token": {
 			token:              "abc",
-			expectedURL:        ownIPURL,
+			expectedURL:        "https://api.internetdata.io/myip",
 			expectedAuthHeader: "Bearer abc",
 			responseStatus:     http.StatusUnauthorized,
 			responseBody:       `{"error":"API key is not valid"}`,
 			errMessage:         "token is not valid: 401 Unauthorized",
 		},
 		"too_many_requests": {
-			expectedURL:    ownIPURL,
+			expectedURL:    "https://api.internetdata.io/myip",
 			responseStatus: http.StatusTooManyRequests,
 			responseBody:   `{"error":"rate limited"}`,
 			errWrapped:     ErrTooManyRequests,
-			errMessage:     "too many requests sent for this month from " + ownIPURL + ": 429 429 Too Many Requests",
+			errMessage: "too many requests sent for this month from https://api.internetdata.io/myip: " +
+				"429 429 Too Many Requests",
 		},
 	}
 
@@ -104,18 +106,24 @@ func Test_internetData_FetchInfo(t *testing.T) {
 			}
 			fetcher := newInternetData(client, testCase.token)
 
-			result, err := fetcher.FetchInfo(context.Background(), testCase.ip)
+			result, err := fetcher.FetchInfo(t.Context(), testCase.ip)
 
+			assert.Equal(t, testCase.result, result)
+			if testCase.errMessage == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, testCase.errMessage)
 			if testCase.errWrapped != nil {
 				assert.ErrorIs(t, err, testCase.errWrapped)
 			}
-			if testCase.errMessage != "" {
-				require.Error(t, err)
-				assert.ErrorContains(t, err, testCase.errMessage)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, testCase.result, result)
 		})
 	}
+}
+
+func Test_internetData_CanFetchAnyIP(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, newInternetData(nil, "").CanFetchAnyIP())
+	assert.True(t, newInternetData(nil, "abc").CanFetchAnyIP())
 }
