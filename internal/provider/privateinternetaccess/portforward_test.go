@@ -5,7 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,6 +157,73 @@ func Test_replaceInString(t *testing.T) {
 			t.Parallel()
 			result := replaceInString(testCase.s, testCase.substitutions)
 			assert.Equal(t, testCase.result, result)
+		})
+	}
+}
+
+func Test_bindPort(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		statusCode      int
+		responseBody    string
+		expectedErr     error
+		expectedErrPart string
+	}{
+		"success": {
+			statusCode:   http.StatusOK,
+			responseBody: `{"status":"OK","message":"port scheduled for add"}`,
+		},
+		"busy_port_lowercase_message": {
+			statusCode:      http.StatusConflict,
+			responseBody:    `{"status":"","message":"port 1234 is busy. Please use another server"}`,
+			expectedErr:     errPortBusy,
+			expectedErrPart: "port is busy: 1234 - Please use another server",
+		},
+		"busy_port_capitalized_message": {
+			statusCode:      http.StatusConflict,
+			responseBody:    `{"status":"","message":"Port 1234 is busy. Please use another server"}`,
+			expectedErr:     errPortBusy,
+			expectedErrPart: "port is busy: 1234 - Please use another server",
+		},
+		"conflict_with_unexpected_message": {
+			statusCode:      http.StatusConflict,
+			responseBody:    `{"status":"","message":"something else"}`,
+			expectedErrPart: `port busy response received with unexpected message "something else"`,
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := &http.Client{
+				Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					assert.Equal(t, "10.0.0.1:19999", request.URL.Host)
+					assert.Equal(t, "/bindPort", request.URL.Path)
+					return &http.Response{
+						StatusCode: testCase.statusCode,
+						Body:       io.NopCloser(strings.NewReader(testCase.responseBody)),
+					}, nil
+				}),
+			}
+			data := piaPortForwardData{
+				Port:       1234,
+				Token:      "token",
+				Signature:  "signature",
+				Expiration: time.Unix(0, 0).UTC(),
+			}
+
+			err := bindPort(t.Context(), client, netip.AddrFrom4([4]byte{10, 0, 0, 1}), data)
+
+			if testCase.expectedErrPart == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, testCase.expectedErrPart)
+			if testCase.expectedErr != nil {
+				assert.ErrorIs(t, err, testCase.expectedErr)
+			}
 		})
 	}
 }
