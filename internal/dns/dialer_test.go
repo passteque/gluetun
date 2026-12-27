@@ -46,8 +46,10 @@ func Test_renewableDialer_renew(t *testing.T) {
 			})
 
 			oldDialer := NewMockDialer(ctrl)
-			oldDialer.EXPECT().Dial(t.Context(), "tcp", "address").Return(conn, nil)
-			oldDialer.EXPECT().ReusableConnsSupported().Return(testCase.reusableConns)
+			gomock.InOrder(
+				oldDialer.EXPECT().Dial(t.Context(), "tcp", "address").Return(conn, nil),
+				oldDialer.EXPECT().ReusableConnsSupported().Return(testCase.reusableConns),
+			)
 			newDialer := NewMockDialer(ctrl)
 			dialers := []server.Dialer{oldDialer, newDialer}
 			dialer, err := newRenewableDialer(func() (server.Dialer, error) {
