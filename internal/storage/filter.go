@@ -62,10 +62,6 @@ func filterServer(server models.Server,
 		return true
 	}
 
-	if *selection.MultiHopOnly && !server.MultiHop {
-		return true
-	}
-
 	if *selection.FreeOnly && !server.Free {
 		return true
 	}
