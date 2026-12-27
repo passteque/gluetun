@@ -370,7 +370,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	} // TODO move inside firewall?
 
 	// Shutdown settings
-	const totalShutdownTimeout = 3 * time.Second
+	const totalShutdownTimeout = 6 * time.Second
 	const defaultShutdownTimeout = 400 * time.Millisecond
 	defaultShutdownOnSuccess := func(goRoutineName string) {
 		logger.Info(goRoutineName + ": terminated ✔️")
@@ -501,8 +501,9 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		providers, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
 		ovpnConf, netLinker, firewallConf, routingConf, portForwardLooper, cmder, publicIPLooper,
 		dnsLooper, vpnLogger, httpClient, buildInfo, *allSettings.Version.Enabled)
+	const vpnShutdownTimeout = 4 * time.Second // OpenVPN can take up to 3 seconds to exit
 	vpnHandler, vpnCtx, vpnDone := goshutdown.NewGoRoutineHandler(
-		"vpn", goroutine.OptionTimeout(time.Second),
+		"vpn", goroutine.OptionTimeout(vpnShutdownTimeout),
 	)
 	go vpnLooper.Run(vpnCtx, vpnDone)
 
