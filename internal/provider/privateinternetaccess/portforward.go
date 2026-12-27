@@ -488,7 +488,7 @@ var (
 )
 
 var (
-	regexPortBusy = regexp.MustCompile(`^port \d+ is busy\. `)
+	regexPortBusy = regexp.MustCompile(`(?i)^port \d+ is busy\. `)
 	regexNumber   = regexp.MustCompile(`\d+`)
 )
 
