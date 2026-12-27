@@ -21,7 +21,15 @@ func (l *Loop) setupServer(ctx context.Context, settings settings.DNS) (runError
 		return nil, fmt.Errorf("updating filter: %w", err)
 	}
 
-	serverSettings, err := buildServerSettings(settings, l.filter, l.localResolvers, l.localSubnets, l.logger)
+	upstreamResolvers := buildProviders(settings, l.localSubnets, l.logger)
+	dialer, err := newRenewableDialer(func() (server.Dialer, error) {
+		return buildDialer(settings, upstreamResolvers)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating dialer: %w", err)
+	}
+
+	serverSettings, err := buildServerSettings(settings, dialer, l.filter, l.localResolvers, l.localSubnets, l.logger)
 	if err != nil {
 		return nil, fmt.Errorf("building server settings: %w", err)
 	}
@@ -36,6 +44,7 @@ func (l *Loop) setupServer(ctx context.Context, settings settings.DNS) (runError
 		return nil, fmt.Errorf("starting server: %w", err)
 	}
 	l.server = server
+	l.dialer.Store(dialer)
 
 	// use internal DNS server
 	nameserver.UseDNSInternally(nameserver.SettingsInternalDNS{})
