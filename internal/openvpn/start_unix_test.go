@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package openvpn
 
 import (
@@ -36,13 +38,16 @@ func Test_setCmdCancel(t *testing.T) {
 			err = cmd.Start()
 			require.NoError(t, err)
 			scanner := bufio.NewScanner(stdout)
-			require.True(t, scanner.Scan())
-			require.Equal(t, "ready", scanner.Text())
+			ok := scanner.Scan()
+			require.True(t, ok)
+			output := scanner.Text()
+			require.Equal(t, "ready", output)
 
 			cancel()
 
 			scanner.Scan()
-			assert.Equal(t, testCase.expectedOutput, scanner.Text())
+			output = scanner.Text()
+			assert.Equal(t, testCase.expectedOutput, output)
 			err = cmd.Wait()
 			assert.ErrorIs(t, err, context.Canceled)
 		})
