@@ -28,7 +28,6 @@ type Server struct {
 	UDPPorts         []uint16     `json:"udp_ports,omitempty"`
 	OvpnX509         string       `json:"x509,omitempty"`
 	RetroLoc         string       `json:"retroloc,omitempty"` // TODO remove in v4
-	MultiHop         bool         `json:"multihop,omitempty"`
 	WgPubKey         string       `json:"wgpubkey,omitempty"`
 	Free             bool         `json:"free,omitempty"` // TODO v4 create a SubscriptionTier struct
 	Premium          bool         `json:"premium,omitempty"`

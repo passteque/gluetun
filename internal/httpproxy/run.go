@@ -41,6 +41,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		}
 
 		stayHere := true
+		stopped := false
 		for stayHere {
 			select {
 			case <-ctx.Done():
@@ -60,15 +61,36 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				l.logger.Info("stopping")
 				runCancel()
 				<-errorCh
-				// Do not close errorCh or this for loop won't work
+				close(errorCh)
 				l.stopped <- struct{}{}
+				stopped = true
+				stayHere = false
 			case err := <-errorCh:
 				close(errorCh)
+				if err == nil {
+					// The server stopped because the run context was
+					// canceled, which races with the context done case
+					// above: behave like that case and exit.
+					runCancel()
+					return
+				}
 				l.statusManager.SetStatus(constants.Crashed)
 				l.logAndWait(ctx, err)
 				stayHere = false
 			}
 		}
 		runCancel() // repetition for linter only
+
+		if stopped {
+			// No server is running anymore: wait for a new start signal
+			// before running another one, or exit on context cancellation.
+			select {
+			case <-l.start:
+				l.userTrigger = true
+				l.logger.Info("starting")
+			case <-ctx.Done():
+				return
+			}
+		}
 	}
 }

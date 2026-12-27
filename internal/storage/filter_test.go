@@ -61,7 +61,6 @@ func Test_Storage_FilterServers(t *testing.T) {
 		FreeOnly:        unsetOnly,
 		PremiumOnly:     unsetOnly,
 		StreamOnly:      unsetOnly,
-		MultiHopOnly:    unsetOnly,
 		PortForwardOnly: unsetOnly,
 		SecureCoreOnly:  unsetOnly,
 		TorOnly:         unsetOnly,

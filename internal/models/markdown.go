@@ -27,7 +27,6 @@ const (
 	freeHeader        = "Free"
 	hostnameHeader    = "Hostname"
 	ispHeader         = "ISP"
-	multiHopHeader    = "MultiHop"
 	nameHeader        = "Name"
 	numberHeader      = "Number"
 	ownedHeader       = "Owned"
@@ -62,8 +61,6 @@ func (s *Server) ToMarkdown(headers ...string) (markdown string) {
 			fields[i] = fmt.Sprintf("`%s`", s.Hostname)
 		case ispHeader:
 			fields[i] = s.ISP
-		case multiHopHeader:
-			fields[i] = boolToMarkdown(s.MultiHop)
 		case nameHeader:
 			fields[i] = s.ServerName
 		case numberHeader:
@@ -151,7 +148,7 @@ func getMarkdownHeaders(vpnProvider string) (headers []string, err error) {
 	case providers.Surfshark:
 		return []string{
 			regionHeader, countryHeader, cityHeader, hostnameHeader,
-			vpnHeader, multiHopHeader, tcpHeader, udpHeader,
+			vpnHeader, tcpHeader, udpHeader,
 		}, nil
 	case providers.Torguard:
 		return []string{countryHeader, cityHeader, hostnameHeader, tcpHeader, udpHeader}, nil

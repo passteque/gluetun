@@ -8,6 +8,7 @@ import (
 
 type BoringPoll struct {
 	GluetunCom *bool
+	GluetunOrg *bool
 }
 
 func (b BoringPoll) validate() error {
@@ -17,15 +18,18 @@ func (b BoringPoll) validate() error {
 func (b BoringPoll) Copy() BoringPoll {
 	return BoringPoll{
 		GluetunCom: gosettings.CopyPointer(b.GluetunCom),
+		GluetunOrg: gosettings.CopyPointer(b.GluetunOrg),
 	}
 }
 
 func (b *BoringPoll) overrideWith(other BoringPoll) {
 	b.GluetunCom = gosettings.OverrideWithPointer(b.GluetunCom, other.GluetunCom)
+	b.GluetunOrg = gosettings.OverrideWithPointer(b.GluetunOrg, other.GluetunOrg)
 }
 
 func (b *BoringPoll) setDefaults() {
 	b.GluetunCom = gosettings.DefaultPointer(b.GluetunCom, false)
+	b.GluetunOrg = gosettings.DefaultPointer(b.GluetunOrg, false)
 }
 
 func (b BoringPoll) String() string {
@@ -33,19 +37,28 @@ func (b BoringPoll) String() string {
 }
 
 func (b BoringPoll) toLinesNode() *gotree.Node {
-	if !*b.GluetunCom {
+	if !*b.GluetunCom && !*b.GluetunOrg {
 		return nil
 	}
 
 	node := gotree.New("Boring-poll settings:")
-	node.Append("gluetun.com: on")
+	if *b.GluetunCom && !*b.GluetunOrg {
+		node.Append("gluetun.org: on (from gluetun.com, now it's gluetun.org)")
+	}
+	node.Append("gluetun.org: on")
 	return node
 }
 
 func (b *BoringPoll) read(r *reader.Reader) (err error) {
-	b.GluetunCom, err = r.BoolPtr("BORINGPOLL_GLUETUNCOM")
-	if err != nil {
-		return err
+	targetToKey := map[**bool]string{
+		&b.GluetunCom: "BORINGPOLL_GLUETUNCOM",
+		&b.GluetunOrg: "BORINGPOLL_GLUETUNORG",
+	}
+	for target, key := range targetToKey {
+		*target, err = r.BoolPtr(key)
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

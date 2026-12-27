@@ -26,6 +26,20 @@ type teardownRecorder struct {
 	// linkExistedOnRuleDel is true if the link still existed
 	// when at least one IP rule was removed.
 	linkExistedOnRuleDel bool
+	// routesOnLinkDown are the routes left right after the link is set down.
+	routesOnLinkDown []netlink.Route
+}
+
+func (r *teardownRecorder) LinkSetDown(linkIndex uint32) error {
+	err := r.NetLinker.LinkSetDown(linkIndex)
+	if err != nil {
+		return err
+	}
+	routes, err := r.RouteList(netlink.FamilyV4)
+	r.mutex.Lock()
+	r.routesOnLinkDown = routes
+	r.mutex.Unlock()
+	return err
 }
 
 func (r *teardownRecorder) RuleDel(rule netlink.Rule) error {
@@ -139,6 +153,23 @@ func Test_Wireguard_Run_teardown(t *testing.T) {
 			assert.False(t, recorder.linkExistedOnRuleDel,
 				"IP rule removed while the Wireguard link still existed, "+
 					"which lets tunnel traffic leak out of the default route")
+
+			var routeTypesOnLinkDown []uint8
+			for _, route := range recorder.routesOnLinkDown {
+				if route.Table == testCase.firewallMark {
+					assert.Equal(t, settings.AllowedIPs[0], route.Dst)
+					routeTypesOnLinkDown = append(routeTypesOnLinkDown, route.Type)
+				}
+			}
+			assert.Equal(t, []uint8{netlink.RouteTypeUnreachable}, routeTypesOnLinkDown,
+				"tunnel traffic leaks out of the default route once the link is down")
+
+			routes, err := netlinker.RouteList(netlink.FamilyV4)
+			require.NoError(t, err)
+			for _, route := range routes {
+				assert.NotEqual(t, testCase.firewallMark, route.Table,
+					"routes of the Wireguard table should be removed")
+			}
 
 			_, err = netlinker.LinkByName(linkName)
 			assert.Error(t, err, "Wireguard link should be deleted")

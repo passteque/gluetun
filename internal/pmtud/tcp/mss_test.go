@@ -1,4 +1,11 @@
-//go:build linux
+//go:build linux && integration
+
+// The test of this file is part of the integration build, even though it does
+// not need the network of a VPN tunnel, because it sends its probes to public
+// resolvers of the Internet: 1.1.1.1, 8.8.8.8 and Quad6. It is the sibling of
+// Test_runTest_remote, which the same reasoning moved out of the unit tests.
+// The unit tests of the package run in a private network namespace, where no
+// route reaches these addresses, and where the test would only skip.
 
 package tcp
 

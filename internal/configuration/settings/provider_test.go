@@ -72,7 +72,6 @@ func Test_Provider_setDefaults(t *testing.T) {
 			FreeOnly:        new(false),
 			PremiumOnly:     new(false),
 			StreamOnly:      new(false),
-			MultiHopOnly:    new(false),
 			PortForwardOnly: new(false),
 			SecureCoreOnly:  new(false),
 			TorOnly:         new(false),

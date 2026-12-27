@@ -125,10 +125,6 @@ func noServerFoundError(selection settings.ServerSelection) (err error) {
 		messageParts = append(messageParts, "stream only")
 	}
 
-	if *selection.MultiHopOnly {
-		messageParts = append(messageParts, "multihop only")
-	}
-
 	if *selection.PortForwardOnly {
 		messageParts = append(messageParts, "port forwarding only")
 	}

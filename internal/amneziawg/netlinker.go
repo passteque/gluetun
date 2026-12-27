@@ -18,6 +18,7 @@ type NetLinker interface {
 
 type Router interface {
 	RouteList(family uint8) (routes []netlink.Route, err error)
+	RouteDel(route netlink.Route) error
 	RouteReplace(route netlink.Route) error
 }
 

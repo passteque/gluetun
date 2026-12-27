@@ -102,6 +102,72 @@ func TestServerProxy(t *testing.T) {
 	}
 }
 
+func Test_socksConn_handleConnectRequest(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		clientDoneFirst bool
+	}{
+		"client_done_sending_first": {
+			clientDoneFirst: true,
+		},
+		"backend_done_sending_first": {},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			backendListener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+
+			server := newServer(Settings{
+				Address: "127.0.0.1:0",
+				Logger:  noopLogger{},
+			})
+			_, err = server.Start(t.Context())
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				_ = server.Stop()
+				_ = backendListener.Close()
+			})
+
+			clientConn := dialSOCKS5(t, server.listeningAddress().String(),
+				backendListener.Addr().String(), "", "")
+			defer clientConn.Close()
+
+			backendConn, err := backendListener.Accept()
+			require.NoError(t, err)
+			defer backendConn.Close()
+
+			firstConn, lastConn := backendConn, clientConn
+			if testCase.clientDoneFirst {
+				firstConn, lastConn = clientConn, backendConn
+			}
+
+			_, err = firstConn.Write([]byte("sent first"))
+			require.NoError(t, err)
+			firstTCPConn, ok := firstConn.(*net.TCPConn)
+			require.True(t, ok)
+			err = firstTCPConn.CloseWrite()
+			require.NoError(t, err)
+
+			received, err := io.ReadAll(lastConn)
+			require.NoError(t, err)
+			assert.Equal(t, "sent first", string(received))
+
+			_, err = lastConn.Write([]byte("sent last"))
+			require.NoError(t, err)
+			err = lastConn.Close()
+			require.NoError(t, err)
+
+			received, err = io.ReadAll(firstConn)
+			require.NoError(t, err)
+			assert.Equal(t, "sent last", string(received))
+		})
+	}
+}
+
 func TestServerProxyTCPAndUDPParallel(t *testing.T) {
 	t.Parallel()
 	testCases := map[string]struct {

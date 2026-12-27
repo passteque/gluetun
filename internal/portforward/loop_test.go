@@ -136,6 +136,7 @@ func Test_Loop_failedPortForwardRetry(t *testing.T) {
 			objects := utils.PortForwardObjects{
 				Logger:     logger,
 				Gateway:    gateway,
+				Interface:  vpnInterface,
 				InternalIP: internalIP,
 				Client:     client,
 				PortsCount: 1,
@@ -312,6 +313,7 @@ func Test_Loop_failedPortForwardRetryBackoff(t *testing.T) {
 	objects := utils.PortForwardObjects{
 		Logger:     logger,
 		Gateway:    gateway,
+		Interface:  vpnInterface,
 		InternalIP: internalIP,
 		Client:     client,
 		PortsCount: 1,
@@ -432,6 +434,7 @@ func Test_Loop_failedPortForwardRetryGivesUp(t *testing.T) {
 	objects := utils.PortForwardObjects{
 		Logger:     logger,
 		Gateway:    gateway,
+		Interface:  vpnInterface,
 		InternalIP: internalIP,
 		Client:     client,
 		PortsCount: 1,
@@ -533,6 +536,7 @@ func Test_Loop_failedPortForwardGiveUpWithoutReader(t *testing.T) {
 	objects := utils.PortForwardObjects{
 		Logger:     logger,
 		Gateway:    gateway,
+		Interface:  vpnInterface,
 		InternalIP: internalIP,
 		Client:     client,
 		PortsCount: 1,
@@ -687,6 +691,7 @@ func Test_Loop_failedPortForwardRetryDelayReset(t *testing.T) {
 			objects := utils.PortForwardObjects{
 				Logger:     logger,
 				Gateway:    gateway,
+				Interface:  vpnInterface,
 				InternalIP: internalIP,
 				Client:     client,
 				PortsCount: 1,
@@ -997,6 +1002,7 @@ func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
 			objects := utils.PortForwardObjects{
 				Logger:     logger,
 				Gateway:    gateway,
+				Interface:  vpnInterface,
 				InternalIP: internalIP,
 				Client:     client,
 				PortsCount: 1,

@@ -19,15 +19,30 @@ func Test_handler_isAuthorized(t *testing.T) {
 		makeLogger         func(ctrl *gomock.Controller) *MockLogger
 		authorized         bool
 		statusCode         int
+		proxyAuthenticate  string
 	}{
 		"no_username_set": {
 			authorized: true,
 			statusCode: http.StatusOK,
 		},
 		"no_header": {
-			username:   "user",
-			password:   "password",
-			statusCode: http.StatusProxyAuthRequired,
+			username:          "user",
+			password:          "password",
+			statusCode:        http.StatusProxyAuthRequired,
+			proxyAuthenticate: `Basic realm="Access to Gluetun over HTTP"`,
+		},
+		"not_base64": {
+			username:           "user",
+			password:           "password",
+			proxyAuthorization: "Basic user:password",
+			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
+				logger := NewMockLogger(ctrl)
+				logger.EXPECT().Info("Cannot decode Proxy-Authorization header value from " +
+					"192.0.2.1:1234: illegal base64 data at input byte 4")
+				return logger
+			},
+			statusCode:        http.StatusProxyAuthRequired,
+			proxyAuthenticate: `Basic realm="Access to Gluetun over HTTP"`,
 		},
 		"no_colon": {
 			username:           "user",
@@ -59,7 +74,8 @@ func Test_handler_isAuthorized(t *testing.T) {
 				logger.EXPECT().Debug(`username provided "user" and password provided "pass:word"`)
 				return logger
 			},
-			statusCode: http.StatusUnauthorized,
+			statusCode:        http.StatusProxyAuthRequired,
+			proxyAuthenticate: `Basic realm="Access to Gluetun over HTTP"`,
 		},
 		"mismatching_username_with_matching_password": {
 			username:           "user",
@@ -71,7 +87,8 @@ func Test_handler_isAuthorized(t *testing.T) {
 				logger.EXPECT().Debug(`username provided "usre" and password provided "pass:word"`)
 				return logger
 			},
-			statusCode: http.StatusUnauthorized,
+			statusCode:        http.StatusProxyAuthRequired,
+			proxyAuthenticate: `Basic realm="Access to Gluetun over HTTP"`,
 		},
 	}
 
@@ -99,6 +116,7 @@ func Test_handler_isAuthorized(t *testing.T) {
 
 			assert.Equal(t, testCase.authorized, authorized)
 			assert.Equal(t, testCase.statusCode, responseWriter.Code)
+			assert.Equal(t, testCase.proxyAuthenticate, responseWriter.Header().Get("Proxy-Authenticate"))
 		})
 	}
 }

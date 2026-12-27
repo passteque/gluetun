@@ -121,9 +121,11 @@ func (r Role) Validate() (err error) {
 	}
 
 	for i, route := range r.Routes {
-		const maxRouteFields = 2
-		parts := strings.SplitN(route, " ", maxRouteFields)
-		method, path := parts[0], parts[1]
+		method, path, ok := strings.Cut(route, " ")
+		if !ok {
+			return fmt.Errorf("route %d of %d: route is not in the format \"<http method> <path>\": %q",
+				i+1, len(r.Routes), route)
+		}
 		methods, ok := validRoutes[path]
 		if !ok {
 			return fmt.Errorf("route %d of %d: route path not supported by the control server: %s",

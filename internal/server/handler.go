@@ -59,7 +59,7 @@ type handler struct {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r.RequestURI = strings.TrimSuffix(r.RequestURI, "/")
+	r.RequestURI = strings.TrimSuffix(r.URL.Path, "/")
 	if !strings.HasPrefix(r.RequestURI, "/v1/") && r.RequestURI != "/v1" {
 		h.v0.ServeHTTP(w, r)
 		return
