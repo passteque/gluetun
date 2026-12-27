@@ -85,7 +85,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		}
 
 		l.backoffTime = defaultBackoffTime
-		l.signalOrSetStatus(constants.Running)
+		l.signalOrSetStatus(ctx, constants.Running)
 
 		stayHere := true
 		for stayHere {

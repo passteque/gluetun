@@ -99,12 +99,12 @@ func (l *Loop) logAndWait(ctx context.Context, err error) {
 	}
 }
 
-func (l *Loop) signalOrSetStatus(status models.LoopStatus) {
+func (l *Loop) signalOrSetStatus(ctx context.Context, status models.LoopStatus) {
 	if l.userTrigger {
 		l.userTrigger = false
 		select {
 		case l.running <- status:
-		default: // receiver dropped out - avoid deadlock on events routing when shutting down
+		case <-ctx.Done():
 		}
 	} else {
 		l.statusManager.SetStatus(status)
