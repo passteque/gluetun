@@ -477,7 +477,7 @@ func fetchPortForwardData(ctx context.Context, client *http.Client, apiIP netip.
 var errPortBusy = errors.New("port is busy")
 
 var (
-	regexPortBusy = regexp.MustCompile(`^port \d+ is busy\. `)
+	regexPortBusy = regexp.MustCompile(`(?i)^port \d+ is busy\. `)
 	regexNumber   = regexp.MustCompile(`\d+`)
 )
 
