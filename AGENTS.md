@@ -150,6 +150,7 @@ Mocking works with the `go.uber.org/mock` library, and the `mockgen` tool.
   - **Never** use `gomock.Any()` as argument. Always use concrete, precise arguments. You might need to define a custom `gomock.Matcher` for your argument in some very niche and corner cases. If you use `DoAndReturn`, still do not use `gomock.Any()`.
   - **Never** use `.AnyTimes()` on mocks. Always define the number of times a certain mock call should be called, with `.Times(3)` for example. If it's just once, do not specify `Times(1)`, since it's the default.
   - **Always** set the `.Return(...)` on the mock if the function returns something.
+  - Use `gomock.InOrder(...)` in most if not all mock call expectations, since order of calls does matter and makes the test "tighter".
   - Avoid using **mock helpers** functions, prefer a bit of repetition than tight coupling and dependency
   - Always define the gomock controller `ctrl` in the subtest and not in the parent test, or a subtest mock failing will crash all the other subtests.
   - Avoid using a mock if a function takes an interface argument, but does not actually use the injected argument. This is especially true for constructors for which a method is being tested, not all injected arguments are always used.
