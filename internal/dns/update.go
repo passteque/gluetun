@@ -18,7 +18,8 @@ import (
 // runs. Once loaded, the block lists are refreshed by RunRestartTicker every
 // update period, and are left untouched when the update period is 0.
 func (l *Loop) OnInternet(ctx context.Context) {
-	if dialer := l.dialer.Load(); dialer != nil {
+	dialer := l.dialer.Load()
+	if dialer != nil {
 		err := dialer.renew()
 		if err != nil {
 			l.logger.Warn("renewing connections to upstream resolvers: " + err.Error())
