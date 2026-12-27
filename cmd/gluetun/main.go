@@ -233,7 +233,12 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 			IPs: []netip.Addr{allSettings.DNS.ServerAddress},
 		})
 		if err != nil {
-			return fmt.Errorf("using internal DNS server system wide: %w", err)
+			// Not a fatal error: the configuration file cannot be written on a
+			// read-only root filesystem for example. The firewall still blocks
+			// DNS queries from leaving the network namespace outside of the VPN
+			// tunnel, and the internal DNS server keeps answering queries sent
+			// to its address. See https://github.com/qdm12/gluetun/issues/3641
+			logger.Warn("using internal DNS server system wide: " + err.Error())
 		}
 	}
 
