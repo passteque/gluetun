@@ -25,8 +25,7 @@ func (l *Loop) SetSettings(ctx context.Context, settings settings.DNS) (
 }
 
 func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
-	filter *mapfilter.Filter, localResolvers []netip.Addr,
-	localSubnets []netip.Prefix, logger Logger) (
+	filter *mapfilter.Filter, localResolvers []netip.Addr, logger Logger) (
 	serverSettings server.Settings, err error,
 ) {
 	serverSettings.Logger = logger

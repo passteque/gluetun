@@ -90,7 +90,7 @@ func (c *trackedConn) Close() error {
 	return c.Conn.Close()
 }
 
-func buildDialer(userSettings settings.DNS, upstreamResolvers []provider.Provider) (
+func buildDialer(userSettings settings.DNS, upstreamResolvers []provider.Provider) ( //nolint:ireturn
 	dialer server.Dialer, err error,
 ) {
 	ipVersion := "ipv4"
