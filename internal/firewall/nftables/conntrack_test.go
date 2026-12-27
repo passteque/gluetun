@@ -16,26 +16,67 @@ func Test_Firewall_AcceptEstablishedRelatedTraffic(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		configure func(mockConn *MockConn)
+		configure func(t *testing.T) *MockConn
 	}{
 		"table_missing": {
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
 				mockConn.EXPECT().ListTables().Return(nil, nil)
-				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
-					func(table *nftables.Table) *nftables.Table { return table },
-				)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain },
-				).Times(3)
+				mockConn.EXPECT().AddTable(table).Return(table)
+				inputChain := newBaseChain(table, inputChainName, nftables.ChainHookInput, nil)
+				mockConn.EXPECT().AddChain(inputChain).Return(inputChain)
+				forwardChain := newBaseChain(table, forwardChainName, nftables.ChainHookForward, nil)
+				mockConn.EXPECT().AddChain(forwardChain).Return(forwardChain)
+				outputChain := newBaseChain(table, outputChainName, nftables.ChainHookOutput, nil)
+				mockConn.EXPECT().AddChain(outputChain).Return(outputChain)
+				inputRule := &nftables.Rule{
+					Table: table,
+					Chain: inputChain,
+					Exprs: establishedRelatedExprs(),
+				}
+				require.NoError(t, stampRule(inputRule))
+				mockConn.EXPECT().AddRule(inputRule).Return(inputRule)
+				outputRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: establishedRelatedExprs(),
+				}
+				require.NoError(t, stampRule(outputRule))
+				mockConn.EXPECT().AddRule(outputRule).Return(outputRule)
+				mockConn.EXPECT().Flush().Return(nil)
+				return mockConn
 			},
 		},
 		"table_present": {
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
 				tables := []*nftables.Table{
 					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
 				}
+				chains := testBaseChains()
 				mockConn.EXPECT().ListTables().Return(tables, nil)
-				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+				mockConn.EXPECT().ListChains().Return(chains, nil)
+				inputRule := &nftables.Rule{
+					Table: tables[0],
+					Chain: chains[0],
+					Exprs: establishedRelatedExprs(),
+				}
+				require.NoError(t, stampRule(inputRule))
+				mockConn.EXPECT().AddRule(inputRule).Return(inputRule)
+				outputRule := &nftables.Rule{
+					Table: tables[0],
+					Chain: chains[2],
+					Exprs: establishedRelatedExprs(),
+				}
+				require.NoError(t, stampRule(outputRule))
+				mockConn.EXPECT().AddRule(outputRule).Return(outputRule)
+				mockConn.EXPECT().Flush().Return(nil)
+				return mockConn
 			},
 		},
 	}
@@ -44,34 +85,12 @@ func Test_Firewall_AcceptEstablishedRelatedTraffic(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
-			testCase.configure(mockConn)
+			mockConn := testCase.configure(t)
+			firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			var addedRules []*nftables.Rule
-			mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-				addedRules = append(addedRules, rule)
-				return rule
-			}).Times(2)
-			mockConn.EXPECT().Flush().Return(nil)
-
-			err := f.AcceptEstablishedRelatedTraffic(t.Context())
+			err := firewall.AcceptEstablishedRelatedTraffic(t.Context())
 
 			assert.NoError(t, err)
-
-			require.Len(t, addedRules, 2)
-			// The same conntrack expressions are added to the input and
-			// output chains.
-			expectedExprs := establishedRelatedExprs()
-			assert.Equal(t, expectedExprs, addedRules[0].Exprs)
-			assert.Equal(t, expectedExprs, addedRules[1].Exprs)
-
-			chains := map[string]bool{inputChainName: false, outputChainName: false}
-			for _, rule := range addedRules {
-				chains[rule.Chain.Name] = true
-			}
-			assert.Equal(t, map[string]bool{inputChainName: true, outputChainName: true}, chains)
 		})
 	}
 }

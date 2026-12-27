@@ -21,7 +21,8 @@ func (f *Firewall) AcceptEstablishedRelatedTraffic(_ context.Context) error {
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, inputChain, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, inputChain, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}

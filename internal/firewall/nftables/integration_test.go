@@ -384,8 +384,9 @@ func chainNamesOfTable(chains []*nftables.Chain, table *nftables.Table) (names [
 func assertStampedRules(t *testing.T, rules []*nftables.Rule) {
 	t.Helper()
 
+	const stampPrefix = "gluetun:v1:"
 	for i, rule := range rules {
-		assert.Contains(t, string(rule.UserData), ruleStampPrefix, "rule %d user data", i)
+		assert.Contains(t, string(rule.UserData), stampPrefix, "rule %d user data", i)
 	}
 }
 

@@ -181,8 +181,7 @@ func (f *Firewall) removePublicOnlyChain() error {
 	table, found, err := getGluetunTable(conn)
 	if err != nil {
 		return fmt.Errorf("getting gluetun table: %w", err)
-	}
-	if !found {
+	} else if !found {
 		return nil
 	}
 

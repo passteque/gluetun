@@ -45,16 +45,15 @@ func expectedRSTExprs(src, dst netip.AddrPort, excludeMark int) []expr.Any {
 func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 	t.Parallel()
 
-	// The add and revert phases share a single mock connection, so the
-	// expectations of the revert subtests are set in call order.
+	const excludeMark = 0x1234
+	src := netip.MustParseAddrPort("10.8.0.2:44444")
+	dst := netip.MustParseAddrPort("10.8.0.1:51820")
+
 	t.Run("add", func(t *testing.T) {
 		t.Parallel()
 
-		src := netip.MustParseAddrPort("10.8.0.2:44444")
-		dst := netip.MustParseAddrPort("10.8.0.1:51820")
-		excludeMark := 0x1234
-
 		testCases := map[string]struct {
+			excludeMark   int
 			flushError    error
 			expectedError string
 		}{
@@ -62,6 +61,10 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 			"flush_error": {
 				flushError:    errors.New("flush failed"),
 				expectedError: "flushing: flush failed",
+			},
+			"exclude_mark_out_of_range": {
+				excludeMark:   -1,
+				expectedError: "exclude mark out of range: -1",
 			},
 		}
 
@@ -71,32 +74,39 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				expectNewGluetunTable(mockConn)
+				if testCase.excludeMark != 0 {
+					revert, err := firewall.TempDropOutputTCPRST(t.Context(), src, dst,
+						testCase.excludeMark)
+					assert.ErrorContains(t, err, testCase.expectedError)
+					assert.Nil(t, revert)
+					return
+				}
 
-				var addedRule *nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRule = rule
-					return rule
-				})
+				table, _, outputChain := expectNewGluetunTable(mockConn)
+
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedRSTExprs(src, dst, excludeMark),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 				mockConn.EXPECT().Flush().Return(testCase.flushError)
 
-				revert, err := f.TempDropOutputTCPRST(t.Context(), src, dst, excludeMark)
+				revert, err := firewall.TempDropOutputTCPRST(t.Context(), src, dst, excludeMark)
 
 				if testCase.expectedError != "" {
 					assert.ErrorContains(t, err, testCase.expectedError)
 					assert.Nil(t, revert)
-					assert.Empty(t, f.rules)
+					assert.Empty(t, firewall.rules)
 					return
 				}
 
 				assert.NoError(t, err)
 				assert.NotNil(t, revert)
-				assert.NotNil(t, addedRule)
-				assert.Equal(t, outputChainName, addedRule.Chain.Name)
-				assert.Equal(t, expectedRSTExprs(src, dst, excludeMark), addedRule.Exprs)
-				assert.Len(t, f.rules, 1)
+				assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 			})
 		}
 	})
@@ -104,38 +114,35 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 	t.Run("revert", func(t *testing.T) {
 		t.Parallel()
 
-		src := netip.MustParseAddrPort("10.8.0.2:44444")
-		dst := netip.MustParseAddrPort("10.8.0.1:51820")
-		excludeMark := 0x1234
-		expectedExprs := expectedRSTExprs(src, dst, excludeMark)
-
 		testCases := map[string]struct {
-			configure     func(mockConn *MockConn)
+			configure func(mockConn *MockConn, kernelRule *nftables.Rule)
+			// revertTwice calls the revert function a second time, which must
+			// fail since the rule is not tracked anymore.
 			revertTwice   bool
 			expectedError string
 		}{
 			"success": {
-				configure: func(mockConn *MockConn) {
-					mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+				configure: func(mockConn *MockConn, kernelRule *nftables.Rule) {
+					mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 					mockConn.EXPECT().Flush().Return(nil)
 				},
 			},
 			"del_rule_error": {
-				configure: func(mockConn *MockConn) {
-					mockConn.EXPECT().DelRule(gomock.Any()).Return(errors.New("del failed"))
+				configure: func(mockConn *MockConn, kernelRule *nftables.Rule) {
+					mockConn.EXPECT().DelRule(kernelRule).Return(errors.New("del failed"))
 				},
 				expectedError: "deleting rule: del failed",
 			},
 			"flush_error": {
-				configure: func(mockConn *MockConn) {
-					mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+				configure: func(mockConn *MockConn, kernelRule *nftables.Rule) {
+					mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 					mockConn.EXPECT().Flush().Return(errors.New("flush failed"))
 				},
 				expectedError: "flushing: flush failed",
 			},
 			"revert_twice_second_fails": {
-				configure: func(mockConn *MockConn) {
-					mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+				configure: func(mockConn *MockConn, kernelRule *nftables.Rule) {
+					mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 					mockConn.EXPECT().Flush().Return(nil)
 				},
 				revertTwice:   true,
@@ -149,24 +156,31 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 				// Add phase: create the filter table and the RST rule.
-				expectNewGluetunTable(mockConn)
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					return rule
-				})
-				mockConn.EXPECT().Flush().Return(nil) // add phase flush
+				table, _, outputChain := expectNewGluetunTable(mockConn)
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedRSTExprs(src, dst, excludeMark),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
+				mockConn.EXPECT().Flush().Return(nil)
 
-				// Revert phase: delete the rule.
-				mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(
-					[]*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}, nil,
-				)
-				testCase.configure(mockConn)
-
-				revert, err := f.TempDropOutputTCPRST(t.Context(), src, dst, excludeMark)
+				revert, err := firewall.TempDropOutputTCPRST(t.Context(), src, dst, excludeMark)
 				require.NoError(t, err)
 				require.NotNil(t, revert)
+
+				// Revert phase: delete the rule as the kernel returns it.
+				kernelRule := &nftables.Rule{
+					Table: table, Chain: outputChain, Handle: 42,
+					Exprs: expectedRule.Exprs, UserData: expectedRule.UserData,
+				}
+				mockConn.EXPECT().GetRules(table, outputChain).
+					Return([]*nftables.Rule{kernelRule}, nil)
+				testCase.configure(mockConn, kernelRule)
 
 				revertErr := revert(t.Context())
 
@@ -181,7 +195,7 @@ func Test_Firewall_TempDropOutputTCPRST(t *testing.T) {
 					return
 				}
 				assert.NoError(t, revertErr)
-				assert.Empty(t, f.rules)
+				assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 			})
 		}
 	})

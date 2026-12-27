@@ -5,20 +5,13 @@ package nftables
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
-	"errors"
+	"encoding/base64"
 	"fmt"
+	"slices"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
 )
-
-var errRuleToDeleteNotFound = errors.New("rule not found for removal")
-
-// ruleStampPrefix is the printable prefix of the user data of every rule created
-// by this backend, followed by the hexadecimal hash of the rule. See
-// [ruleUserData] for the reason of each of its parts.
-const ruleStampPrefix = "gluetun:v1:"
 
 // ruleUserData returns the value of the user data attribute to set on a rule
 // built with the given table, chain and expressions.
@@ -30,7 +23,7 @@ const ruleStampPrefix = "gluetun:v1:"
 // comparison is padded to IFNAMSIZ bytes, so a rule built from the same
 // arguments never equals the one present in the kernel.
 //
-// The value is the hexadecimal representation of a hash of the rule, with a
+// The value is the base64 representation of a hash of the rule, with a
 // version prefix. It is printable ASCII on purpose: the nft command line tool
 // parses the user data of a rule as a sequence of netlink attributes, and
 // prints what it recognizes as a rule comment. An opaque binary value therefore
@@ -43,11 +36,14 @@ const ruleStampPrefix = "gluetun:v1:"
 // `nft list ruleset` print a rule comment of binary garbage.
 func ruleUserData(table *nftables.Table, chain *nftables.Chain, exprs []expr.Any) ([]byte, error) {
 	const hashLength = 8
+	// stampPrefix is the printable prefix of the user data of every rule
+	// created by this backend, followed by the base64 hash of the rule.
+	const stampPrefix = "gluetun:v1:"
 
 	family := byte(table.Family)
 	hash := sha256.New()
 	// The Write method of [hash.Hash] never returns an error.
-	_, _ = hash.Write([]byte(ruleStampPrefix))
+	_, _ = hash.Write([]byte(stampPrefix))
 	_, _ = hash.Write([]byte(table.Name))
 	_, _ = hash.Write([]byte{0})
 	_, _ = hash.Write([]byte(chain.Name))
@@ -60,7 +56,7 @@ func ruleUserData(table *nftables.Table, chain *nftables.Chain, exprs []expr.Any
 		_, _ = hash.Write(data)
 	}
 
-	return []byte(ruleStampPrefix + hex.EncodeToString(hash.Sum(nil)[:hashLength])), nil
+	return []byte(stampPrefix + base64.RawStdEncoding.EncodeToString(hash.Sum(nil)[:hashLength])), nil
 }
 
 // stampRule sets the user data attribute of the rule, used to find the rule
@@ -82,8 +78,7 @@ func stampRule(rule *nftables.Rule) error {
 }
 
 // deleteRule queues the deletion of the given rule on the given connection.
-// The rule must be one of the tracked rules, otherwise an error wrapping
-// [errRuleToDeleteNotFound] is returned.
+// The rule must be one of the tracked rules, otherwise an error is returned.
 //
 // Since the handle of a rule added with [conn.AddRule] is not known, as the
 // library does not parse the netlink echo, the rules of the chain are fetched
@@ -99,7 +94,7 @@ func (f *Firewall) deleteRule(conn conn, rule *nftables.Rule) error {
 	}
 
 	if f.trackedRuleIndex(rule) == -1 {
-		return fmt.Errorf("%w: %#v", errRuleToDeleteNotFound, rule)
+		return fmt.Errorf("rule not found for removal: %#v", rule)
 	}
 
 	rules, err := conn.GetRules(rule.Table, rule.Chain)
@@ -113,13 +108,14 @@ func (f *Firewall) deleteRule(conn conn, rule *nftables.Rule) error {
 		}
 		err = conn.DelRule(existing)
 		if err != nil {
+			// Not wrapped: the callers all wrap with their own context.
 			return err
 		}
 		return nil
 	}
 
-	return fmt.Errorf("%w: no rule with user data %s in chain %s",
-		errRuleToDeleteNotFound, rule.UserData, rule.Chain.Name)
+	return fmt.Errorf("rule not found for removal: no rule with user data %s in chain %s",
+		rule.UserData, rule.Chain.Name)
 }
 
 // trackedRuleIndex returns the index of the first tracked rule having the same
@@ -131,22 +127,20 @@ func (f *Firewall) trackedRuleIndex(rule *nftables.Rule) int {
 		return -1
 	}
 
-	for i, tracked := range f.rules {
-		if bytes.Equal(tracked.UserData, rule.UserData) {
-			return i
-		}
-	}
-
-	return -1
+	return slices.IndexFunc(f.rules, func(tracked *nftables.Rule) bool {
+		return bytes.Equal(tracked.UserData, rule.UserData)
+	})
 }
 
 // removeTrackedRule removes the tracked rule at the given index, keeping the
 // order of the remaining tracked rules.
 func (f *Firewall) removeTrackedRule(index int) {
-	f.rules = append(f.rules[:index], f.rules[index+1:]...)
+	f.rules = slices.Delete(f.rules, index, index+1)
 }
 
-// untrackRule removes the given rule from the tracked rules, if it is tracked.
+// untrackRule removes the given rule from the tracked rules. It cannot happen
+// that the rule is not tracked: [Firewall.deleteRule] returns an error for an
+// untracked rule, and the callers only untrack after a successful deletion.
 func (f *Firewall) untrackRule(rule *nftables.Rule) {
 	index := f.trackedRuleIndex(rule)
 	if index != -1 {

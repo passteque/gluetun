@@ -3,7 +3,6 @@
 package nftables
 
 import (
-	"bytes"
 	"errors"
 	"net/netip"
 	"slices"
@@ -38,6 +37,86 @@ func publicOnlyExcludedSubnets(isIPv4 bool) []netip.Prefix {
 	}
 }
 
+// prefixesOfFamily returns the prefixes of the given address family.
+func prefixesOfFamily(prefixes []netip.Prefix, isIPv4 bool) (filtered []netip.Prefix) {
+	for _, prefix := range prefixes {
+		if prefix.Addr().Is4() == isIPv4 {
+			filtered = append(filtered, prefix)
+		}
+	}
+
+	return filtered
+}
+
+// expectedPublicOnlyChain mirrors the production creation of the public only
+// base chain.
+func expectedPublicOnlyChain(table *nftables.Table) *nftables.Chain {
+	acceptPolicy := nftables.ChainPolicyAccept
+	return &nftables.Chain{
+		Name:     publicOnlyChainName,
+		Table:    table,
+		Type:     nftables.ChainTypeFilter,
+		Hooknum:  nftables.ChainHookOutput,
+		Priority: nftables.ChainPriorityRef(publicOnlyChainPriority),
+		Policy:   &acceptPolicy,
+	}
+}
+
+// expectedPublicOnlyMarkExprs mirrors the production composition of the rule
+// marking the new connections going to a public destination. The conntrack
+// state compared is what makes the chain kill the connections which existed
+// before it: the mark rule only matches the new connections.
+func expectedPublicOnlyMarkExprs(isIPv4 bool, localPrefixes []netip.Prefix) []expr.Any {
+	const newState = expr.CtStateBitNEW
+	exprs := ctStateExprs(newState)
+	subnets := slices.Concat(publicOnlyExcludedSubnets(isIPv4),
+		prefixesOfFamily(localPrefixes, isIPv4))
+	exprs = append(exprs, destinationNotInSubnetsExprs(subnets)...)
+	return append(exprs, connmarkSetExprs(publicOnlyConnectionMark)...)
+}
+
+// expectedPublicOnlyUnmarkedDropExprs mirrors the production composition of
+// the second rule of the mark action, dropping the established or related
+// connections going to a public destination without the public only mark.
+func expectedPublicOnlyUnmarkedDropExprs(isIPv4 bool, localPrefixes []netip.Prefix) []expr.Any {
+	const establishedRelated = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
+	exprs := ctStateExprs(establishedRelated)
+	exprs = append(exprs, connmarkExprs(publicOnlyConnectionMark, false)...)
+	subnets := slices.Concat(publicOnlyExcludedSubnets(isIPv4),
+		prefixesOfFamily(localPrefixes, isIPv4))
+	exprs = append(exprs, destinationNotInSubnetsExprs(subnets)...)
+	return append(exprs, &expr.Verdict{Kind: expr.VerdictDrop})
+}
+
+// expectedPublicOnlyDropExprs mirrors the production composition of the rule
+// of the drop action, dropping the established or related connections going to
+// a public destination, mark or not.
+func expectedPublicOnlyDropExprs(isIPv4 bool, localPrefixes []netip.Prefix) []expr.Any {
+	const establishedRelated = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
+	exprs := ctStateExprs(establishedRelated)
+	subnets := slices.Concat(publicOnlyExcludedSubnets(isIPv4),
+		prefixesOfFamily(localPrefixes, isIPv4))
+	exprs = append(exprs, destinationNotInSubnetsExprs(subnets)...)
+	return append(exprs, &expr.Verdict{Kind: expr.VerdictDrop})
+}
+
+// expectedPublicOnlyRejectExprs mirrors the production composition of the rule
+// rejecting the established or related connections going to a public
+// destination. The icmpx reject type sends a TCP reset to a TCP connection,
+// and an ICMP port unreachable error otherwise, which replaces the two REJECT
+// rules of the iptables backend.
+func expectedPublicOnlyRejectExprs(isIPv4 bool, localPrefixes []netip.Prefix) []expr.Any {
+	const establishedRelated = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
+	exprs := ctStateExprs(establishedRelated)
+	subnets := slices.Concat(publicOnlyExcludedSubnets(isIPv4),
+		prefixesOfFamily(localPrefixes, isIPv4))
+	exprs = append(exprs, destinationNotInSubnetsExprs(subnets)...)
+	return append(exprs, &expr.Reject{
+		Type: unix.NFT_REJECT_ICMPX_UNREACH,
+		Code: unix.NFT_REJECT_ICMPX_PORT_UNREACH,
+	})
+}
+
 func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 	t.Parallel()
 
@@ -45,29 +124,25 @@ func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 		t.Parallel()
 
 		testCases := map[string]struct {
-			tables        []*nftables.Table
-			chains        []*nftables.Chain
-			flushErr      error
+			tableExists   bool
 			localPrefixes []netip.Prefix
-			wantErr       error
+			flushError    error
+			expectedError string
 		}{
 			"table_not_found": {
-				tables:  nil,
-				wantErr: errGluetunTableNotFound,
+				expectedError: "backend-owned nftables table not found: gluetun",
 			},
 			"chain_created": {
-				tables: []*nftables.Table{testTable()},
-				chains: testBaseChains(),
+				tableExists: true,
 			},
 			"local_prefixes_are_added_to_the_private_subnets": {
-				tables:        []*nftables.Table{testTable()},
-				chains:        testBaseChains(),
+				tableExists:   true,
 				localPrefixes: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")},
 			},
 			"flush_fails": {
-				tables:   []*nftables.Table{testTable()},
-				chains:   testBaseChains(),
-				flushErr: errors.New("boom"),
+				tableExists:   true,
+				flushError:    errors.New("flush failed"),
+				expectedError: "flushing: flush failed",
 			},
 		}
 
@@ -77,176 +152,136 @@ func Test_Firewall_AcceptOutputPublicOnlyNewTraffic(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
-
-				var addedChain *nftables.Chain
-				var addedRules []*nftables.Rule
-				if len(testCase.tables) > 0 {
-					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-					mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-						func(chain *nftables.Chain) *nftables.Chain {
-							addedChain = chain
-							return chain
-						})
-					// Two rules per address family, the first one marks the new
-					// connections and the second one drops the unmarked ones.
-					mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
-						func(rule *nftables.Rule) *nftables.Rule {
-							addedRules = append(addedRules, rule)
-							return rule
-						}).Times(4)
+				var tables []*nftables.Table
+				if testCase.tableExists {
+					tables = []*nftables.Table{{Family: nftables.TableFamilyINet, Name: gluetunTableName}}
 				}
-				mockConn.EXPECT().Flush().Return(testCase.flushErr).Times(min(len(testCase.tables), 1))
+				mockConn.EXPECT().ListTables().Return(tables, nil)
 
-				err := f.AcceptOutputPublicOnlyNewTraffic(t.Context(), testCase.localPrefixes)
-
-				if testCase.wantErr != nil {
-					assert.ErrorIs(t, err, testCase.wantErr)
-					return
-				}
-				if testCase.flushErr != nil {
-					assert.ErrorContains(t, err, "flushing")
-					return
-				}
-				require.NoError(t, err)
-				if len(testCase.tables) == 0 {
+				if !testCase.tableExists {
+					err := firewall.AcceptOutputPublicOnlyNewTraffic(t.Context(), testCase.localPrefixes)
+					assert.ErrorContains(t, err, testCase.expectedError)
 					return
 				}
 
-				assertPublicOnlyChain(t, addedChain, addedRules, testCase.localPrefixes)
+				table := tables[0]
+				// The public only chain does not exist yet, so nothing is deleted
+				// before it is created.
+				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+				chain := expectedPublicOnlyChain(table)
+				mockConn.EXPECT().AddChain(chain).Return(chain)
+
+				// Two rules per address family, the first one marks the new
+				// connections and the second one drops the unmarked ones.
+				ipv4MarkRule := &nftables.Rule{
+					Table: table, Chain: chain,
+					Exprs: expectedPublicOnlyMarkExprs(true, testCase.localPrefixes),
+				}
+				require.NoError(t, stampRule(ipv4MarkRule))
+				mockConn.EXPECT().AddRule(ipv4MarkRule).Return(ipv4MarkRule)
+				ipv4DropRule := &nftables.Rule{
+					Table: table, Chain: chain,
+					Exprs: expectedPublicOnlyUnmarkedDropExprs(true, testCase.localPrefixes),
+				}
+				require.NoError(t, stampRule(ipv4DropRule))
+				mockConn.EXPECT().AddRule(ipv4DropRule).Return(ipv4DropRule)
+				ipv6MarkRule := &nftables.Rule{
+					Table: table, Chain: chain,
+					Exprs: expectedPublicOnlyMarkExprs(false, testCase.localPrefixes),
+				}
+				require.NoError(t, stampRule(ipv6MarkRule))
+				mockConn.EXPECT().AddRule(ipv6MarkRule).Return(ipv6MarkRule)
+				ipv6DropRule := &nftables.Rule{
+					Table: table, Chain: chain,
+					Exprs: expectedPublicOnlyUnmarkedDropExprs(false, testCase.localPrefixes),
+				}
+				require.NoError(t, stampRule(ipv6DropRule))
+				mockConn.EXPECT().AddRule(ipv6DropRule).Return(ipv6DropRule)
+
+				mockConn.EXPECT().Flush().Return(testCase.flushError)
+
+				err := firewall.AcceptOutputPublicOnlyNewTraffic(t.Context(), testCase.localPrefixes)
+
+				if testCase.expectedError != "" {
+					assert.ErrorContains(t, err, testCase.expectedError)
+					return
+				}
+				assert.NoError(t, err)
 			})
 		}
 	})
 
-	t.Run("remove_existing_chain", func(t *testing.T) {
+	t.Run("replace_existing_chain", func(t *testing.T) {
 		t.Parallel()
 
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+		firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
+		table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
 		// The chain already exists, so it is deleted and recreated with the
 		// rules which kill the connections established before it.
-		existingChain := testPublicOnlyChain()
-		chains := append(testBaseChains(), existingChain)
-		mockConn.EXPECT().ListTables().Return([]*nftables.Table{testTable()}, nil)
-		mockConn.EXPECT().ListChains().Return(chains, nil)
-		var deletedChain *nftables.Chain
-		mockConn.EXPECT().DelChain(existingChain).Do(func(toDelete *nftables.Chain) {
-			deletedChain = toDelete
-		})
-		var addedChain *nftables.Chain
-		mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-			func(chain *nftables.Chain) *nftables.Chain {
-				addedChain = chain
-				return chain
-			})
-		var addedRules []*nftables.Rule
-		mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
-			func(rule *nftables.Rule) *nftables.Rule {
-				addedRules = append(addedRules, rule)
-				return rule
-			}).Times(4)
+		existingChain := expectedPublicOnlyChain(table)
+		mockConn.EXPECT().ListTables().Return([]*nftables.Table{table}, nil)
+		mockConn.EXPECT().ListChains().Return(append(testBaseChains(), existingChain), nil)
+		mockConn.EXPECT().DelChain(existingChain)
+
+		chain := expectedPublicOnlyChain(table)
+		mockConn.EXPECT().AddChain(chain).Return(chain)
+		ipv4MarkRule := &nftables.Rule{
+			Table: table, Chain: chain,
+			Exprs: expectedPublicOnlyMarkExprs(true, nil),
+		}
+		require.NoError(t, stampRule(ipv4MarkRule))
+		mockConn.EXPECT().AddRule(ipv4MarkRule).Return(ipv4MarkRule)
+		ipv4DropRule := &nftables.Rule{
+			Table: table, Chain: chain,
+			Exprs: expectedPublicOnlyUnmarkedDropExprs(true, nil),
+		}
+		require.NoError(t, stampRule(ipv4DropRule))
+		mockConn.EXPECT().AddRule(ipv4DropRule).Return(ipv4DropRule)
+		ipv6MarkRule := &nftables.Rule{
+			Table: table, Chain: chain,
+			Exprs: expectedPublicOnlyMarkExprs(false, nil),
+		}
+		require.NoError(t, stampRule(ipv6MarkRule))
+		mockConn.EXPECT().AddRule(ipv6MarkRule).Return(ipv6MarkRule)
+		ipv6DropRule := &nftables.Rule{
+			Table: table, Chain: chain,
+			Exprs: expectedPublicOnlyUnmarkedDropExprs(false, nil),
+		}
+		require.NoError(t, stampRule(ipv6DropRule))
+		mockConn.EXPECT().AddRule(ipv6DropRule).Return(ipv6DropRule)
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptOutputPublicOnlyNewTraffic(t.Context(), nil)
+		err := firewall.AcceptOutputPublicOnlyNewTraffic(t.Context(), nil)
 
-		require.NoError(t, err)
-		require.NotNil(t, deletedChain)
-		assert.Equal(t, existingChain.Name, deletedChain.Name)
-		assert.Equal(t, addedChain.Table, deletedChain.Table,
-			"the replaced chain should belong to the backend-owned table")
-		assertPublicOnlyChain(t, addedChain, addedRules, nil)
+		assert.NoError(t, err)
 	})
-}
-
-// assertPublicOnlyChain verifies the chain created to filter the new traffic to
-// public destinations, and the four rules it holds: two per address family, the
-// first one marking the new connections and the second one dropping the
-// unmarked ones.
-func assertPublicOnlyChain(t *testing.T, addedChain *nftables.Chain,
-	addedRules []*nftables.Rule, localPrefixes []netip.Prefix,
-) {
-	t.Helper()
-
-	assert.Equal(t, publicOnlyChainName, addedChain.Name)
-	assert.Equal(t, nftables.ChainTypeFilter, addedChain.Type)
-	assert.Equal(t, nftables.ChainHookOutput, addedChain.Hooknum)
-	require.NotNil(t, addedChain.Priority)
-	assert.Equal(t, nftables.ChainPriority(publicOnlyChainPriority), *addedChain.Priority)
-	assert.NotNil(t, addedChain.Policy)
-	assert.Equal(t, nftables.ChainPolicyAccept, *addedChain.Policy)
-	require.NotNil(t, addedChain.Table)
-	assert.Equal(t, gluetunTableName, addedChain.Table.Name)
-
-	require.Len(t, addedRules, 4)
-	ipv4MarkRule, ipv4DropRule := addedRules[0], addedRules[1]
-	ipv6MarkRule, ipv6DropRule := addedRules[2], addedRules[3]
-	for _, rule := range []*nftables.Rule{ipv4MarkRule, ipv4DropRule, ipv6MarkRule, ipv6DropRule} {
-		assert.Equal(t, addedChain, rule.Chain)
-		assert.Equal(t, addedChain.Table, rule.Table)
-		assert.Contains(t, string(rule.UserData), ruleStampPrefix)
-	}
-
-	assert.True(t, isMarked(ipv4MarkRule.Exprs, protocolNumberIPv4), "ipv4 mark rule")
-	assert.False(t, isMarked(ipv4DropRule.Exprs, protocolNumberIPv4), "ipv4 drop rule")
-	assert.True(t, isMarked(ipv6MarkRule.Exprs, protocolNumberIPv6), "ipv6 mark rule")
-	assert.True(t, hasDropVerdict(ipv4DropRule.Exprs), "ipv4 drop rule")
-	assert.True(t, hasDropVerdict(ipv6DropRule.Exprs), "ipv6 drop rule")
-	assert.False(t, hasDropVerdict(ipv4MarkRule.Exprs), "mark rule is not terminal")
-	assert.False(t, hasDropVerdict(ipv6MarkRule.Exprs), "mark rule is not terminal")
-	assert.False(t, hasAcceptVerdict(ipv4MarkRule.Exprs), "nothing is accepted")
-	assert.False(t, hasAcceptVerdict(ipv4DropRule.Exprs), "nothing is accepted")
-
-	// The conntrack state compared by each rule is what makes the chain kill the
-	// connections which existed before it: the first rule marks the new
-	// connections, and the second one drops the established or related ones which
-	// carry no mark.
-	const (
-		newState                = expr.CtStateBitNEW
-		establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
-	)
-	assert.Equal(t, newState, conntrackStateMask(t, ipv4MarkRule), "ipv4 mark rule")
-	assert.Equal(t, newState, conntrackStateMask(t, ipv6MarkRule), "ipv6 mark rule")
-	assert.Equal(t, establishedRelatedState, conntrackStateMask(t, ipv4DropRule), "ipv4 drop rule")
-	assert.Equal(t, establishedRelatedState, conntrackStateMask(t, ipv6DropRule), "ipv6 drop rule")
-
-	// Both rules only match the public destinations, so a local network is never
-	// filtered, like with the iptables backend which returns early for it. The
-	// local prefixes given by the caller extend the list.
-	for _, isIPv4 := range []bool{true, false} {
-		familyRules := []*nftables.Rule{ipv4MarkRule, ipv4DropRule}
-		if !isIPv4 {
-			familyRules = []*nftables.Rule{ipv6MarkRule, ipv6DropRule}
-		}
-		expectedSubnets := slices.Concat(publicOnlyExcludedSubnets(isIPv4),
-			prefixesOfFamily(localPrefixes, isIPv4))
-		for _, rule := range familyRules {
-			assert.Subset(t, comparedSubnets(rule), expectedSubnets)
-		}
-	}
 }
 
 func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 	t.Parallel()
 
-	t.Run("create", func(t *testing.T) {
+	t.Run("add", func(t *testing.T) {
 		t.Parallel()
 
 		testCases := map[string]struct {
-			tables  []*nftables.Table
-			chains  []*nftables.Chain
-			wantErr string
+			tableExists   bool
+			localPrefixes []netip.Prefix
+			expectedError string
 		}{
 			"table_not_found": {
-				tables:  nil,
-				wantErr: "backend-owned nftables table not found",
+				expectedError: "backend-owned nftables table not found: gluetun",
 			},
 			"chain_created": {
-				tables: []*nftables.Table{testTable()},
-				chains: testBaseChains(),
+				tableExists: true,
+			},
+			"local_prefixes_are_added_to_the_private_subnets": {
+				tableExists:   true,
+				localPrefixes: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")},
 			},
 		}
 
@@ -256,32 +291,44 @@ func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
-
-				var addedRules []*nftables.Rule
-				if len(testCase.tables) > 0 {
-					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-					mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-						func(chain *nftables.Chain) *nftables.Chain { return chain })
-					// One rule per address family.
-					mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
-						func(rule *nftables.Rule) *nftables.Rule {
-							addedRules = append(addedRules, rule)
-							return rule
-						}).Times(2)
-					mockConn.EXPECT().Flush().Return(nil)
+				var tables []*nftables.Table
+				if testCase.tableExists {
+					tables = []*nftables.Table{{Family: nftables.TableFamilyINet, Name: gluetunTableName}}
 				}
+				mockConn.EXPECT().ListTables().Return(tables, nil)
 
-				err := f.RejectOutputPublicTraffic(t.Context(), nil, false)
-
-				if testCase.wantErr != "" {
-					assert.ErrorContains(t, err, testCase.wantErr)
+				if !testCase.tableExists {
+					err := firewall.RejectOutputPublicTraffic(t.Context(), testCase.localPrefixes, false)
+					assert.ErrorContains(t, err, testCase.expectedError)
 					return
 				}
-				require.NoError(t, err)
-				assertPublicOnlyRejectRules(t, addedRules)
+
+				table := tables[0]
+				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+				chain := expectedPublicOnlyChain(table)
+				mockConn.EXPECT().AddChain(chain).Return(chain)
+
+				// One rule per address family.
+				ipv4Rule := &nftables.Rule{
+					Table: table, Chain: chain,
+					Exprs: expectedPublicOnlyRejectExprs(true, testCase.localPrefixes),
+				}
+				require.NoError(t, stampRule(ipv4Rule))
+				mockConn.EXPECT().AddRule(ipv4Rule).Return(ipv4Rule)
+				ipv6Rule := &nftables.Rule{
+					Table: table, Chain: chain,
+					Exprs: expectedPublicOnlyRejectExprs(false, testCase.localPrefixes),
+				}
+				require.NoError(t, stampRule(ipv6Rule))
+				mockConn.EXPECT().AddRule(ipv6Rule).Return(ipv6Rule)
+
+				mockConn.EXPECT().Flush().Return(nil)
+
+				err := firewall.RejectOutputPublicTraffic(t.Context(), testCase.localPrefixes, false)
+
+				assert.NoError(t, err)
 			})
 		}
 	})
@@ -290,21 +337,17 @@ func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 		t.Parallel()
 
 		testCases := map[string]struct {
-			tables      []*nftables.Table
-			chains      []*nftables.Chain
-			wantDeleted bool
+			tableExists   bool
+			chainExists   bool
+			expectedError string
 		}{
-			"missing_table": {
-				tables: nil,
-			},
+			"missing_table": {},
 			"missing_chain": {
-				tables: []*nftables.Table{testTable()},
-				chains: testBaseChains(),
+				tableExists: true,
 			},
 			"existing_chain": {
-				tables:      []*nftables.Table{testTable()},
-				chains:      append(testBaseChains(), testPublicOnlyChain()),
-				wantDeleted: true,
+				tableExists: true,
+				chainExists: true,
 			},
 		}
 
@@ -314,91 +357,86 @@ func Test_Firewall_RejectOutputPublicTraffic(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				deleted := false
-				mockConn.EXPECT().ListTables().Return(testCase.tables, nil)
-				if len(testCase.tables) > 0 {
-					mockConn.EXPECT().ListChains().Return(testCase.chains, nil)
-					for _, chain := range testCase.chains {
-						if chain.Name != publicOnlyChainName {
-							continue
-						}
-						deleted = true
-						mockConn.EXPECT().DelChain(chain)
-						mockConn.EXPECT().Flush().Return(nil)
-					}
+				var tables []*nftables.Table
+				if testCase.tableExists {
+					tables = []*nftables.Table{{Family: nftables.TableFamilyINet, Name: gluetunTableName}}
+				}
+				mockConn.EXPECT().ListTables().Return(tables, nil)
+				if !testCase.tableExists {
+					err := firewall.RejectOutputPublicTraffic(t.Context(), nil, true)
+					assert.NoError(t, err)
+					return
 				}
 
-				err := f.RejectOutputPublicTraffic(t.Context(), nil, true)
+				chains := testBaseChains()
+				var existingChain *nftables.Chain
+				if testCase.chainExists {
+					existingChain = expectedPublicOnlyChain(tables[0])
+					chains = append(chains, existingChain)
+					// Only the deletion of an existing chain is flushed.
+					mockConn.EXPECT().DelChain(existingChain)
+					mockConn.EXPECT().Flush().Return(nil)
+				}
+				mockConn.EXPECT().ListChains().Return(chains, nil)
+
+				err := firewall.RejectOutputPublicTraffic(t.Context(), nil, true)
 
 				assert.NoError(t, err)
-				assert.Equal(t, testCase.wantDeleted, deleted)
 			})
 		}
 	})
 }
 
-// assertPublicOnlyRejectRules asserts that each added rule rejects, with an
-// ICMPX port unreachable, only the established and related connections to
-// public destinations, the first rule guarding IPv4 and the second IPv6.
-func assertPublicOnlyRejectRules(t *testing.T, addedRules []*nftables.Rule) {
-	t.Helper()
-
-	require.Len(t, addedRules, 2)
-	const establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
-	for _, rule := range addedRules {
-		rejectExpr, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Reject)
-		require.True(t, ok, "last expression should be a reject")
-		assert.Equal(t, uint32(unix.NFT_REJECT_ICMPX_UNREACH), rejectExpr.Type)
-		assert.Equal(t, uint8(unix.NFT_REJECT_ICMPX_PORT_UNREACH), rejectExpr.Code)
-		assert.Equal(t, establishedRelatedState, conntrackStateMask(t, rule),
-			"only the connections which existed before the chain are rejected")
-		guardedIPv4 := firstGuardedNFproto(t, rule.Exprs) == protocolNumberIPv4
-		assert.Subset(t, comparedSubnets(rule), publicOnlyExcludedSubnets(guardedIPv4),
-			"only the public destinations are rejected")
-	}
-	assert.Equal(t, uint8(protocolNumberIPv4), firstGuardedNFproto(t, addedRules[0].Exprs))
-	assert.Equal(t, uint8(protocolNumberIPv6), firstGuardedNFproto(t, addedRules[1].Exprs))
-}
-
 func Test_Firewall_DropOutputPublicTraffic(t *testing.T) {
 	t.Parallel()
 
-	ctrl := gomock.NewController(t)
-	mockConn := NewMockConn(ctrl)
-	f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
-
-	mockConn.EXPECT().ListTables().Return([]*nftables.Table{testTable()}, nil)
-	mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
-	mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-		func(chain *nftables.Chain) *nftables.Chain { return chain })
-	var addedRules []*nftables.Rule
-	mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(
-		func(rule *nftables.Rule) *nftables.Rule {
-			addedRules = append(addedRules, rule)
-			return rule
-		}).Times(2)
-	mockConn.EXPECT().Flush().Return(nil)
-
-	err := f.DropOutputPublicTraffic(t.Context(), nil, false)
-
-	require.NoError(t, err)
-	require.Len(t, addedRules, 2)
-	const establishedRelatedState = expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED
-	for _, rule := range addedRules {
-		verdict, ok := rule.Exprs[len(rule.Exprs)-1].(*expr.Verdict)
-		require.True(t, ok, "last expression should be a verdict")
-		assert.Equal(t, expr.VerdictDrop, verdict.Kind)
-		assert.Equal(t, establishedRelatedState, conntrackStateMask(t, rule),
-			"only the connections which existed before the chain are dropped")
+	testCases := map[string]struct {
+		localPrefixes []netip.Prefix
+	}{
+		"no_local_prefixes": {},
+		"local_prefixes_are_added_to_the_private_subnets": {
+			localPrefixes: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10")},
+		},
 	}
-	assert.Equal(t, uint8(protocolNumberIPv4), firstGuardedNFproto(t, addedRules[0].Exprs))
-	assert.Equal(t, uint8(protocolNumberIPv6), firstGuardedNFproto(t, addedRules[1].Exprs))
-	assert.Subset(t, comparedSubnets(addedRules[0]), publicOnlyExcludedSubnets(true),
-		"only the public destinations are dropped")
-	assert.Subset(t, comparedSubnets(addedRules[1]), publicOnlyExcludedSubnets(false),
-		"only the public destinations are dropped")
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mockConn := NewMockConn(ctrl)
+			firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+			table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+			mockConn.EXPECT().ListTables().Return([]*nftables.Table{table}, nil)
+			mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+			chain := expectedPublicOnlyChain(table)
+			mockConn.EXPECT().AddChain(chain).Return(chain)
+
+			// One rule per address family, dropping the established or related
+			// connections going to a public destination.
+			ipv4Rule := &nftables.Rule{
+				Table: table, Chain: chain,
+				Exprs: expectedPublicOnlyDropExprs(true, testCase.localPrefixes),
+			}
+			require.NoError(t, stampRule(ipv4Rule))
+			mockConn.EXPECT().AddRule(ipv4Rule).Return(ipv4Rule)
+			ipv6Rule := &nftables.Rule{
+				Table: table, Chain: chain,
+				Exprs: expectedPublicOnlyDropExprs(false, testCase.localPrefixes),
+			}
+			require.NoError(t, stampRule(ipv6Rule))
+			mockConn.EXPECT().AddRule(ipv6Rule).Return(ipv6Rule)
+
+			mockConn.EXPECT().Flush().Return(nil)
+
+			err := firewall.DropOutputPublicTraffic(t.Context(), testCase.localPrefixes, false)
+
+			assert.NoError(t, err)
+		})
+	}
 }
 
 func Test_makePublicOnlyRuleExprs(t *testing.T) {
@@ -603,19 +641,32 @@ func Test_connmarkExprs(t *testing.T) {
 func Test_connmarkSetExprs(t *testing.T) {
 	t.Parallel()
 
-	exprs := connmarkSetExprs(publicOnlyConnectionMark)
+	testCases := map[string]struct {
+		mark uint32
+	}{
+		"public_only_mark": {mark: publicOnlyConnectionMark},
+		"zero_mark":        {},
+	}
 
-	require.Len(t, exprs, 2)
-	immediate, ok := exprs[0].(*expr.Immediate)
-	require.True(t, ok)
-	assert.Equal(t, uint32(1), immediate.Register)
-	assert.Equal(t, binaryutil.NativeEndian.PutUint32(publicOnlyConnectionMark), immediate.Data)
-	ct, ok := exprs[1].(*expr.Ct)
-	require.True(t, ok)
-	// The source register flag is what makes the kernel write the mark, rather
-	// than read it into a register.
-	assert.True(t, ct.SourceRegister)
-	assert.Equal(t, expr.CtKeyMARK, ct.Key)
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			exprs := connmarkSetExprs(testCase.mark)
+
+			require.Len(t, exprs, 2)
+			immediate, ok := exprs[0].(*expr.Immediate)
+			require.True(t, ok)
+			assert.Equal(t, uint32(1), immediate.Register)
+			assert.Equal(t, binaryutil.NativeEndian.PutUint32(testCase.mark), immediate.Data)
+			ct, ok := exprs[1].(*expr.Ct)
+			require.True(t, ok)
+			// The source register flag is what makes the kernel write the mark, rather
+			// than read it into a register.
+			assert.True(t, ct.SourceRegister)
+			assert.Equal(t, expr.CtKeyMARK, ct.Key)
+		})
+	}
 }
 
 func Test_destinationNotInSubnetsExprs(t *testing.T) {
@@ -683,72 +734,6 @@ func Test_destinationNotInSubnetsExprs(t *testing.T) {
 	}
 }
 
-// testPublicOnlyChain returns a public only chain of the backend-owned table, as
-// the kernel returns it when listing the chains.
-func testPublicOnlyChain() *nftables.Chain {
-	acceptPolicy := nftables.ChainPolicyAccept
-	return &nftables.Chain{
-		Name:     publicOnlyChainName,
-		Table:    &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName},
-		Type:     nftables.ChainTypeFilter,
-		Hooknum:  nftables.ChainHookOutput,
-		Priority: nftables.ChainPriorityRef(publicOnlyChainPriority),
-		Policy:   &acceptPolicy,
-	}
-}
-
-// isMarked reports whether the expressions write the public only connection mark
-// into the conntrack mark of the connection, for a packet of the given IANA
-// protocol number (IPv4 or IPv6).
-func isMarked(exprs []expr.Any, nfproto uint8) bool {
-	guarded := false
-	for i, singleExpr := range exprs {
-		if cmp, ok := singleExpr.(*expr.Cmp); ok {
-			if cmp.Op == expr.CmpOpEq && len(cmp.Data) == 1 && cmp.Data[0] == nfproto {
-				guarded = true
-			}
-			continue
-		}
-
-		ct, ok := singleExpr.(*expr.Ct)
-		if !ok || ct.Key != expr.CtKeyMARK || !ct.SourceRegister {
-			continue
-		}
-
-		// The kernel writes the mark from the register 1, which the previous
-		// expression must have loaded with the expected value.
-		if !guarded || i == 0 {
-			return false
-		}
-		immediate, ok := exprs[i-1].(*expr.Immediate)
-		if !ok {
-			return false
-		}
-
-		return bytes.Equal(immediate.Data, binaryutil.NativeEndian.PutUint32(publicOnlyConnectionMark))
-	}
-
-	return false
-}
-
-func hasDropVerdict(exprs []expr.Any) bool {
-	return hasVerdict(exprs, expr.VerdictDrop)
-}
-
-func hasAcceptVerdict(exprs []expr.Any) bool {
-	return hasVerdict(exprs, expr.VerdictAccept)
-}
-
-func hasVerdict(exprs []expr.Any, kind expr.VerdictKind) bool {
-	for _, singleExpr := range exprs {
-		if verdict, ok := singleExpr.(*expr.Verdict); ok && verdict.Kind == kind {
-			return true
-		}
-	}
-
-	return false
-}
-
 func countCmpNotEquals(exprs []expr.Any) (count int) {
 	for _, singleExpr := range exprs {
 		if cmp, ok := singleExpr.(*expr.Cmp); ok && cmp.Op == expr.CmpOpNeq {
@@ -757,117 +742,4 @@ func countCmpNotEquals(exprs []expr.Any) (count int) {
 	}
 
 	return count
-}
-
-// conntrackStateMask returns the conntrack state bits compared by the rule, and
-// zero if the rule does not look at the conntrack state. The state is loaded
-// into a register and masked, as [ctStateExprs] builds it.
-func conntrackStateMask(t *testing.T, rule *nftables.Rule) uint32 {
-	t.Helper()
-
-	for i, singleExpr := range rule.Exprs {
-		ctExpr, ok := singleExpr.(*expr.Ct)
-		if !ok || ctExpr.Key != expr.CtKeySTATE {
-			continue
-		}
-		require.Greater(t, len(rule.Exprs), i+1, "conntrack state should be masked")
-		bitwise, ok := rule.Exprs[i+1].(*expr.Bitwise)
-		require.True(t, ok, "conntrack state should be masked")
-
-		return binaryutil.NativeEndian.Uint32(bitwise.Mask)
-	}
-
-	return 0
-}
-
-// comparedSubnets returns the subnets the destination address of the packet is
-// compared against for inequality, as built by [destinationNotInSubnetsExprs]:
-// a payload load, a bitwise operation with the network mask, and a comparison
-// against the network address. The comparisons of the conntrack state and mark
-// are left out, since they are not preceded by a payload load.
-func comparedSubnets(rule *nftables.Rule) (subnets []netip.Prefix) {
-	for i, singleExpr := range rule.Exprs {
-		cmp, ok := singleExpr.(*expr.Cmp)
-		if !ok || cmp.Op != expr.CmpOpNeq || i < 2 {
-			continue
-		}
-		payload, ok := rule.Exprs[i-2].(*expr.Payload)
-		if !ok || payload.Base != expr.PayloadBaseNetworkHeader {
-			continue
-		}
-		bitwise, ok := rule.Exprs[i-1].(*expr.Bitwise)
-		if !ok {
-			continue
-		}
-		addr, ok := netip.AddrFromSlice(cmp.Data)
-		if !ok {
-			continue
-		}
-		bits, ok := maskToBits(bitwise.Mask)
-		if !ok {
-			continue
-		}
-		subnets = append(subnets, netip.PrefixFrom(addr, bits))
-	}
-
-	return subnets
-}
-
-// maskToBits returns the number of bits set in the given network mask, and
-// reports false when the set bits are not contiguous, which a CIDR mask never
-// is.
-func maskToBits(mask []byte) (bits int, ok bool) {
-	const bitsPerByte = 8
-
-	seenUnset := false
-	for _, octet := range mask {
-		for shift := range bitsPerByte {
-			set := octet&(1<<(bitsPerByte-1-shift)) != 0
-			if set {
-				if seenUnset {
-					return 0, false
-				}
-				bits++
-			} else {
-				seenUnset = true
-			}
-		}
-	}
-
-	return bits, true
-}
-
-// prefixesOfFamily returns the prefixes of the given address family.
-func prefixesOfFamily(prefixes []netip.Prefix, isIPv4 bool) (filtered []netip.Prefix) {
-	for _, prefix := range prefixes {
-		if prefix.Addr().Is4() == isIPv4 {
-			filtered = append(filtered, prefix)
-		}
-	}
-
-	return filtered
-}
-
-// firstGuardedNFproto returns the IANA protocol number of the packets the
-// expressions are guarded by, that is the number compared against the nfproto
-// meta key, which is 2 for IPv4 and 10 for IPv6.
-func firstGuardedNFproto(t *testing.T, exprs []expr.Any) uint8 {
-	t.Helper()
-
-	for i, singleExpr := range exprs {
-		meta, ok := singleExpr.(*expr.Meta)
-		if !ok || meta.Key != expr.MetaKeyNFPROTO {
-			continue
-		}
-		require.Greater(t, len(exprs), i+1)
-		cmp, ok := exprs[i+1].(*expr.Cmp)
-		require.True(t, ok, "nfproto meta should be followed by a comparison")
-		require.Len(t, cmp.Data, 1)
-
-		return cmp.Data[0]
-	}
-
-	t.Fatal("no nfproto guard found")
-
-	return 0
 }

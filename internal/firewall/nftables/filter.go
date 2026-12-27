@@ -43,7 +43,7 @@ func setupBaseChains(conn conn, policy *nftables.ChainPolicy) (table *nftables.T
 ) {
 	table, found, err := getGluetunTable(conn)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, fmt.Errorf("getting gluetun table: %w", err)
 	}
 	if !found {
 		table = conn.AddTable(&nftables.Table{

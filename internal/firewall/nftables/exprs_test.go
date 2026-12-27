@@ -81,17 +81,35 @@ func Test_nfprotoGuardExprs(t *testing.T) {
 func Test_protocolExprs(t *testing.T) {
 	t.Parallel()
 
-	tcpExprs := protocolExprs(protocolTCP)
-	assert.Equal(t, []expr.Any{
-		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{protocolTCP}},
-	}, tcpExprs)
+	testCases := map[string]struct {
+		protocol uint8
+		expected []expr.Any
+	}{
+		"tcp": {
+			protocol: protocolTCP,
+			expected: []expr.Any{
+				&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{protocolTCP}},
+			},
+		},
+		"udp": {
+			protocol: protocolUDP,
+			expected: []expr.Any{
+				&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{protocolUDP}},
+			},
+		},
+	}
 
-	udpExprs := protocolExprs(protocolUDP)
-	assert.Equal(t, []expr.Any{
-		&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{protocolUDP}},
-	}, udpExprs)
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			exprs := protocolExprs(testCase.protocol)
+
+			assert.Equal(t, testCase.expected, exprs)
+		})
+	}
 }
 
 func Test_sourceIPExprs(t *testing.T) {
@@ -254,17 +272,37 @@ func Test_destinationSubnetExprs(t *testing.T) {
 func Test_sourceAndDestinationPortExprs(t *testing.T) {
 	t.Parallel()
 
-	sourceExprs := sourcePortExprs(1977)
-	assert.Equal(t, []expr.Any{
-		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 2},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{0x07, 0xb9}}, // 1977
-	}, sourceExprs)
+	const port uint16 = 1977
 
-	destinationExprs := destinationPortExprs(1977)
-	assert.Equal(t, []expr.Any{
-		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{0x07, 0xb9}}, // 1977
-	}, destinationExprs)
+	testCases := map[string]struct {
+		portExprsFunc func(port uint16) []expr.Any
+		expected      []expr.Any
+	}{
+		"source_port": {
+			portExprsFunc: sourcePortExprs,
+			expected: []expr.Any{
+				&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 2},
+				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{0x07, 0xb9}}, // 1977
+			},
+		},
+		"destination_port": {
+			portExprsFunc: destinationPortExprs,
+			expected: []expr.Any{
+				&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+				&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{0x07, 0xb9}}, // 1977
+			},
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			exprs := testCase.portExprsFunc(port)
+
+			assert.Equal(t, testCase.expected, exprs)
+		})
+	}
 }
 
 func Test_interfaceExprs(t *testing.T) {

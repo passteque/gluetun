@@ -68,24 +68,36 @@ func expectedOutputIntfExprs(intf string) []expr.Any {
 	return append(outputInterfaceExprs(intf), &expr.Verdict{Kind: expr.VerdictAccept})
 }
 
-// mock setup helpers for the filter table.
-
-func expectNewGluetunTable(mockConn *MockConn) {
+// expectNewGluetunTable expects the creation of the gluetun table and of its
+// three base chains, and returns them.
+func expectNewGluetunTable(mockConn *MockConn) (
+	table *nftables.Table, inputChain, outputChain *nftables.Chain,
+) {
+	table = &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+	inputChain = newBaseChain(table, inputChainName, nftables.ChainHookInput, nil)
+	forwardChain := newBaseChain(table, forwardChainName, nftables.ChainHookForward, nil)
+	outputChain = newBaseChain(table, outputChainName, nftables.ChainHookOutput, nil)
 	mockConn.EXPECT().ListTables().Return(nil, nil)
-	mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-		return table
-	})
-	mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-		return chain
-	}).Times(3)
+	mockConn.EXPECT().AddTable(table).Return(table)
+	mockConn.EXPECT().AddChain(inputChain).Return(inputChain)
+	mockConn.EXPECT().AddChain(forwardChain).Return(forwardChain)
+	mockConn.EXPECT().AddChain(outputChain).Return(outputChain)
+	return table, inputChain, outputChain
 }
 
-func expectExistingGluetunTable(mockConn *MockConn) {
-	tables := []*nftables.Table{
-		{Family: nftables.TableFamilyINet, Name: gluetunTableName},
-	}
-	mockConn.EXPECT().ListTables().Return(tables, nil)
-	mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+// expectExistingGluetunTable expects an existing gluetun table with its three
+// base chains, and returns them.
+func expectExistingGluetunTable(mockConn *MockConn) (
+	table *nftables.Table, inputChain, outputChain *nftables.Chain,
+) {
+	table = &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
+	inputChain = newBaseChain(table, inputChainName, nftables.ChainHookInput, nil)
+	forwardChain := newBaseChain(table, forwardChainName, nftables.ChainHookForward, nil)
+	outputChain = newBaseChain(table, outputChainName, nftables.ChainHookOutput, nil)
+	mockConn.EXPECT().ListTables().Return([]*nftables.Table{table}, nil)
+	mockConn.EXPECT().ListChains().Return(
+		[]*nftables.Chain{inputChain, forwardChain, outputChain}, nil)
+	return table, inputChain, outputChain
 }
 
 func Test_Firewall_AcceptIpv6MulticastOutput(t *testing.T) {
@@ -95,7 +107,7 @@ func Test_Firewall_AcceptIpv6MulticastOutput(t *testing.T) {
 		intf string
 	}{
 		"named_interface": {intf: "eth0"},
-		"empty_interface": {intf: ""},
+		"empty_interface": {},
 	}
 
 	for name, testCase := range testCases {
@@ -104,24 +116,23 @@ func Test_Firewall_AcceptIpv6MulticastOutput(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+			firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			expectNewGluetunTable(mockConn)
+			table, _, outputChain := expectNewGluetunTable(mockConn)
 
-			var addedRule *nftables.Rule
-			mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-				addedRule = rule
-				return rule
-			})
+			expectedRule := &nftables.Rule{
+				Table: table,
+				Chain: outputChain,
+				Exprs: expectedMulticastExprs(testCase.intf),
+			}
+			require.NoError(t, stampRule(expectedRule))
+			mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 			mockConn.EXPECT().Flush().Return(nil)
 
-			err := f.AcceptIpv6MulticastOutput(t.Context(), testCase.intf)
+			err := firewall.AcceptIpv6MulticastOutput(t.Context(), testCase.intf)
 
 			assert.NoError(t, err)
-			assert.NotNil(t, addedRule)
-			expectedExprs := expectedMulticastExprs(testCase.intf)
-			assert.Equal(t, expectedExprs, addedRule.Exprs)
-			assert.Len(t, f.rules, 1)
+			assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 		})
 	}
 }
@@ -143,7 +154,7 @@ func Test_Firewall_AcceptOutputTrafficToVPN(t *testing.T) {
 			intf string
 		}{
 			"with_interface": {intf: "tun0"},
-			"no_interface":   {intf: ""},
+			"no_interface":   {},
 		}
 
 		for name, testCase := range testCases {
@@ -152,25 +163,23 @@ func Test_Firewall_AcceptOutputTrafficToVPN(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				expectedExprs := expectedVPNExprs(t, testCase.intf, connection)
+				table, _, outputChain := expectNewGluetunTable(mockConn)
 
-				expectNewGluetunTable(mockConn)
-				var addedRule *nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRule = rule
-					return rule
-				})
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedVPNExprs(t, testCase.intf, connection),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 				mockConn.EXPECT().Flush().Return(nil)
 
-				err := f.AcceptOutputTrafficToVPN(t.Context(), testCase.intf, connection, false)
+				err := firewall.AcceptOutputTrafficToVPN(t.Context(), testCase.intf, connection, false)
 
 				assert.NoError(t, err)
-				assert.NotNil(t, addedRule)
-				assert.Equal(t, outputChainName, addedRule.Chain.Name)
-				assert.Equal(t, expectedExprs, addedRule.Exprs)
-				assert.Len(t, f.rules, 1)
+				assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 			})
 		}
 	})
@@ -180,21 +189,30 @@ func Test_Firewall_AcceptOutputTrafficToVPN(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+		table, _, outputChain := expectExistingGluetunTable(mockConn)
 
 		expectedExprs := expectedVPNExprs(t, "tun0", connection)
+		trackedRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: expectedExprs}
+		require.NoError(t, stampRule(trackedRule))
+		firewall := &Firewall{
+			dial:  func() (conn, error) { return mockConn, nil },
+			rules: []*nftables.Rule{trackedRule},
+		}
 
-		f.rules = []*nftables.Rule{trackedOutputRule(t, expectedExprs)}
-		expectExistingGluetunTable(mockConn)
-		kernelRules := []*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}
-		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(kernelRules, nil)
-		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+		kernelRule := &nftables.Rule{
+			Table: table, Chain: outputChain, Handle: 42,
+			Exprs: expectedExprs, UserData: trackedRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, outputChain).
+			Return([]*nftables.Rule{kernelRule}, nil)
+		mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptOutputTrafficToVPN(t.Context(), "tun0", connection, true)
+		err := firewall.AcceptOutputTrafficToVPN(t.Context(), "tun0", connection, true)
 
 		assert.NoError(t, err)
-		assert.Empty(t, f.rules)
+		assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 	})
 }
 
@@ -216,17 +234,17 @@ func Test_Firewall_AcceptOutput(t *testing.T) {
 				ip: netip.MustParseAddr("8.8.8.8"), port: 443,
 			},
 			"udp_ipv4_no_interface": {
-				protocol: "udp", intf: "",
-				ip: netip.MustParseAddr("1.1.1.1"), port: 53,
+				protocol: "udp",
+				ip:       netip.MustParseAddr("1.1.1.1"), port: 53,
 			},
 			"tcp_ipv6": {
-				protocol: "tcp", intf: "",
-				ip: netip.MustParseAddr("2001:4860:4860::8888"), port: 443,
+				protocol: "tcp",
+				ip:       netip.MustParseAddr("2001:4860:4860::8888"), port: 443,
 			},
 			"invalid_protocol": {
-				protocol: "icmp", intf: "",
-				ip: netip.MustParseAddr("8.8.8.8"), port: 443,
-				expectedError: "unsupported protocol: icmp",
+				protocol: "icmp",
+				ip:       netip.MustParseAddr("8.8.8.8"), port: 443,
+				expectedError: "parsing protocol: unsupported protocol: icmp",
 			},
 		}
 
@@ -236,34 +254,32 @@ func Test_Firewall_AcceptOutput(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 				if testCase.expectedError != "" {
-					err := f.AcceptOutput(t.Context(), testCase.protocol, testCase.intf,
+					err := firewall.AcceptOutput(t.Context(), testCase.protocol, testCase.intf,
 						testCase.ip, testCase.port, false)
 					assert.ErrorContains(t, err, testCase.expectedError)
 					return
 				}
 
-				expectedExprs := expectedOutputExprs(t, testCase.protocol, testCase.intf,
-					testCase.ip, testCase.port)
+				table, _, outputChain := expectNewGluetunTable(mockConn)
 
-				expectNewGluetunTable(mockConn)
-				var addedRule *nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRule = rule
-					return rule
-				})
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedOutputExprs(t, testCase.protocol, testCase.intf,
+						testCase.ip, testCase.port),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 				mockConn.EXPECT().Flush().Return(nil)
 
-				err := f.AcceptOutput(t.Context(), testCase.protocol, testCase.intf,
+				err := firewall.AcceptOutput(t.Context(), testCase.protocol, testCase.intf,
 					testCase.ip, testCase.port, false)
 
 				assert.NoError(t, err)
-				assert.NotNil(t, addedRule)
-				assert.Equal(t, outputChainName, addedRule.Chain.Name)
-				assert.Equal(t, expectedExprs, addedRule.Exprs)
-				assert.Len(t, f.rules, 1)
+				assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 			})
 		}
 	})
@@ -273,31 +289,37 @@ func Test_Firewall_AcceptOutput(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+		table, _, outputChain := expectExistingGluetunTable(mockConn)
 
 		expectedExprs := expectedOutputExprs(t, "tcp", "tun0",
 			netip.MustParseAddr("8.8.8.8"), 443)
+		trackedRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: expectedExprs}
+		require.NoError(t, stampRule(trackedRule))
+		firewall := &Firewall{
+			dial:  func() (conn, error) { return mockConn, nil },
+			rules: []*nftables.Rule{trackedRule},
+		}
 
-		f.rules = []*nftables.Rule{trackedOutputRule(t, expectedExprs)}
-		expectExistingGluetunTable(mockConn)
-		kernelRules := []*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}
-		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(kernelRules, nil)
-		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+		kernelRule := &nftables.Rule{
+			Table: table, Chain: outputChain, Handle: 42,
+			Exprs: expectedExprs, UserData: trackedRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, outputChain).
+			Return([]*nftables.Rule{kernelRule}, nil)
+		mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptOutput(t.Context(), "tcp", "tun0",
+		err := firewall.AcceptOutput(t.Context(), "tcp", "tun0",
 			netip.MustParseAddr("8.8.8.8"), 443, true)
 
 		assert.NoError(t, err)
-		assert.Empty(t, f.rules)
+		assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 	})
 }
 
 func Test_Firewall_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 	t.Parallel()
-
-	source := netip.MustParseAddrPort("10.8.0.2:44444")
-	destination := netip.MustParseAddrPort("10.8.0.1:51820")
 
 	t.Run("add", func(t *testing.T) {
 		t.Parallel()
@@ -310,13 +332,17 @@ func Test_Firewall_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 			expectedError string
 		}{
 			"udp_with_interface": {
-				protocol: "udp", intf: "tun0", source: source, destination: destination,
+				protocol: "udp", intf: "tun0",
+				source:      netip.MustParseAddrPort("10.8.0.2:44444"),
+				destination: netip.MustParseAddrPort("10.8.0.1:51820"),
 			},
 			"tcp_no_interface": {
-				protocol: "tcp", intf: "", source: source, destination: destination,
+				protocol:    "tcp",
+				source:      netip.MustParseAddrPort("10.8.0.2:44444"),
+				destination: netip.MustParseAddrPort("10.8.0.1:51820"),
 			},
 			"mixed_address_families": {
-				protocol: "tcp", intf: "",
+				protocol:      "tcp",
 				source:        netip.MustParseAddrPort("10.8.0.2:44444"),
 				destination:   netip.MustParseAddrPort("[fd00::1]:51820"),
 				expectedError: "source and destination address families do not match",
@@ -329,34 +355,32 @@ func Test_Firewall_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 				if testCase.expectedError != "" {
-					err := f.AcceptOutputFromIPPortToIPPort(t.Context(), testCase.protocol, testCase.intf,
-						testCase.source, testCase.destination, false)
+					err := firewall.AcceptOutputFromIPPortToIPPort(t.Context(), testCase.protocol,
+						testCase.intf, testCase.source, testCase.destination, false)
 					assert.ErrorContains(t, err, testCase.expectedError)
 					return
 				}
 
-				expectedExprs := expectedOutputIPPortExprs(t, testCase.protocol, testCase.intf,
-					testCase.source, testCase.destination)
+				table, _, outputChain := expectNewGluetunTable(mockConn)
 
-				expectNewGluetunTable(mockConn)
-				var addedRule *nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRule = rule
-					return rule
-				})
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedOutputIPPortExprs(t, testCase.protocol, testCase.intf,
+						testCase.source, testCase.destination),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 				mockConn.EXPECT().Flush().Return(nil)
 
-				err := f.AcceptOutputFromIPPortToIPPort(t.Context(), testCase.protocol, testCase.intf,
-					testCase.source, testCase.destination, false)
+				err := firewall.AcceptOutputFromIPPortToIPPort(t.Context(), testCase.protocol,
+					testCase.intf, testCase.source, testCase.destination, false)
 
 				assert.NoError(t, err)
-				assert.NotNil(t, addedRule)
-				assert.Equal(t, outputChainName, addedRule.Chain.Name)
-				assert.Equal(t, expectedExprs, addedRule.Exprs)
-				assert.Len(t, f.rules, 1)
+				assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 			})
 		}
 	})
@@ -366,21 +390,34 @@ func Test_Firewall_AcceptOutputFromIPPortToIPPort(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-		expectedExprs := expectedOutputIPPortExprs(t, "udp", "tun0", source, destination)
+		table, _, outputChain := expectExistingGluetunTable(mockConn)
 
-		f.rules = []*nftables.Rule{trackedOutputRule(t, expectedExprs)}
-		expectExistingGluetunTable(mockConn)
-		kernelRules := []*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}
-		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(kernelRules, nil)
-		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+		expectedExprs := expectedOutputIPPortExprs(t, "udp", "tun0",
+			netip.MustParseAddrPort("10.8.0.2:44444"),
+			netip.MustParseAddrPort("10.8.0.1:51820"))
+		trackedRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: expectedExprs}
+		require.NoError(t, stampRule(trackedRule))
+		firewall := &Firewall{
+			dial:  func() (conn, error) { return mockConn, nil },
+			rules: []*nftables.Rule{trackedRule},
+		}
+
+		kernelRule := &nftables.Rule{
+			Table: table, Chain: outputChain, Handle: 42,
+			Exprs: expectedExprs, UserData: trackedRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, outputChain).
+			Return([]*nftables.Rule{kernelRule}, nil)
+		mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptOutputFromIPPortToIPPort(t.Context(), "udp", "tun0", source, destination, true)
+		err := firewall.AcceptOutputFromIPPortToIPPort(t.Context(), "udp", "tun0",
+			netip.MustParseAddrPort("10.8.0.2:44444"),
+			netip.MustParseAddrPort("10.8.0.1:51820"), true)
 
 		assert.NoError(t, err)
-		assert.Empty(t, f.rules)
+		assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 	})
 }
 
@@ -402,12 +439,10 @@ func Test_Firewall_AcceptOutputFromIPToSubnet(t *testing.T) {
 				subnet:     netip.MustParsePrefix("192.168.0.0/16"),
 			},
 			"ipv6_no_interface": {
-				intf:       "",
 				assignedIP: netip.MustParseAddr("fd00::2"),
 				subnet:     netip.MustParsePrefix("fd00::/8"),
 			},
 			"mixed_address_families": {
-				intf:          "",
 				assignedIP:    netip.MustParseAddr("10.8.0.2"),
 				subnet:        netip.MustParsePrefix("fd00::/8"),
 				expectedError: "source and destination address families do not match",
@@ -420,34 +455,32 @@ func Test_Firewall_AcceptOutputFromIPToSubnet(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
 				if testCase.expectedError != "" {
-					err := f.AcceptOutputFromIPToSubnet(t.Context(), testCase.intf,
+					err := firewall.AcceptOutputFromIPToSubnet(t.Context(), testCase.intf,
 						testCase.assignedIP, testCase.subnet, false)
 					assert.ErrorContains(t, err, testCase.expectedError)
 					return
 				}
 
-				expectedExprs := expectedOutputSubnetExprs(testCase.intf,
-					testCase.assignedIP, testCase.subnet)
+				table, _, outputChain := expectNewGluetunTable(mockConn)
 
-				expectNewGluetunTable(mockConn)
-				var addedRule *nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRule = rule
-					return rule
-				})
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedOutputSubnetExprs(testCase.intf,
+						testCase.assignedIP, testCase.subnet),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 				mockConn.EXPECT().Flush().Return(nil)
 
-				err := f.AcceptOutputFromIPToSubnet(t.Context(), testCase.intf,
+				err := firewall.AcceptOutputFromIPToSubnet(t.Context(), testCase.intf,
 					testCase.assignedIP, testCase.subnet, false)
 
 				assert.NoError(t, err)
-				assert.NotNil(t, addedRule)
-				assert.Equal(t, outputChainName, addedRule.Chain.Name)
-				assert.Equal(t, expectedExprs, addedRule.Exprs)
-				assert.Len(t, f.rules, 1)
+				assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 			})
 		}
 	})
@@ -457,23 +490,32 @@ func Test_Firewall_AcceptOutputFromIPToSubnet(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+		table, _, outputChain := expectExistingGluetunTable(mockConn)
 
 		assignedIP := netip.MustParseAddr("10.8.0.2")
 		subnet := netip.MustParsePrefix("192.168.0.0/16")
 		expectedExprs := expectedOutputSubnetExprs("tun0", assignedIP, subnet)
+		trackedRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: expectedExprs}
+		require.NoError(t, stampRule(trackedRule))
+		firewall := &Firewall{
+			dial:  func() (conn, error) { return mockConn, nil },
+			rules: []*nftables.Rule{trackedRule},
+		}
 
-		f.rules = []*nftables.Rule{trackedOutputRule(t, expectedExprs)}
-		expectExistingGluetunTable(mockConn)
-		kernelRules := []*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}
-		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(kernelRules, nil)
-		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+		kernelRule := &nftables.Rule{
+			Table: table, Chain: outputChain, Handle: 42,
+			Exprs: expectedExprs, UserData: trackedRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, outputChain).
+			Return([]*nftables.Rule{kernelRule}, nil)
+		mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptOutputFromIPToSubnet(t.Context(), "tun0", assignedIP, subnet, true)
+		err := firewall.AcceptOutputFromIPToSubnet(t.Context(), "tun0", assignedIP, subnet, true)
 
 		assert.NoError(t, err)
-		assert.Empty(t, f.rules)
+		assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 	})
 }
 
@@ -487,7 +529,7 @@ func Test_Firewall_AcceptOutputThroughInterface(t *testing.T) {
 			intf string
 		}{
 			"named_interface": {intf: "tun0"},
-			"empty_interface": {intf: ""},
+			"empty_interface": {},
 			"all_interface":   {intf: "*"},
 		}
 
@@ -497,25 +539,23 @@ func Test_Firewall_AcceptOutputThroughInterface(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				expectedExprs := expectedOutputIntfExprs(testCase.intf)
+				table, _, outputChain := expectNewGluetunTable(mockConn)
 
-				expectNewGluetunTable(mockConn)
-				var addedRule *nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRule = rule
-					return rule
-				})
+				expectedRule := &nftables.Rule{
+					Table: table,
+					Chain: outputChain,
+					Exprs: expectedOutputIntfExprs(testCase.intf),
+				}
+				require.NoError(t, stampRule(expectedRule))
+				mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 				mockConn.EXPECT().Flush().Return(nil)
 
-				err := f.AcceptOutputThroughInterface(t.Context(), testCase.intf, false)
+				err := firewall.AcceptOutputThroughInterface(t.Context(), testCase.intf, false)
 
 				assert.NoError(t, err)
-				assert.NotNil(t, addedRule)
-				assert.Equal(t, outputChainName, addedRule.Chain.Name)
-				assert.Equal(t, expectedExprs, addedRule.Exprs)
-				assert.Len(t, f.rules, 1)
+				assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 			})
 		}
 	})
@@ -525,20 +565,29 @@ func Test_Firewall_AcceptOutputThroughInterface(t *testing.T) {
 
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+
+		table, _, outputChain := expectExistingGluetunTable(mockConn)
 
 		expectedExprs := expectedOutputIntfExprs("tun0")
+		trackedRule := &nftables.Rule{Table: table, Chain: outputChain, Exprs: expectedExprs}
+		require.NoError(t, stampRule(trackedRule))
+		firewall := &Firewall{
+			dial:  func() (conn, error) { return mockConn, nil },
+			rules: []*nftables.Rule{trackedRule},
+		}
 
-		f.rules = []*nftables.Rule{trackedOutputRule(t, expectedExprs)}
-		expectExistingGluetunTable(mockConn)
-		kernelRules := []*nftables.Rule{kernelRule(t, testTable(), outputChainName, 42, expectedExprs)}
-		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).Return(kernelRules, nil)
-		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil)
+		kernelRule := &nftables.Rule{
+			Table: table, Chain: outputChain, Handle: 42,
+			Exprs: expectedExprs, UserData: trackedRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, outputChain).
+			Return([]*nftables.Rule{kernelRule}, nil)
+		mockConn.EXPECT().DelRule(kernelRule).Return(nil)
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptOutputThroughInterface(t.Context(), "tun0", true)
+		err := firewall.AcceptOutputThroughInterface(t.Context(), "tun0", true)
 
 		assert.NoError(t, err)
-		assert.Empty(t, f.rules)
+		assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 	})
 }

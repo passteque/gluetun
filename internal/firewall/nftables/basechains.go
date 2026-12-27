@@ -4,14 +4,11 @@ package nftables
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/google/nftables"
 )
-
-var ErrPolicyUnknown = errors.New("unknown policy")
 
 // SetBaseChainsPolicy sets the policy of all the base chains (input, forward,
 // output) of the backend-owned table to the given policy (accept or drop).
@@ -21,7 +18,7 @@ func (f *Firewall) SetBaseChainsPolicy(_ context.Context, policy string) error {
 
 	chainPolicy, err := parseChainPolicy(policy)
 	if err != nil {
-		return err
+		return fmt.Errorf("parsing chain policy: %w", err)
 	}
 
 	conn, err := f.dial()
@@ -50,6 +47,6 @@ func parseChainPolicy(policy string) (*nftables.ChainPolicy, error) {
 	case "drop":
 		return new(nftables.ChainPolicyDrop), nil
 	default:
-		return nil, fmt.Errorf("%w: %s", ErrPolicyUnknown, policy)
+		return nil, fmt.Errorf("unknown policy: %s", policy)
 	}
 }

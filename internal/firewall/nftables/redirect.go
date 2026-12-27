@@ -61,7 +61,8 @@ func (f *Firewall) RedirectPort(_ context.Context, intf string,
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, inputChain, _, _, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, inputChain, _, _, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}

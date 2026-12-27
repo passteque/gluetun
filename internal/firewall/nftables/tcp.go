@@ -36,7 +36,8 @@ func (f *Firewall) TempDropOutputTCPRST(_ context.Context,
 		return nil, fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return nil, fmt.Errorf("setting up base chains: %w", err)
 	}

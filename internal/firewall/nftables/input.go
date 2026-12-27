@@ -22,14 +22,16 @@ func (f *Firewall) AcceptInputThroughInterface(_ context.Context, intf string) e
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, inputChain, _, _, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, inputChain, _, _, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
 
 	exprs := append(inputInterfaceExprs(intf), &expr.Verdict{Kind: expr.VerdictAccept})
 
-	return f.addOrRemoveRule(conn, table, inputChain, exprs, false)
+	const remove = false
+	return f.addOrRemoveRule(conn, table, inputChain, exprs, remove)
 }
 
 // AcceptInputToPort accepts incoming traffic on the specified port, for both
@@ -46,7 +48,8 @@ func (f *Firewall) AcceptInputToPort(_ context.Context, intf string, port uint16
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, inputChain, _, _, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, inputChain, _, _, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -106,7 +109,8 @@ func (f *Firewall) AcceptInputToSubnet(_ context.Context, intf string, subnet ne
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, inputChain, _, _, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, inputChain, _, _, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -114,7 +118,8 @@ func (f *Firewall) AcceptInputToSubnet(_ context.Context, intf string, subnet ne
 	exprs := append(inputInterfaceExprs(intf), destinationSubnetExprs(subnet)...)
 	exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
 
-	return f.addOrRemoveRule(conn, table, inputChain, exprs, false)
+	const remove = false
+	return f.addOrRemoveRule(conn, table, inputChain, exprs, remove)
 }
 
 // AcceptIpv6MulticastInput accepts incoming traffic from the IPv6 multicast
@@ -132,7 +137,8 @@ func (f *Firewall) AcceptIpv6MulticastInput(_ context.Context, intf string) erro
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, inputChain, _, _, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, inputChain, _, _, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -144,5 +150,6 @@ func (f *Firewall) AcceptIpv6MulticastInput(_ context.Context, intf string) erro
 	exprs := append(inputInterfaceExprs(intf), destinationSubnetExprs(prefix)...)
 	exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
 
-	return f.addOrRemoveRule(conn, table, inputChain, exprs, false)
+	const remove = false
+	return f.addOrRemoveRule(conn, table, inputChain, exprs, remove)
 }

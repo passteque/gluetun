@@ -33,78 +33,92 @@ func Test_setupBaseChains(t *testing.T) {
 
 	testCases := map[string]struct {
 		policy    *nftables.ChainPolicy
-		configure func(mockConn *MockConn)
+		configure func(t *testing.T) *MockConn
 	}{
 		"table_and_chains_missing": {
-			policy: nil,
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
 				mockConn.EXPECT().ListTables().Return(nil, nil)
-				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
-					func(table *nftables.Table) *nftables.Table { return table },
-				)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain },
-				).Times(3)
-			},
-		},
-		"table_missing_chains_present_but_table_missing": {
-			policy: nil,
-			configure: func(mockConn *MockConn) {
-				mockConn.EXPECT().ListTables().Return(nil, nil)
-				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
-					func(table *nftables.Table) *nftables.Table { return table },
-				)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain },
-				).Times(3)
+				mockConn.EXPECT().AddTable(table).Return(table)
+				inputChain := newBaseChain(table, inputChainName, nftables.ChainHookInput, nil)
+				mockConn.EXPECT().AddChain(inputChain).Return(inputChain)
+				forwardChain := newBaseChain(table, forwardChainName, nftables.ChainHookForward, nil)
+				mockConn.EXPECT().AddChain(forwardChain).Return(forwardChain)
+				outputChain := newBaseChain(table, outputChainName, nftables.ChainHookOutput, nil)
+				mockConn.EXPECT().AddChain(outputChain).Return(outputChain)
+				return mockConn
 			},
 		},
 		"table_present_chains_missing": {
-			policy: nil,
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
 				tables := []*nftables.Table{
 					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
 				}
 				mockConn.EXPECT().ListTables().Return(tables, nil)
 				mockConn.EXPECT().ListChains().Return(nil, nil)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain },
-				).Times(3)
+				inputChain := newBaseChain(tables[0], inputChainName, nftables.ChainHookInput, nil)
+				mockConn.EXPECT().AddChain(inputChain).Return(inputChain)
+				forwardChain := newBaseChain(tables[0], forwardChainName, nftables.ChainHookForward, nil)
+				mockConn.EXPECT().AddChain(forwardChain).Return(forwardChain)
+				outputChain := newBaseChain(tables[0], outputChainName, nftables.ChainHookOutput, nil)
+				mockConn.EXPECT().AddChain(outputChain).Return(outputChain)
+				return mockConn
 			},
 		},
 		"table_and_chains_present_no_policy": {
-			policy: nil,
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
 				tables := []*nftables.Table{
 					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
 				}
 				mockConn.EXPECT().ListTables().Return(tables, nil)
 				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
+				return mockConn
 			},
 		},
 		"table_and_chains_present_with_policy": {
 			policy: new(nftables.ChainPolicyDrop),
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
 				tables := []*nftables.Table{
 					{Family: nftables.TableFamilyINet, Name: gluetunTableName},
 				}
+				chains := testBaseChains()
 				mockConn.EXPECT().ListTables().Return(tables, nil)
-				mockConn.EXPECT().ListChains().Return(testBaseChains(), nil)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain },
-				).Times(3)
+				mockConn.EXPECT().ListChains().Return(chains, nil)
+				mockConn.EXPECT().AddChain(chains[0]).Return(chains[0])
+				mockConn.EXPECT().AddChain(chains[1]).Return(chains[1])
+				mockConn.EXPECT().AddChain(chains[2]).Return(chains[2])
+				return mockConn
 			},
 		},
 		"table_and_chains_missing_with_policy": {
 			policy: new(nftables.ChainPolicyDrop),
-			configure: func(mockConn *MockConn) {
+			configure: func(t *testing.T) *MockConn {
+				t.Helper()
+				ctrl := gomock.NewController(t)
+				mockConn := NewMockConn(ctrl)
+				table := &nftables.Table{Family: nftables.TableFamilyINet, Name: gluetunTableName}
 				mockConn.EXPECT().ListTables().Return(nil, nil)
-				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(
-					func(table *nftables.Table) *nftables.Table { return table },
-				)
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(
-					func(chain *nftables.Chain) *nftables.Chain { return chain },
-				).Times(3)
+				mockConn.EXPECT().AddTable(table).Return(table)
+				policy := new(nftables.ChainPolicyDrop)
+				inputChain := newBaseChain(table, inputChainName, nftables.ChainHookInput, policy)
+				mockConn.EXPECT().AddChain(inputChain).Return(inputChain)
+				forwardChain := newBaseChain(table, forwardChainName, nftables.ChainHookForward, policy)
+				mockConn.EXPECT().AddChain(forwardChain).Return(forwardChain)
+				outputChain := newBaseChain(table, outputChainName, nftables.ChainHookOutput, policy)
+				mockConn.EXPECT().AddChain(outputChain).Return(outputChain)
+				return mockConn
 			},
 		},
 	}
@@ -113,9 +127,7 @@ func Test_setupBaseChains(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockConn := NewMockConn(ctrl)
-			testCase.configure(mockConn)
+			mockConn := testCase.configure(t)
 
 			resultTable, resultInputChain, resultForwardChain, resultOutputChain, err := setupBaseChains(
 				mockConn, testCase.policy,
@@ -130,6 +142,21 @@ func Test_setupBaseChains(t *testing.T) {
 			assertChain(t, resultForwardChain, forwardChainName, nftables.ChainHookForward, testCase.policy)
 			assertChain(t, resultOutputChain, outputChainName, nftables.ChainHookOutput, testCase.policy)
 		})
+	}
+}
+
+// newBaseChain returns a chain as [ensureChain] creates it, with the given
+// name, hook and policy.
+func newBaseChain(table *nftables.Table, name string,
+	hooknum *nftables.ChainHook, policy *nftables.ChainPolicy,
+) *nftables.Chain {
+	return &nftables.Chain{
+		Name:     name,
+		Table:    table,
+		Type:     nftables.ChainTypeFilter,
+		Hooknum:  hooknum,
+		Priority: nftables.ChainPriorityFilter,
+		Policy:   policy,
 	}
 }
 

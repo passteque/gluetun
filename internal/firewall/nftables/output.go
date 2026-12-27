@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 
+	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
 	"github.com/qdm12/gluetun/internal/models"
 )
@@ -30,7 +31,8 @@ func (f *Firewall) AcceptIpv6MulticastOutput(_ context.Context, intf string) err
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -42,7 +44,8 @@ func (f *Firewall) AcceptIpv6MulticastOutput(_ context.Context, intf string) err
 	exprs := append(outputInterfaceExprs(intf), destinationSubnetExprs(prefix)...)
 	exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
 
-	return f.addOrRemoveRule(conn, table, outputChain, exprs, false)
+	const remove = false
+	return f.addOrRemoveRule(conn, table, outputChain, exprs, remove)
 }
 
 // AcceptOutputTrafficToVPN accepts output traffic to the VPN connection IP and
@@ -61,10 +64,11 @@ func (f *Firewall) AcceptOutputTrafficToVPN(_ context.Context, intf string,
 
 	protocol, err := parseProtocol(connection.Protocol)
 	if err != nil {
-		return err
+		return fmt.Errorf("parsing protocol: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -94,10 +98,11 @@ func (f *Firewall) AcceptOutput(_ context.Context, protocol, intf string,
 
 	protocolNumber, err := parseProtocol(protocol)
 	if err != nil {
-		return err
+		return fmt.Errorf("parsing protocol: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -132,10 +137,11 @@ func (f *Firewall) AcceptOutputFromIPPortToIPPort(_ context.Context, protocol, i
 
 	protocolNumber, err := parseProtocol(protocol)
 	if err != nil {
-		return err
+		return fmt.Errorf("parsing protocol: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -169,7 +175,8 @@ func (f *Firewall) AcceptOutputFromIPToSubnet(_ context.Context, intf string,
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}
@@ -193,7 +200,8 @@ func (f *Firewall) AcceptOutputThroughInterface(_ context.Context, intf string, 
 		return fmt.Errorf("creating nftables connection: %w", err)
 	}
 
-	table, _, _, outputChain, err := setupBaseChains(conn, nil)
+	var noPolicy *nftables.ChainPolicy
+	table, _, _, outputChain, err := setupBaseChains(conn, noPolicy)
 	if err != nil {
 		return fmt.Errorf("setting up base chains: %w", err)
 	}

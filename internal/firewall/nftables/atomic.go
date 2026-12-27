@@ -50,7 +50,11 @@ func (f *Firewall) SaveAndRestore(_ context.Context) (restore func(context.Conte
 		err = f.removeOwnedTable(conn)
 		if err != nil {
 			f.logger.Warnf("removing the %s table: %s", gluetunTableName, err)
+			return
 		}
+		// The tracked rules are gone with the table. When the removal fails,
+		// the table is still there with its rules, and a later call to
+		// [Firewall.SaveAndRestore] will remove it and drop them again.
 		f.rules = nil
 	}, nil
 }
@@ -60,13 +64,16 @@ func (f *Firewall) SaveAndRestore(_ context.Context) (restore func(context.Conte
 func (f *Firewall) removeOwnedTable(conn conn) error {
 	table, found, err := getGluetunTable(conn)
 	if err != nil {
-		return err
-	}
-	if !found {
+		return fmt.Errorf("getting gluetun table: %w", err)
+	} else if !found {
 		return nil
 	}
 
 	conn.DelTable(table)
 
-	return conn.Flush()
+	err = conn.Flush()
+	if err != nil {
+		return fmt.Errorf("flushing: %w", err)
+	}
+	return nil
 }

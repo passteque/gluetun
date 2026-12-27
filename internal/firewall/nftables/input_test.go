@@ -9,6 +9,7 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/expr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
@@ -28,7 +29,6 @@ func Test_Firewall_AcceptInputThroughInterface(t *testing.T) {
 			},
 		},
 		"empty_interface": {
-			intf:     "",
 			expected: []expr.Any{&expr.Verdict{Kind: expr.VerdictAccept}},
 		},
 		"all_interface": {
@@ -43,30 +43,23 @@ func Test_Firewall_AcceptInputThroughInterface(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+			firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			mockConn.EXPECT().ListTables().Return(nil, nil)
-			mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-				return table
-			})
-			mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-				return chain
-			}).Times(3)
+			table, inputChain, _ := expectNewGluetunTable(mockConn)
 
-			var addedRule *nftables.Rule
-			mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-				addedRule = rule
-				return rule
-			})
+			expectedRule := &nftables.Rule{
+				Table: table,
+				Chain: inputChain,
+				Exprs: testCase.expected,
+			}
+			require.NoError(t, stampRule(expectedRule))
+			mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 			mockConn.EXPECT().Flush().Return(nil)
 
-			err := f.AcceptInputThroughInterface(t.Context(), testCase.intf)
+			err := firewall.AcceptInputThroughInterface(t.Context(), testCase.intf)
 
 			assert.NoError(t, err)
-			assert.NotNil(t, addedRule)
-			assert.Equal(t, inputChainName, addedRule.Chain.Name)
-			assert.Equal(t, testCase.expected, addedRule.Exprs)
-			assert.Len(t, f.rules, 1)
+			assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 		})
 	}
 }
@@ -74,18 +67,7 @@ func Test_Firewall_AcceptInputThroughInterface(t *testing.T) {
 func Test_Firewall_AcceptInputToPort(t *testing.T) {
 	t.Parallel()
 
-	port := uint16(443)
-
-	buildRuleExprs := func(protocol uint8) []expr.Any {
-		exprs := append(protocolExprs(protocol), destinationPortExprs(port)...)
-		return append(exprs, &expr.Verdict{Kind: expr.VerdictAccept})
-	}
-
-	// Pre-built tracked rules for the remove case (as they were added).
-	trackedRules := []*nftables.Rule{
-		trackedInputRule(t, withInterface(buildRuleExprs(protocolTCP), "tun0")),
-		trackedInputRule(t, withInterface(buildRuleExprs(protocolUDP), "tun0")),
-	}
+	const port uint16 = 443
 
 	t.Run("add", func(t *testing.T) {
 		t.Parallel()
@@ -93,7 +75,7 @@ func Test_Firewall_AcceptInputToPort(t *testing.T) {
 		testCases := map[string]struct {
 			intf string
 		}{
-			"no_interface":   {intf: ""},
+			"no_interface":   {},
 			"with_interface": {intf: "tun0"},
 		}
 
@@ -103,35 +85,30 @@ func Test_Firewall_AcceptInputToPort(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				mockConn := NewMockConn(ctrl)
-				f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+				firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-				mockConn.EXPECT().ListTables().Return(nil, nil)
-				mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-					return table
-				})
-				mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-					return chain
-				}).Times(3)
+				table, inputChain, _ := expectNewGluetunTable(mockConn)
 
-				var addedRules []*nftables.Rule
-				mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-					addedRules = append(addedRules, rule)
-					return rule
-				}).Times(2)
+				tcpExprs := append(inputInterfaceExprs(testCase.intf), protocolExprs(protocolTCP)...)
+				tcpExprs = append(tcpExprs, destinationPortExprs(port)...)
+				tcpExprs = append(tcpExprs, &expr.Verdict{Kind: expr.VerdictAccept})
+				tcpRule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: tcpExprs}
+				require.NoError(t, stampRule(tcpRule))
+				mockConn.EXPECT().AddRule(tcpRule).Return(tcpRule)
+
+				udpExprs := append(inputInterfaceExprs(testCase.intf), protocolExprs(protocolUDP)...)
+				udpExprs = append(udpExprs, destinationPortExprs(port)...)
+				udpExprs = append(udpExprs, &expr.Verdict{Kind: expr.VerdictAccept})
+				udpRule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: udpExprs}
+				require.NoError(t, stampRule(udpRule))
+				mockConn.EXPECT().AddRule(udpRule).Return(udpRule)
+
 				mockConn.EXPECT().Flush().Return(nil)
 
-				err := f.AcceptInputToPort(t.Context(), testCase.intf, port, false)
+				err := firewall.AcceptInputToPort(t.Context(), testCase.intf, port, false)
 
 				assert.NoError(t, err)
-				assert.Len(t, addedRules, 2)
-				expectedTCP := withInterface(buildRuleExprs(protocolTCP), testCase.intf)
-				expectedUDP := withInterface(buildRuleExprs(protocolUDP), testCase.intf)
-				assert.Equal(t, expectedTCP, addedRules[0].Exprs)
-				assert.Equal(t, expectedUDP, addedRules[1].Exprs)
-				for _, rule := range addedRules {
-					assert.Equal(t, inputChainName, rule.Chain.Name)
-				}
-				assert.Len(t, f.rules, 2)
+				assert.Equal(t, []*nftables.Rule{tcpRule, udpRule}, firewall.rules)
 			})
 		}
 	})
@@ -139,39 +116,51 @@ func Test_Firewall_AcceptInputToPort(t *testing.T) {
 	t.Run("remove", func(t *testing.T) {
 		t.Parallel()
 
+		const intf = "tun0"
+
 		ctrl := gomock.NewController(t)
 		mockConn := NewMockConn(ctrl)
-		f := &Firewall{dial: func() (conn, error) { return mockConn, nil }, rules: trackedRules}
 
-		mockConn.EXPECT().ListTables().Return(nil, nil)
-		mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-			return table
-		})
-		mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-			return chain
-		}).Times(3)
-		mockConn.EXPECT().GetRules(gomock.Any(), gomock.Any()).DoAndReturn(
-			func(table *nftables.Table, chain *nftables.Chain) ([]*nftables.Rule, error) {
-				// Return the kernel rules matching the tracked rules.
-				var kernelRules []*nftables.Rule
-				handle := uint64(1)
-				for _, tracked := range trackedRules {
-					kernelRules = append(kernelRules, &nftables.Rule{
-						Table: table, Chain: chain, Handle: handle, Exprs: tracked.Exprs,
-						UserData: tracked.UserData,
-					})
-					handle++
-				}
-				return kernelRules, nil
-			},
-		).Times(2)
-		mockConn.EXPECT().DelRule(gomock.Any()).Return(nil).Times(2)
+		table, inputChain, _ := expectNewGluetunTable(mockConn)
+
+		// Rules added by a previous call, tracked for removal.
+		tcpExprs := append(inputInterfaceExprs(intf), protocolExprs(protocolTCP)...)
+		tcpExprs = append(tcpExprs, destinationPortExprs(port)...)
+		tcpExprs = append(tcpExprs, &expr.Verdict{Kind: expr.VerdictAccept})
+		tcpRule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: tcpExprs}
+		require.NoError(t, stampRule(tcpRule))
+		udpExprs := append(inputInterfaceExprs(intf), protocolExprs(protocolUDP)...)
+		udpExprs = append(udpExprs, destinationPortExprs(port)...)
+		udpExprs = append(udpExprs, &expr.Verdict{Kind: expr.VerdictAccept})
+		udpRule := &nftables.Rule{Table: table, Chain: inputChain, Exprs: udpExprs}
+		require.NoError(t, stampRule(udpRule))
+		firewall := &Firewall{
+			dial:  func() (conn, error) { return mockConn, nil },
+			rules: []*nftables.Rule{tcpRule, udpRule},
+		}
+
+		// The kernel returns the rules as they were added, with a handle.
+		tcpKernelRule := &nftables.Rule{
+			Table: table, Chain: inputChain, Handle: 1,
+			Exprs: tcpExprs, UserData: tcpRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, inputChain).
+			Return([]*nftables.Rule{tcpKernelRule}, nil)
+		mockConn.EXPECT().DelRule(tcpKernelRule).Return(nil)
+		udpKernelRule := &nftables.Rule{
+			Table: table, Chain: inputChain, Handle: 2,
+			Exprs: udpExprs, UserData: udpRule.UserData,
+		}
+		mockConn.EXPECT().GetRules(table, inputChain).
+			Return([]*nftables.Rule{udpKernelRule}, nil)
+		mockConn.EXPECT().DelRule(udpKernelRule).Return(nil)
+
 		mockConn.EXPECT().Flush().Return(nil)
 
-		err := f.AcceptInputToPort(t.Context(), "tun0", port, true)
+		err := firewall.AcceptInputToPort(t.Context(), intf, port, true)
 
 		assert.NoError(t, err)
-		assert.Empty(t, f.rules)
+		assert.Equal(t, []*nftables.Rule{}, firewall.rules)
 	})
 }
 
@@ -187,7 +176,6 @@ func Test_Firewall_AcceptInputToSubnet(t *testing.T) {
 			subnet: netip.MustParsePrefix("10.0.0.0/8"),
 		},
 		"ipv6_no_interface": {
-			intf:   "",
 			subnet: netip.MustParsePrefix("fd00::/8"),
 		},
 	}
@@ -198,33 +186,26 @@ func Test_Firewall_AcceptInputToSubnet(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+			firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			mockConn.EXPECT().ListTables().Return(nil, nil)
-			mockConn.EXPECT().AddTable(gomock.Any()).DoAndReturn(func(table *nftables.Table) *nftables.Table {
-				return table
-			})
-			mockConn.EXPECT().AddChain(gomock.Any()).DoAndReturn(func(chain *nftables.Chain) *nftables.Chain {
-				return chain
-			}).Times(3)
+			table, inputChain, _ := expectNewGluetunTable(mockConn)
 
-			var addedRule *nftables.Rule
-			mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-				addedRule = rule
-				return rule
-			})
+			expectedExprs := append(inputInterfaceExprs(testCase.intf),
+				destinationSubnetExprs(testCase.subnet)...)
+			expectedExprs = append(expectedExprs, &expr.Verdict{Kind: expr.VerdictAccept})
+			expectedRule := &nftables.Rule{
+				Table: table,
+				Chain: inputChain,
+				Exprs: expectedExprs,
+			}
+			require.NoError(t, stampRule(expectedRule))
+			mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
 			mockConn.EXPECT().Flush().Return(nil)
 
-			err := f.AcceptInputToSubnet(t.Context(), testCase.intf, testCase.subnet)
+			err := firewall.AcceptInputToSubnet(t.Context(), testCase.intf, testCase.subnet)
 
 			assert.NoError(t, err)
-			assert.NotNil(t, addedRule)
-			assert.Equal(t, inputChainName, addedRule.Chain.Name)
-
-			expected := append(inputInterfaceExprs(testCase.intf), destinationSubnetExprs(testCase.subnet)...)
-			expected = append(expected, &expr.Verdict{Kind: expr.VerdictAccept})
-			assert.Equal(t, expected, addedRule.Exprs)
-			assert.Len(t, f.rules, 1)
+			assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 		})
 	}
 }
@@ -236,7 +217,7 @@ func Test_Firewall_AcceptIpv6MulticastInput(t *testing.T) {
 		intf string
 	}{
 		"named_interface": {intf: "eth0"},
-		"empty_interface": {intf: ""},
+		"empty_interface": {},
 	}
 
 	for name, testCase := range testCases {
@@ -245,35 +226,30 @@ func Test_Firewall_AcceptIpv6MulticastInput(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			mockConn := NewMockConn(ctrl)
-			f := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
+			firewall := &Firewall{dial: func() (conn, error) { return mockConn, nil }}
 
-			expectNewGluetunTable(mockConn)
+			table, inputChain, _ := expectNewGluetunTable(mockConn)
 
-			var addedRule *nftables.Rule
-			mockConn.EXPECT().AddRule(gomock.Any()).DoAndReturn(func(rule *nftables.Rule) *nftables.Rule {
-				addedRule = rule
-				return rule
-			})
-			mockConn.EXPECT().Flush().Return(nil)
-
-			err := f.AcceptIpv6MulticastInput(t.Context(), testCase.intf)
-
-			assert.NoError(t, err)
-			assert.NotNil(t, addedRule)
-			assert.Equal(t, inputChainName, addedRule.Chain.Name)
-
+			// ff02::1:ff00:0/104 is a subset of the solicited-node multicast
+			// space, see AcceptIpv6MulticastInput.
 			const ipv6MulticastPrefix = "ff02::1:ff00:0/104"
 			prefix := netip.MustParsePrefix(ipv6MulticastPrefix)
-			expected := append(inputInterfaceExprs(testCase.intf), destinationSubnetExprs(prefix)...)
-			expected = append(expected, &expr.Verdict{Kind: expr.VerdictAccept})
-			assert.Equal(t, expected, addedRule.Exprs)
-			assert.Len(t, f.rules, 1)
+			expectedExprs := append(inputInterfaceExprs(testCase.intf),
+				destinationSubnetExprs(prefix)...)
+			expectedExprs = append(expectedExprs, &expr.Verdict{Kind: expr.VerdictAccept})
+			expectedRule := &nftables.Rule{
+				Table: table,
+				Chain: inputChain,
+				Exprs: expectedExprs,
+			}
+			require.NoError(t, stampRule(expectedRule))
+			mockConn.EXPECT().AddRule(expectedRule).Return(expectedRule)
+			mockConn.EXPECT().Flush().Return(nil)
+
+			err := firewall.AcceptIpv6MulticastInput(t.Context(), testCase.intf)
+
+			assert.NoError(t, err)
+			assert.Equal(t, []*nftables.Rule{expectedRule}, firewall.rules)
 		})
 	}
-}
-
-// withInterface prepends the given interface's input expressions to exprs, if
-// the interface is not empty or "*".
-func withInterface(exprs []expr.Any, intf string) []expr.Any {
-	return append(inputInterfaceExprs(intf), exprs...)
 }
