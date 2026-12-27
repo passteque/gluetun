@@ -69,16 +69,15 @@ func (h Health) Validate() (err error) {
 		return fmt.Errorf("small check type is not valid: %w", err)
 	}
 
-	if h.RestartDelayInitial != nil && *h.RestartDelayInitial <= 0 {
+	switch {
+	case h.RestartDelayInitial != nil && *h.RestartDelayInitial <= 0:
 		return errors.New("restart delay initial must be positive")
-	}
-
-	if h.RestartDelayInitial != nil && h.RestartDelayMax != nil &&
-		*h.RestartDelayMax < *h.RestartDelayInitial {
+	case h.RestartDelayMax != nil && *h.RestartDelayMax <= 0:
+		return errors.New("restart delay max must be positive")
+	case h.RestartDelayInitial != nil && h.RestartDelayMax != nil &&
+		*h.RestartDelayMax < *h.RestartDelayInitial:
 		return errors.New("restart delay max cannot be less than restart delay initial")
-	}
-
-	if h.StartupDelay != nil && *h.StartupDelay < 0 {
+	case h.StartupDelay != nil && *h.StartupDelay < 0:
 		return errors.New("startup delay cannot be negative")
 	}
 
@@ -122,11 +121,10 @@ func (h *Health) SetDefaults() {
 	h.SmallCheckType = gosettings.DefaultComparable(h.SmallCheckType, "icmp")
 	h.RestartVPN = gosettings.DefaultPointer(h.RestartVPN, true)
 	const defaultRestartDelayInitial = 15 * time.Second
-	const defaultRestartDelayMax = 5 * time.Minute
-	const defaultStartupDelay = 0 * time.Second
 	h.RestartDelayInitial = gosettings.DefaultPointer(h.RestartDelayInitial, defaultRestartDelayInitial)
+	const defaultRestartDelayMax = 5 * time.Minute
 	h.RestartDelayMax = gosettings.DefaultPointer(h.RestartDelayMax, defaultRestartDelayMax)
-	h.StartupDelay = gosettings.DefaultPointer(h.StartupDelay, defaultStartupDelay)
+	h.StartupDelay = gosettings.DefaultPointer(h.StartupDelay, 0)
 }
 
 func (h Health) String() string {

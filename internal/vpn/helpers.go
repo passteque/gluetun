@@ -56,12 +56,10 @@ func (l *Loop) logAndWait(ctx context.Context, err error) {
 	}
 	backoff := l.getAndAdvanceBackoff()
 	l.logger.Info("retrying in " + backoff.String())
-	timer := time.NewTimer(backoff)
+	timerC, stopTimer := l.newTimer(backoff)
 	select {
-	case <-timer.C:
+	case <-timerC:
 	case <-ctx.Done():
-		if !timer.Stop() {
-			<-timer.C
-		}
+		stopTimer()
 	}
 }
