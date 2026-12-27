@@ -28,7 +28,7 @@ func Test_logMiddleware_ServeHTTP(t *testing.T) {
 			enabled: true,
 			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info("418 GET /v1/version wrote 4B to 192.0.2.1:1234 in 0s")
+				logger.EXPECT().Info("418 GET /v1/version wrote 4B to 192.0.2.1:1234 in 1s")
 				return logger
 			},
 			requestTarget: "/v1/version",
@@ -37,7 +37,7 @@ func Test_logMiddleware_ServeHTTP(t *testing.T) {
 			enabled: true,
 			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info("418 GET /v1/version wrote 4B to 192.0.2.1:1234 in 0s")
+				logger.EXPECT().Info("418 GET /v1/version wrote 4B to 192.0.2.1:1234 in 1s")
 				return logger
 			},
 			requestTarget: "/v1/version?api_key=key",
@@ -46,7 +46,7 @@ func Test_logMiddleware_ServeHTTP(t *testing.T) {
 			enabled: true,
 			makeLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info("418 GET /v1/a%0Ab wrote 4B to 192.0.2.1:1234 in 0s")
+				logger.EXPECT().Info("418 GET /v1/a%0Ab wrote 4B to 192.0.2.1:1234 in 1s")
 				return logger
 			},
 			requestTarget: "/v1/a%0Ab",
@@ -58,6 +58,11 @@ func Test_logMiddleware_ServeHTTP(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
+			now := time.Unix(0, 0)
+			timeNow := func() time.Time {
+				now = now.Add(time.Second)
+				return now
+			}
 			middleware := &logMiddleware{
 				childHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 					w.WriteHeader(http.StatusTeapot)
@@ -65,7 +70,7 @@ func Test_logMiddleware_ServeHTTP(t *testing.T) {
 					assert.NoError(t, err)
 				}),
 				logger:  testCase.makeLogger(ctrl),
-				timeNow: func() time.Time { return time.Unix(0, 0) },
+				timeNow: timeNow,
 				enabled: testCase.enabled,
 			}
 			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testCase.requestTarget, nil)
