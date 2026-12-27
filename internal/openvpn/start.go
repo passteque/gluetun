@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"syscall"
+	"time"
 
 	"github.com/qdm12/gluetun/internal/constants/openvpn"
 )
@@ -31,6 +33,20 @@ func start(ctx context.Context, starter CmdStarter, version string, flags []stri
 	args = append(args, flags...)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	setCmdSysProcAttr(cmd)
+	setCmdCancel(cmd)
 
 	return starter.Start(cmd)
+}
+
+// setCmdCancel makes the command receive SIGTERM when its context is done,
+// instead of SIGKILL, for OpenVPN to notify the server it is disconnecting,
+// see the option explicit-exit-notify. Otherwise the server keeps the session
+// until it times out, and it counts towards the connections limit of the account.
+func setCmdCancel(cmd *exec.Cmd) {
+	cmd.Cancel = func() error {
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	// OpenVPN exits one to two seconds after sending its exit notification.
+	const killDelay = 3 * time.Second
+	cmd.WaitDelay = killDelay
 }
