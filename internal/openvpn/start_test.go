@@ -29,7 +29,7 @@ func Test_setCmdCancel(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "sh", "-c", testCase.script)
+			cmd := exec.CommandContext(ctx, "sh", "-c", testCase.script) //nolint:gosec
 			setCmdCancel(cmd)
 			stdout, err := cmd.StdoutPipe()
 			require.NoError(t, err)
