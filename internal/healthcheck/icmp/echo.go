@@ -19,10 +19,7 @@ import (
 	"golang.org/x/net/ipv6"
 )
 
-var (
-	ErrICMPBodyUnsupported  = errors.New("ICMP body type is not supported")
-	ErrICMPEchoDataMismatch = errors.New("ICMP data mismatch")
-)
+var ErrICMPEchoDataMismatch = errors.New("ICMP data mismatch")
 
 type Echoer struct {
 	buffer       []byte
@@ -186,16 +183,19 @@ func receiveEchoReply(conn net.PacketConn, id, seq int, buffer []byte, ipVersion
 		// Parse the ICMP message
 		message, err := icmp.ParseMessage(icmpProtocol, packetBytes)
 		if err != nil {
-			return nil, fmt.Errorf("parsing message: %w", err)
+			logger.Debugf("ignoring malformed ICMP message: %s "+
+				"(return address %s, expected id %d and seq %d)",
+				err, returnAddr, id, seq)
+			continue
 		}
 
 		switch body := message.Body.(type) {
 		case *icmp.Echo:
 			switch {
 			case id != body.ID:
-				logger.Warnf("ignoring ICMP echo reply mismatching expected id %d "+
+				logger.Debugf("ignoring ICMP echo reply mismatching expected id %d "+
 					"(id: %d, seq: %d, type: %d, code: %d, length: %d, return address %s)",
-					id, body.Seq, body.ID, message.Type, message.Code, len(packetBytes), returnAddr)
+					id, body.ID, body.Seq, message.Type, message.Code, len(packetBytes), returnAddr)
 				continue // not the ID we are looking for
 			case seq != body.Seq:
 				logger.Warnf("ignoring ICMP echo reply mismatching expected sequence number %d "+
@@ -218,8 +218,10 @@ func receiveEchoReply(conn net.PacketConn, id, seq int, buffer []byte, ipVersion
 				message.Code, returnAddr, id, seq)
 			continue
 		default:
-			return nil, fmt.Errorf("%w: %T (type %d, code %d, return address %s, expected id %d and seq %d)",
-				ErrICMPBodyUnsupported, body, message.Type, message.Code, returnAddr, id, seq)
+			logger.Debugf("ignoring ICMP message with body type %T "+
+				"(type: %d, code: %d, return address %s, expected id %d and seq %d)",
+				body, message.Type, message.Code, returnAddr, id, seq)
+			continue
 		}
 	}
 }
