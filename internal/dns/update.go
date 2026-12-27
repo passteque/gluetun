@@ -9,14 +9,23 @@ import (
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 )
 
-// OnInternet downloads the block lists the first time it is called, and logs the
-// DNS resolvers detected through the network. Both need the network to be
-// reachable, which is why the caller calls it once it has internet connectivity.
+// OnInternet drops the connections to the upstream resolvers made through the
+// previous VPN tunnel, downloads the block lists the first time it is called, and
+// logs the DNS resolvers detected through the network. The last two need the network
+// to be reachable, which is why the caller calls it once it has internet connectivity.
 // The status of the DNS server is not looked at: the block lists are kept in the
 // filter, which is shared with the server, so they are used as soon as the server
 // runs. Once loaded, the block lists are refreshed by RunRestartTicker every
 // update period, and are left untouched when the update period is 0.
 func (l *Loop) OnInternet(ctx context.Context) {
+	dialer := l.dialer.Load()
+	if dialer != nil {
+		err := dialer.renew()
+		if err != nil {
+			l.logger.Warn("renewing connections to upstream resolvers: " + err.Error())
+		}
+	}
+
 	settings := l.GetSettings()
 	if *settings.ServerEnabled && !l.listsLoaded.Load() {
 		err := l.updateFiles(ctx, settings)
