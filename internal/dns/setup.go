@@ -19,7 +19,15 @@ func (l *Loop) setupServer(ctx context.Context) (runError <-chan error, err erro
 		return nil, fmt.Errorf("updating filter for rebinding protection: %w", err)
 	}
 
-	serverSettings, err := buildServerSettings(settings, l.filter, l.localResolvers, l.logger)
+	upstreamResolvers := buildUpstreamResolvers(settings)
+	dialer, err := newRenewableDialer(func() (server.Dialer, error) {
+		return buildDialer(settings, upstreamResolvers)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("creating dialer: %w", err)
+	}
+
+	serverSettings, err := buildServerSettings(settings, dialer, l.filter, l.localResolvers, l.logger)
 	if err != nil {
 		return nil, fmt.Errorf("building server settings: %w", err)
 	}
@@ -34,6 +42,7 @@ func (l *Loop) setupServer(ctx context.Context) (runError <-chan error, err erro
 		return nil, fmt.Errorf("starting server: %w", err)
 	}
 	l.server = server
+	l.dialer.Store(dialer)
 
 	// use internal DNS server
 	const defaultDNSPort = 53

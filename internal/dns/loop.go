@@ -21,6 +21,7 @@ type Loop struct {
 	statusManager  *loopstate.State
 	state          *state.State
 	server         *server.Server
+	dialer         atomic.Pointer[renewableDialer] // nil if the server is not used
 	filter         *mapfilter.Filter
 	localResolvers []netip.Addr
 	resolvConf     string
