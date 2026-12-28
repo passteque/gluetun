@@ -25,7 +25,6 @@ type Loop struct {
 	filter            *mapfilter.Filter
 	localResolvers    []netip.Addr
 	localSubnets      []netip.Prefix
-	resolvConf        string
 	client            *http.Client
 	logger            Logger
 	portRedirector    PortRedirector
@@ -73,7 +72,6 @@ func NewLoop(settings settings.DNS,
 		filter:         filter,
 		localResolvers: localResolvers,
 		localSubnets:   localSubnets,
-		resolvConf:     "/etc/resolv.conf",
 		client:         client,
 		logger:         logger,
 		userTrigger:    true,
