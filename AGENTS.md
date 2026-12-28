@@ -158,7 +158,7 @@ Mocking works with the `go.uber.org/mock` library, and the `mockgen` tool.
   - **Never** use `.AnyTimes()` on mocks. Always define the number of times a certain mock call should be called, with `.Times(3)` for example. If it's just once, do not specify `Times(1)`, since it's the default.
   - **Always** set the `.Return(...)` on the mock if the function returns something.
   - Prefer `.Return(...)` over `.DoAndReturn(...)`; only use `DoAndReturn` when the response must depend on the call arguments. To match an argument such as an error by substring, define a custom `gomock.Matcher` instead of using `DoAndReturn`.
-  - Never hand-write fake collaborators (e.g. a noop logger) when a mock can be generated: use the generated mock with expectations, or inject a typed nil such as `logger := (Logger)(nil)` defined right above the injection when the collaborator is not used.
+  - Never hand-write fake dependencies (e.g. a noop logger) when a mock can be generated: use the generated mock with expectations, or inject a typed nil such as `logger := (Logger)(nil)` defined right above the injection when the dependency is not used.
   - Use `gomock.InOrder(...)` in most if not all mock call expectations, since order of calls does matter and makes the test "tighter".
   - Avoid using **mock helpers** functions, prefer a bit of repetition than tight coupling and dependency
   - Always define the gomock controller `ctrl` in the subtest and not in the parent test, or a subtest mock failing will crash all the other subtests.
@@ -219,7 +219,7 @@ The Go formatter used is gofumpt.
 - Use `testCases` for the table variable name, and `testCase` for each iterated case value.
 - Write a table-driven test with subtests even when there is only one test case at the moment, so it stays trivially extensible.
 - Do not set test case struct fields to their zero value: omit them.
-- Keep the runner loop of a table test free of logic as much as possible: to vary inputs or collaborators between cases, add function fields to the test case struct returning them, for example `makeLogger func(ctrl) *MockLogger` and call them in the subtest to get the mocks.
+- Keep the runner loop of a table test free of logic as much as possible: to vary inputs or mocks between cases, add function fields to the test case struct returning them, for example `makeLogger func(ctrl) *MockLogger` and call them in the subtest to get the mocks.
 - Create test data in the subtest, or in the test case function fields returning it, not in the parent test above the table, so it stays local to where it is used.
 - Run all tests in parallel:
   - call `t.Parallel()` in the top-level test
@@ -234,7 +234,7 @@ The Go formatter used is gofumpt.
 - Assert the full result (e.g. the entire slice or struct) rather than a property of it such as its length. Always assert returned results and errors, even in cases expected to succeed.
 - Put a test helper used by several test files in the package's `helpers_test.go`. Do not create one-line helper functions used once: inline them where needed, extra test helper functions are not welcome.
 - Never shadow a package-level name in a test, constants included.
-- Do not use the package constructor (e.g. `New`) to build the receiver of a `Test_StructName_MethodName` test, since it tests the constructor as well as the method: use a composite literal (e.g. `&Provider{storage: storage}`) listing only the fields the method under test reads, and inject the collaborators it needs (e.g. `connPicker: utils.NewConnectionPicker()`).
+- Do not use the package constructor (e.g. `New`) to build the receiver of a `Test_StructName_MethodName` test, since it tests the constructor as well as the method: use a composite literal (e.g. `&Provider{storage: storage}`) listing only the fields the method under test reads, and inject the dependencies it needs (e.g. `connPicker: utils.NewConnectionPicker()`).
 
 ### Libraries to use
 

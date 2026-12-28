@@ -424,7 +424,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 
 	dnsLogger := logger.New(log.SetComponent("dns"))
 	dnsLooper, err := dns.NewLoop(allSettings.DNS, httpClient,
-		dnsLogger, localNetworksToPrefixes(localNetworks), localResolvers)
+		dnsLogger, localNetworksToPrefixes(localNetworks), localResolvers, firewallConf)
 	if err != nil {
 		return fmt.Errorf("creating DNS loop: %w", err)
 	}
