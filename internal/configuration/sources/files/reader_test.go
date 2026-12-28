@@ -107,8 +107,6 @@ func Test_Source_Get(t *testing.T) {
 				require.NoError(t, err)
 				return &Source{
 					rootDirectory: tempDir,
-					environ:       map[string]string{},
-					warner:        NewMockWarner(gomock.NewController(t)),
 				}
 			},
 			key:   "wireguard_persistent_keepalive_interval",
@@ -132,8 +130,6 @@ func Test_Source_Get(t *testing.T) {
 				require.NoError(t, err)
 				return &Source{
 					rootDirectory: tempDir,
-					environ:       map[string]string{},
-					warner:        NewMockWarner(gomock.NewController(t)),
 				}
 			},
 			key:   "wireguard_persistent_keepalive_interval",
