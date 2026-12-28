@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -89,7 +90,17 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 	// connectivity to download its block lists.
 	l.dnsLooper.OnInternet(ctx)
 
-	<-l.healthDone // make sure the health checker is stopped before restarting it
+	if !l.waitForStartupDelay(ctx) {
+		return
+	}
+
+	// Claim exclusive ownership of the health checker after any previous run stops,
+	// avoiding races between stopping and reconfiguring/restarting it.
+	healthDone, ok := l.claimHealthDone(ctx)
+	if !ok {
+		return
+	}
+
 	icmpTargetIPs := l.healthSettings.ICMPTargetIPs
 	if len(icmpTargetIPs) == 1 && icmpTargetIPs[0].IsUnspecified() {
 		icmpTargetIPs = []netip.Addr{data.serverIP}
@@ -98,11 +109,12 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		l.healthSettings.SmallCheckType, !*l.healthSettings.RestartVPN)
 
 	healthErrCh, err := l.healthChecker.Start(ctx)
-	l.healthServer.SetError(err)
 	if err != nil {
+		close(healthDone)
 		if ctx.Err() != nil {
 			return
 		}
+		l.healthServer.SetError(err)
 		if *l.healthSettings.RestartVPN {
 			// Note this restart call must be done in a separate goroutine
 			// from the VPN loop goroutine.
@@ -111,17 +123,17 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		}
 		l.logger.Warnf("(ignored) healthchecker start failed: %s", err)
 		l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
+	} else {
+		if ctx.Err() != nil {
+			_ = l.healthChecker.Stop()
+			close(healthDone)
+			return
+		}
+		l.healthServer.SetError(nil)
+		// Start collecting health errors asynchronously so auto-healing does not wait
+		// for the remaining post-up tasks below.
+		go l.collectHealthErrors(ctx, loopCtx, healthDone, healthErrCh)
 	}
-
-	// Start collecting health errors asynchronously, since
-	// we should not wait for the code below to complete
-	// to start monitoring health and auto-healing.
-	// We keep track of when this goroutine is done with the healthDone
-	// channel to avoid a race condition where the health checker is stopped
-	// after being reconfigured and restarted, instead of before.
-	healthDone := make(chan struct{})
-	l.healthDone = healthDone
-	go l.collectHealthErrors(ctx, loopCtx, healthDone, healthErrCh)
 
 	err = l.publicip.RunOnce(ctx)
 	if err != nil {
@@ -157,10 +169,26 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 	}
 }
 
+func (l *Loop) waitForStartupDelay(ctx context.Context) (completed bool) {
+	if l.healthSettings.StartupDelay == nil || *l.healthSettings.StartupDelay <= 0 {
+		return ctx.Err() == nil
+	}
+	l.logger.Infof("waiting %s before running initial healthcheck...", *l.healthSettings.StartupDelay)
+	timerC, stopTimer := l.newTimer(*l.healthSettings.StartupDelay)
+	select {
+	case <-timerC:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		stopTimer()
+		return false
+	}
+}
+
 func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 	done chan<- struct{}, healthErrCh <-chan error,
 ) {
-	defer close(done)
+	closeDone := sync.OnceFunc(func() { close(done) })
+	defer closeDone()
 	var previousHealthErr error
 	for {
 		select {
@@ -174,13 +202,17 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 					// Note this restart call must be done in a separate goroutine
 					// from the VPN loop goroutine.
 					_ = l.healthChecker.Stop()
+					closeDone()
 					l.restartVPN(loopCtx, healthErr)
 					return
 				}
 				l.logger.Warnf("(ignored) healthcheck failed: %s", healthErr)
 				l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
-			} else if previousHealthErr != nil {
-				l.logger.Info("healthcheck passed successfully after previous failure(s)")
+			} else {
+				l.resetBackoff()
+				if previousHealthErr != nil {
+					l.logger.Info("healthcheck passed successfully after previous failure(s)")
+				}
 			}
 			previousHealthErr = healthErr
 		}
@@ -191,13 +223,34 @@ func (l *Loop) restartVPN(ctx context.Context, healthErr error) {
 	l.logger.Warnf("restarting VPN because it failed to pass the healthcheck: %s", healthErr)
 	l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
 	l.logger.Info("DO NOT OPEN AN ISSUE UNLESS YOU HAVE READ AND TRIED EVERY POSSIBLE SOLUTION")
-	_, err := l.ApplyStatus(ctx, constants.Stopped)
+	restartSeq := l.getRestartSeq()
+	outcome, err := l.statusManager.ApplyStatus(ctx, constants.Stopped)
 	if err != nil {
 		l.logger.Warnf("restarting vpn: %s", err)
 		return
 	}
-	_, err = l.ApplyStatus(ctx, constants.Running)
-	if err != nil {
+	if outcome != constants.Stopped.String() {
+		return
+	}
+
+	waitCtx, cancel, ok := l.startRestartWait(ctx, restartSeq)
+	if !ok {
+		return
+	}
+	defer cancel()
+
+	backoff := l.getAndAdvanceBackoff()
+	l.logger.Infof("waiting %s before retrying VPN connection...", backoff)
+	timerC, stopTimer := l.newTimer(backoff)
+	select {
+	case <-timerC:
+	case <-waitCtx.Done():
+		stopTimer()
+		return
+	}
+
+	_, err = l.statusManager.ApplyStatus(waitCtx, constants.Running)
+	if err != nil && waitCtx.Err() == nil {
 		l.logger.Warnf("restarting vpn: %s", err)
 	}
 }
