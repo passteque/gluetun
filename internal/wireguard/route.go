@@ -61,8 +61,8 @@ func addRoute(linkIndex uint32, dst netip.Prefix,
 	return err
 }
 
-// addUnreachableRoutes adds an unreachable route for each destination, with the
-// lowest priority so the route through the Wireguard link is preferred.
+// addUnreachableRoutes adds an unreachable route for each destination, with a
+// low priority so the route through the Wireguard link is preferred.
 // The kernel removes the routes of a link as soon as the link is down, while its
 // IPv4 addresses are still assigned. Without another route for the destination in the
 // table, packets of connections established through the tunnel would be routed by
@@ -83,9 +83,13 @@ func addUnreachableRoutes(destinations []netip.Prefix, firewallMark uint32,
 		if destination.Addr().Is6() {
 			family = netlink.FamilyV6
 		}
+		// Do not use math.MaxUint32: it is the priority of the null entry the kernel keeps in
+		// each IPv6 routing table. Replacing a default route with this priority on Linux 4.4
+		// replaces the null entry, and the kernel panics once the route is removed.
+		const lowPriority = math.MaxInt32
 		route := netlink.Route{
 			Dst:      destination,
-			Priority: math.MaxUint32,
+			Priority: lowPriority,
 			Family:   family,
 			Table:    firewallMark,
 			Type:     netlink.RouteTypeUnreachable,

@@ -98,7 +98,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			setTestExpectations: func(netLinker *MockNetLinker, logger *MockLogger) {
 				route4 := netlink.Route{
 					Dst:      netip.MustParsePrefix("0.0.0.0/0"),
-					Priority: 4294967295,
+					Priority: 2147483647,
 					Family:   netlink.FamilyV4,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
@@ -111,7 +111,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 
 				route6 := netlink.Route{
 					Dst:      netip.MustParsePrefix("::/0"),
-					Priority: 4294967295,
+					Priority: 2147483647,
 					Family:   netlink.FamilyV6,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
@@ -131,7 +131,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			setTestExpectations: func(netLinker *MockNetLinker, logger *MockLogger) {
 				route := netlink.Route{
 					Dst:      netip.MustParsePrefix("fd00::/64"),
-					Priority: 4294967295,
+					Priority: 2147483647,
 					Family:   netlink.FamilyV6,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
@@ -149,7 +149,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			setTestExpectations: func(netLinker *MockNetLinker, _ *MockLogger) {
 				netLinker.EXPECT().RouteReplace(netlink.Route{
 					Dst:      netip.MustParsePrefix("1.2.3.4/32"),
-					Priority: 4294967295,
+					Priority: 2147483647,
 					Family:   netlink.FamilyV4,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
