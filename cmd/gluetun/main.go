@@ -27,6 +27,7 @@ import (
 	"github.com/qdm12/gluetun/internal/configuration/sources/secrets"
 	"github.com/qdm12/gluetun/internal/constants"
 	copenvpn "github.com/qdm12/gluetun/internal/constants/openvpn"
+	cvpn "github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/dns"
 	"github.com/qdm12/gluetun/internal/firewall"
 	"github.com/qdm12/gluetun/internal/healthcheck"
@@ -317,9 +318,26 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	httpClient := &http.Client{Timeout: clientTimeout}
 	// Create configurators
 	alpineConf := alpine.New()
+	openvpnPUID, openvpnPGID := puid, pgid
+	if allSettings.VPN.Type == cvpn.OpenVPN {
+		const defaultUsername = "nonrootuser"
+		processUser, err := alpineConf.CreateUser(defaultUsername, puid, pgid)
+		switch {
+		case errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS):
+			logger.Warn("creating user: " + err.Error() + "; running OpenVPN as root")
+			processUser = "root"
+			openvpnPUID, openvpnPGID = 0, 0
+		case err != nil:
+			return fmt.Errorf("creating user: %w", err)
+		case processUser != defaultUsername:
+			logger.Info("using existing username " + processUser + " corresponding to user id " + fmt.Sprint(puid))
+		}
+		allSettings.VPN.OpenVPN.ProcessUser = processUser
+	}
+
 	ovpnConf := openvpn.New(
 		logger.New(log.SetComponent("openvpn configurator")),
-		cmder, puid, pgid)
+		cmder, openvpnPUID, openvpnPGID)
 	ovpnVersion := ovpnConf.Version26
 	if allSettings.VPN.OpenVPN.Version == copenvpn.Openvpn25 {
 		ovpnVersion = ovpnConf.Version25
@@ -344,16 +362,6 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	if err != nil {
 		return fmt.Errorf("creating directories: %w", err)
 	}
-
-	const defaultUsername = "nonrootuser"
-	nonRootUsername, err := alpineConf.CreateUser(defaultUsername, puid, pgid)
-	if err != nil {
-		return fmt.Errorf("creating user: %w", err)
-	}
-	if nonRootUsername != defaultUsername {
-		logger.Info("using existing username " + nonRootUsername + " corresponding to user id " + fmt.Sprint(puid))
-	}
-	allSettings.VPN.OpenVPN.ProcessUser = nonRootUsername
 
 	if err := routingConf.Setup(); err != nil {
 		if strings.Contains(err.Error(), "operation not permitted") {
