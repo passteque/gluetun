@@ -38,7 +38,7 @@ func (l *Loop) setupServer(ctx context.Context, settings settings.DNS) (runError
 	l.server = server
 
 	// use internal DNS server
-	nameserver.UseDNSInternally(nameserver.SettingsInternalDNS{})
+	l.setInternalDNS(nameserver.SettingsInternalDNS{})
 	err = nameserver.UseDNSSystemWide(nameserver.SettingsSystemDNS{
 		ResolvPath: l.resolvConf,
 	})
@@ -50,7 +50,7 @@ func (l *Loop) setupServer(ctx context.Context, settings settings.DNS) (runError
 }
 
 func (l *Loop) usePlainServers(addrPorts []netip.AddrPort) (err error) {
-	nameserver.UseDNSInternally(nameserver.SettingsInternalDNS{
+	l.setInternalDNS(nameserver.SettingsInternalDNS{
 		AddrPort: addrPorts[0],
 	})
 	addresses := make([]netip.Addr, len(addrPorts))

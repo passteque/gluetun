@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/qdm12/dns/v2/pkg/middlewares/filter/mapfilter"
+	"github.com/qdm12/dns/v2/pkg/nameserver"
 	"github.com/qdm12/dns/v2/pkg/server"
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/qdm12/gluetun/internal/constants"
@@ -37,6 +38,7 @@ type Loop struct {
 	backoffTime    time.Duration
 	timeNow        func() time.Time
 	timeSince      func(time.Time) time.Duration
+	setInternalDNS func(nameserver.SettingsInternalDNS)
 }
 
 const defaultBackoffTime = 10 * time.Second
@@ -80,6 +82,7 @@ func NewLoop(settings settings.DNS,
 		backoffTime:    defaultBackoffTime,
 		timeNow:        time.Now,
 		timeSince:      time.Since,
+		setInternalDNS: nameserver.UseDNSInternally,
 	}, nil
 }
 
