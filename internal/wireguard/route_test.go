@@ -2,6 +2,7 @@ package wireguard
 
 import (
 	"errors"
+	"math"
 	"net/netip"
 	"testing"
 
@@ -98,7 +99,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			setTestExpectations: func(netLinker *MockNetLinker, logger *MockLogger) {
 				route4 := netlink.Route{
 					Dst:      netip.MustParsePrefix("0.0.0.0/0"),
-					Priority: 2147483647,
+					Priority: math.MaxInt32,
 					Family:   netlink.FamilyV4,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
@@ -111,7 +112,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 
 				route6 := netlink.Route{
 					Dst:      netip.MustParsePrefix("::/0"),
-					Priority: 2147483647,
+					Priority: math.MaxInt32,
 					Family:   netlink.FamilyV6,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
@@ -124,6 +125,31 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			},
 			cleanupsCount: 2,
 		},
+		"ipv6_default_route_keeps_kernel_null_entry": {
+			destinations: []netip.Prefix{netip.MustParsePrefix("::/0")},
+			setTestExpectations: func(netLinker *MockNetLinker, logger *MockLogger) {
+				route := netlink.Route{
+					Dst: netip.MustParsePrefix("::/0"),
+					// The root of each IPv6 routing table holds the null entry of the kernel,
+					// which has the priority math.MaxUint32. Before Linux 4.15, replacing ::/0
+					// with this same priority replaces and frees the null entry, and removing the
+					// route then panics the host kernel.
+					// See https://github.com/passteque/gluetun/issues/3659
+					Priority: math.MaxInt32,
+					Family:   netlink.FamilyV6,
+					Table:    51820,
+					Type:     netlink.RouteTypeUnreachable,
+					Scope:    netlink.ScopeNowhere,
+					Proto:    netlink.ProtoStatic,
+				}
+				gomock.InOrder(
+					netLinker.EXPECT().RouteReplace(route).Return(nil),
+					logger.EXPECT().Debug("removing unreachable route..."),
+					netLinker.EXPECT().RouteDel(route).Return(nil),
+				)
+			},
+			cleanupsCount: 1,
+		},
 		"duplicate_destinations": {
 			destinations: []netip.Prefix{
 				netip.MustParsePrefix("fd00::1/64"), netip.MustParsePrefix("fd00::2/64"),
@@ -131,7 +157,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			setTestExpectations: func(netLinker *MockNetLinker, logger *MockLogger) {
 				route := netlink.Route{
 					Dst:      netip.MustParsePrefix("fd00::/64"),
-					Priority: 2147483647,
+					Priority: math.MaxInt32,
 					Family:   netlink.FamilyV6,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,
@@ -149,7 +175,7 @@ func Test_addUnreachableRoutes(t *testing.T) {
 			setTestExpectations: func(netLinker *MockNetLinker, _ *MockLogger) {
 				netLinker.EXPECT().RouteReplace(netlink.Route{
 					Dst:      netip.MustParsePrefix("1.2.3.4/32"),
-					Priority: 2147483647,
+					Priority: math.MaxInt32,
 					Family:   netlink.FamilyV4,
 					Table:    51820,
 					Type:     netlink.RouteTypeUnreachable,

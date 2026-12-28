@@ -83,13 +83,13 @@ func addUnreachableRoutes(destinations []netip.Prefix, firewallMark uint32,
 		if destination.Addr().Is6() {
 			family = netlink.FamilyV6
 		}
-		// Do not use math.MaxUint32: it is the priority of the null entry the kernel keeps in
-		// each IPv6 routing table. Replacing a default route with this priority on Linux 4.4
-		// replaces the null entry, and the kernel panics once the route is removed.
-		const lowPriority = math.MaxInt32
+		// Do not use math.MaxUint32: it is the priority of the null entry the kernel keeps at the
+		// root of each IPv6 routing table. Before Linux 4.15, replacing ::/0 with this priority
+		// replaces and frees the null entry, which can panic the kernel, for example when the
+		// route is removed.
 		route := netlink.Route{
 			Dst:      destination,
-			Priority: lowPriority,
+			Priority: math.MaxInt32,
 			Family:   family,
 			Table:    firewallMark,
 			Type:     netlink.RouteTypeUnreachable,
