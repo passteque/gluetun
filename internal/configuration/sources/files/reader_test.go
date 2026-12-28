@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/qdm12/gluetun/internal/configuration/settings"
 	"github.com/qdm12/gosettings/reader"
@@ -87,6 +88,56 @@ func Test_Source_Get(t *testing.T) {
 			},
 			key:   "test_file",
 			value: "A",
+			isSet: true,
+		},
+		"wireguard_persistent_keepalive_interval": {
+			makeSource: func(t *testing.T) (source *Source) {
+				t.Helper()
+
+				tempDir := t.TempDir()
+
+				wireguardDirectory := filepath.Join(tempDir, "wireguard")
+				err := os.Mkdir(wireguardDirectory, 0o700)
+				require.NoError(t, err)
+				err = os.WriteFile(filepath.Join(wireguardDirectory, "wg0.conf"),
+					[]byte("[Peer]\nPersistentKeepalive = 25\n"), 0o600)
+				require.NoError(t, err)
+				err = os.WriteFile(filepath.Join(tempDir, "wireguard_persistent_keepalive_interval"),
+					[]byte("30s"), 0o600)
+				require.NoError(t, err)
+				return &Source{
+					rootDirectory: tempDir,
+					environ:       map[string]string{},
+					warner:        NewMockWarner(gomock.NewController(t)),
+				}
+			},
+			key:   "wireguard_persistent_keepalive_interval",
+			value: "25",
+			isSet: true,
+		},
+		"wireguard_persistent_keepalive_interval_missing_config_field": {
+			makeSource: func(t *testing.T) (source *Source) {
+				t.Helper()
+
+				tempDir := t.TempDir()
+
+				wireguardDirectory := filepath.Join(tempDir, "wireguard")
+				err := os.Mkdir(wireguardDirectory, 0o700)
+				require.NoError(t, err)
+				err = os.WriteFile(filepath.Join(wireguardDirectory, "wg0.conf"),
+					[]byte("[Peer]\nAllowedIPs = 0.0.0.0/0\n"), 0o600)
+				require.NoError(t, err)
+				err = os.WriteFile(filepath.Join(tempDir, "wireguard_persistent_keepalive_interval"),
+					[]byte("30s"), 0o600)
+				require.NoError(t, err)
+				return &Source{
+					rootDirectory: tempDir,
+					environ:       map[string]string{},
+					warner:        NewMockWarner(gomock.NewController(t)),
+				}
+			},
+			key:   "wireguard_persistent_keepalive_interval",
+			value: "30s",
 			isSet: true,
 		},
 		"amneziawg_allowed_ips": {
@@ -330,6 +381,58 @@ func Test_Source_Read(t *testing.T) {
 		environ    []string
 		expected   settings.Settings
 	}{
+		"wireguard_conf_file": {
+			makeSource: func(t *testing.T) (source *Source) {
+				t.Helper()
+
+				tempDir := t.TempDir()
+				wireguardDirectory := filepath.Join(tempDir, "wireguard")
+				err := os.Mkdir(wireguardDirectory, 0o700)
+				require.NoError(t, err)
+				const config = `[Interface]
+PrivateKey = qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0=
+Address = 10.0.0.2/32
+
+[Peer]
+PublicKey = yGh7mT0FQpV3sJm5xqs0C0PzWm5sQ8mGvQe4U5cUv0M=
+Endpoint = 198.51.100.2:51820
+PersistentKeepalive = 25
+`
+				err = os.WriteFile(filepath.Join(wireguardDirectory, "wg0.conf"), []byte(config), 0o600)
+				require.NoError(t, err)
+				return &Source{
+					rootDirectory: tempDir,
+					environ:       map[string]string{},
+					warner:        NewMockWarner(gomock.NewController(t)),
+				}
+			},
+			environ: []string{
+				"VPN_TYPE=wireguard",
+				"VPN_SERVICE_PROVIDER=custom",
+				"WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL=0",
+			},
+			expected: settings.Settings{
+				VPN: settings.VPN{
+					Type: "wireguard",
+					Provider: settings.Provider{
+						Name: "custom",
+						ServerSelection: settings.ServerSelection{
+							VPN: "wireguard",
+							Wireguard: settings.WireguardSelection{
+								PublicKey:    "yGh7mT0FQpV3sJm5xqs0C0PzWm5sQ8mGvQe4U5cUv0M=",
+								EndpointIP:   netip.MustParseAddr("198.51.100.2"),
+								EndpointPort: new(uint16(51820)),
+							},
+						},
+					},
+					Wireguard: settings.Wireguard{
+						PrivateKey:                  new("qOZ8vN2mK4pL7wR1tY6uI3oP5aS9dF0gH8jK2lM4nB0="),
+						Addresses:                   []netip.Prefix{netip.MustParsePrefix("10.0.0.2/32")},
+						PersistentKeepaliveInterval: new(25 * time.Second),
+					},
+				},
+			},
+		},
 		"amneziawg_conf_file": {
 			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()

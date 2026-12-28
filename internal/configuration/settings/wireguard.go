@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -284,9 +285,10 @@ func (w *Wireguard) read(r *reader.Reader, amneziaWG bool) (err error) {
 		// AmneziaWG has its own AMNEZIAWG_PERSISTENT_KEEPALIVE_INTERVAL setting,
 		// read by the AmneziaWG settings instead, which accepts a range of seconds
 		// and, for backward compatibility, the duration format used here.
-		w.PersistentKeepaliveInterval, err = r.DurationPtr(prefix + "_PERSISTENT_KEEPALIVE_INTERVAL")
+		w.PersistentKeepaliveInterval, err = parsePersistentKeepaliveInterval(
+			r.Get("WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL"))
 		if err != nil {
-			return err
+			return fmt.Errorf("WIREGUARD_PERSISTENT_KEEPALIVE_INTERVAL: %w", err)
 		}
 	}
 
@@ -301,4 +303,29 @@ func (w *Wireguard) read(r *reader.Reader, amneziaWG bool) (err error) {
 	}
 
 	return nil
+}
+
+// parsePersistentKeepaliveInterval parses a duration such as `25s`, or one of the
+// formats of a Wireguard configuration file: a number of seconds such as `25`,
+// or `off`. It returns nil for a nil value.
+func parsePersistentKeepaliveInterval(value *string) (interval *time.Duration, err error) {
+	if value == nil {
+		return nil, nil //nolint:nilnil // a nil value means the setting is not set
+	}
+
+	if *value == "off" {
+		return new(time.Duration(0)), nil
+	}
+
+	const base, bitSize = 10, 16
+	seconds, err := strconv.ParseUint(*value, base, bitSize)
+	if err == nil {
+		return new(time.Duration(seconds) * time.Second), nil
+	}
+
+	duration, err := time.ParseDuration(*value)
+	if err != nil {
+		return nil, fmt.Errorf("parsing duration: %w", err)
+	}
+	return &duration, nil
 }
