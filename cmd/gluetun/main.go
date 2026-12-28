@@ -28,6 +28,7 @@ import (
 	"github.com/qdm12/gluetun/internal/configuration/sources/secrets"
 	"github.com/qdm12/gluetun/internal/constants"
 	copenvpn "github.com/qdm12/gluetun/internal/constants/openvpn"
+	cvpn "github.com/qdm12/gluetun/internal/constants/vpn"
 	"github.com/qdm12/gluetun/internal/dns"
 	"github.com/qdm12/gluetun/internal/firewall"
 	"github.com/qdm12/gluetun/internal/healthcheck"
@@ -296,9 +297,26 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	httpClient := &http.Client{Timeout: clientTimeout}
 	// Create configurators
 	alpineConf := alpine.New()
+	openvpnPUID, openvpnPGID := puid, pgid
+	if allSettings.VPN.Type == cvpn.OpenVPN {
+		const defaultUsername = "nonrootuser"
+		processUser, err := alpineConf.CreateUser(defaultUsername, puid, pgid)
+		switch {
+		case errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS):
+			logger.Warn("creating user: " + err.Error() + "; running OpenVPN as root")
+			processUser = "root"
+			openvpnPUID, openvpnPGID = 0, 0
+		case err != nil:
+			return fmt.Errorf("creating user: %w", err)
+		case processUser != defaultUsername:
+			logger.Info("using existing username " + processUser + " corresponding to user id " + fmt.Sprint(puid))
+		}
+		allSettings.VPN.OpenVPN.ProcessUser = processUser
+	}
+
 	ovpnConf := openvpn.New(
 		logger.New(log.SetComponent("openvpn configurator")),
-		cmder, puid, pgid,
+		cmder, openvpnPUID, openvpnPGID,
 	)
 	ovpnVersion := ovpnConf.Version27
 	if allSettings.VPN.OpenVPN.Version == copenvpn.Openvpn25 {
@@ -324,16 +342,6 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	if err != nil {
 		return fmt.Errorf("creating directories: %w", err)
 	}
-
-	const defaultUsername = "nonrootuser"
-	nonRootUsername, err := alpineConf.CreateUser(defaultUsername, puid, pgid)
-	if err != nil {
-		return fmt.Errorf("creating user: %w", err)
-	}
-	if nonRootUsername != defaultUsername {
-		logger.Info("using existing username " + nonRootUsername + " corresponding to user id " + fmt.Sprint(puid))
-	}
-	allSettings.VPN.OpenVPN.ProcessUser = nonRootUsername
 
 	if err := routingConf.Setup(); err != nil {
 		if strings.Contains(err.Error(), "operation not permitted") {
@@ -370,7 +378,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	} // TODO move inside firewall?
 
 	// Shutdown settings
-	const totalShutdownTimeout = 3 * time.Second
+	const totalShutdownTimeout = 4 * time.Second
 	const defaultShutdownTimeout = 400 * time.Millisecond
 	defaultShutdownOnSuccess := func(goRoutineName string) {
 		logger.Info(goRoutineName + ": terminated ✔️")
@@ -416,7 +424,7 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 
 	dnsLogger := logger.New(log.SetComponent("dns"))
 	dnsLooper, err := dns.NewLoop(allSettings.DNS, httpClient,
-		dnsLogger, localNetworksToPrefixes(localNetworks), localResolvers)
+		dnsLogger, localNetworksToPrefixes(localNetworks), localResolvers, firewallConf)
 	if err != nil {
 		return fmt.Errorf("creating DNS loop: %w", err)
 	}
@@ -501,8 +509,9 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 		providers, storage, boringPoll, allSettings.Health, healthChecker, healthcheckServer,
 		ovpnConf, netLinker, firewallConf, routingConf, portForwardLooper, cmder, publicIPLooper,
 		dnsLooper, vpnLogger, httpClient, buildInfo, *allSettings.Version.Enabled)
+	const vpnShutdownTimeout = 4 * time.Second // OpenVPN can take up to 3 seconds to exit
 	vpnHandler, vpnCtx, vpnDone := goshutdown.NewGoRoutineHandler(
-		"vpn", goroutine.OptionTimeout(time.Second),
+		"vpn", goroutine.OptionTimeout(vpnShutdownTimeout),
 	)
 	go vpnLooper.Run(vpnCtx, vpnDone)
 
@@ -645,7 +654,7 @@ func createDirectories() error {
 	case errors.Is(err, os.ErrNotExist):
 		// TODO v4: remove world permission (0770 or 2770)
 		// TODO v4: chown root:PGID for sharing with nonrootuser
-		const tmpPermission = fs.FileMode(0o774)
+		const tmpPermission = fs.FileMode(0o775)
 		err = os.MkdirAll("/tmp/gluetun", tmpPermission)
 		if err != nil {
 			return fmt.Errorf("creating /tmp/gluetun: %w", err)

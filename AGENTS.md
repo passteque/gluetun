@@ -10,6 +10,7 @@ Guidance for coding agents working in this repository.
   - Do not introduce breaking changes for the Go API in the `pkg/` directory.
   - If a compatibility break seems beneficial, stop and ask for confirmation before implementing it.
 - Update or add tests when behavior changes.
+- Before removing or changing existing behavior, dig into git history (`git log`, `git blame`) and the issues/PRs referencing the relevant commit to find out why it is the way it is: it can be intentional.
 - If interacting with a PR, update its description when something an end user can see changes.
 
 ## Coding practices
@@ -41,7 +42,7 @@ If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to 
 ### General guidelines
 
 - Use explicit, descriptive variable names by default.
-  - Notable bad examples: `req`, `resp`, `cfg`, `v`
+  - Notable bad examples: `req`, `resp`, `cfg`, `v`, `f` (in tests as well as production code)
   - Allowed short-name exceptions:
     - indexes such as `i`, `j`
     - `ctx` for `context.Context`
@@ -58,6 +59,7 @@ If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to 
   - Each one should be defined right above where it's used, instead of having multiple defined at the same place in a `const ()` block
   - If one is only used in a single production code function, define it right above it so it's more local for readability.
   - Do not define constants when constants exist in other packages, for example `http.StatusBadRequest` or `log.LevelDebug`.
+  - When assigning a bare boolean literal where the meaning is not obvious, assign it to an inline named constant for readability.
 - Structs
   - Prefer defining them inline in a function if it's only used in that function, rather than at the package level.
 - Do not use the short if form `if err := ...; err != nil { ... }` - prefer the longer one on two lines
@@ -65,6 +67,8 @@ If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to 
   - Example: use `for i := range 5` rather than `for i := 0; i < 5; i++`.
   - Example: use `new("string")` rather than helper wrappers such as `stringPtr("string")`.
   - Example: no need to pin variables in for loops when using them in goroutines or subtests.
+  - Example: use the `slices` package (e.g. `slices.Index`) rather than hand-rolled loops or recreating and re-appending a slice; same idea with `maps`.
+- Do not both return a value and mutate it through a pointer: pick one of the two, not both.
 - Use `New(...) *Item` constructor per package. Each package should ideally only have one constructor, although this is not a strict rule. The constructor should return a pointer to the struct, and not an interface.
 - Always prefer using context-aware functions, for example:
   - `exec.CommandContext` rather than `exec.Command`
@@ -74,6 +78,7 @@ If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to 
 - Prefer using builtin types whenever possible AND do not define single field structs unless necessary
 - Prefer splitting a code line only when it triggers the `lll` linter, do not split a command or arguments list for each element
 - Use `netip` types instead of `net` types whenever possible
+- When type asserting, assert the minimal inline interface (e.g. `interface{ CloseWrite() error }`) rather than a concrete type such as `*net.TCPConn`, so other implementations such as `*net.UnixConn` are supported too.
 - Use constants instead of variables whenever possible, especially function-local inline constants.
 - Prefer using pure functions over methods when possible. Especially if the method does not need any fields from the receiving struct, it should be a pure function.
 - Do not use `time.Sleep`, prefer using a `time.Timer` with a `select` statement also listening on a context cancelation
@@ -82,14 +87,16 @@ If a Markdown file is modified use [`rumdl`](https://github.com/rvben/rumdl) to 
   - Add comments for exported members EXCEPT for sentinel errors, which should be self explicit with their name and message.
   - Do not add package comments, unless it's an obscure test package comment
   - Always use square brackets to reference local symbols and symbols accessible from file-imported packages. For example use `[MyStruct.Field]`, `[http.Transport]` if `net/http` is imported, but do not use square brackets if the package is not imported in the file since it won't resolve.
+  - Should be focused on the what it comments on. Do not comment on callers that may change in the future and is out of scope.
 - `panic`:
   - should only be used when a programming error is encountered and you should NOT return errors for programming errors (such as passing nil objects)
   - Its counterpart `recover` should not really be used, except for testing a panic in test code (or use `assert.PanicsWithValue`).
 - Always prefer using unbuffered channels, unless absolutely required. Buffered channels are usually a sign of a design flaw, and usually just push back the problem somewhere else.
 - A send on a channel whose reader may have moved on must select against the lifetime of the run, or say in a comment why it cannot block.
-- Aim at having either write-only or read-only channel arguments, to avoid deadlocks and make the code more readable. For example, prefer `chan<- string` or `<-chan string` instead of `chan string`.
+- Always prefer having write-only or read-only channel arguments, to avoid deadlocks and make the code more readable. For example, prefer `chan<- string` or `<-chan string` instead of `chan string`.
 - Always prefer having named fields instead of embedded fields in structs.
 - For function arguments, prefer having multiple arguments per line than a single argument per line
+- Use `Interface(nil)` or `(*Struct)(nil)` than `nil` for function arguments, so it's more readable. Same for variables that start as nil: assign the typed nil on the line right above where it is used, for readability.
 
 ### Directory structure and file naming
 
@@ -150,6 +157,8 @@ Mocking works with the `go.uber.org/mock` library, and the `mockgen` tool.
   - **Never** use `gomock.Any()` as argument. Always use concrete, precise arguments. You might need to define a custom `gomock.Matcher` for your argument in some very niche and corner cases. If you use `DoAndReturn`, still do not use `gomock.Any()`.
   - **Never** use `.AnyTimes()` on mocks. Always define the number of times a certain mock call should be called, with `.Times(3)` for example. If it's just once, do not specify `Times(1)`, since it's the default.
   - **Always** set the `.Return(...)` on the mock if the function returns something.
+  - Prefer `.Return(...)` over `.DoAndReturn(...)`; only use `DoAndReturn` when the response must depend on the call arguments. To match an argument such as an error by substring, define a custom `gomock.Matcher` instead of using `DoAndReturn`.
+  - Never hand-write fake dependencies (e.g. a noop logger) when a mock can be generated: use the generated mock with expectations, or inject a typed nil such as `logger := (Logger)(nil)` defined right above the injection when the dependency is not used.
   - Use `gomock.InOrder(...)` in most if not all mock call expectations, since order of calls does matter and makes the test "tighter".
   - Avoid using **mock helpers** functions, prefer a bit of repetition than tight coupling and dependency
   - Always define the gomock controller `ctrl` in the subtest and not in the parent test, or a subtest mock failing will crash all the other subtests.
@@ -166,8 +175,10 @@ The Go formatter used is gofumpt.
 
 ### Errors
 
-- Always prefer wrapping errors with some context with `fmt.Errorf("doing this: %w", err)`
+- Always prefer wrapping errors with some context with `fmt.Errorf("doing this: %w", err)`. In most cases a returned error should be wrapped: when finishing new code, sweep it and make sure every error return is wrapped unless there is a clear reason not to.
+- Only define a sentinel error if it is actually checked with `errors.Is` somewhere (especially outside the package). If nothing checks it, return the string error inline where it is needed, and assert the error with a substring check in tests.
 - Use `errors.New("error message")` when creating a 'bottom' constant string error without additional context, instead of `fmt.Errorf`
+- If a sentinel error needs to be used (for the caller) but does not need context, return it as `fmt.Errorf("%w", ErrSentinel)` to enforce the caller to use `errors.Is` instead of `==`. This also allows to add context later without breaking the caller.
 - In rare cases, you can just use `return err` notably:
   - If the function is called **recursively**, since we don't wrap the wrapping multiple times for each recursion
   - If the current function only statement is the call to another function, for example:
@@ -180,6 +191,7 @@ The Go formatter used is gofumpt.
 
 - When wrapping errors, use verbs ending in "ing" and no "failed to" or "cannot" to avoid redundancy. For example, use `fmt.Errorf("resolving host: %w", err)` rather than `fmt.Errorf("failed to resolve host: %w", err)`.
 - When wrapping an error, the context should NEVER contain variables injected as arguments in the function returning an error, to avoid repeating the same variable in multiple error messages.
+- When possible, add actionable guidance to the error context, for example add capability NET_RAW for networking permission errors.
 - Testing errors:
   - If the error does not wrap a sentinel error, use `assert.ErrorContains` to check for error messages, rather than `assert.EqualError`, to avoid having to update tests for minor changes in error messages. And use `assert.NoError` to check for no error.
   - If the error wraps a sentinel error, use `assert.ErrorIs` to check both for the sentinel error or an expected nil error. You can also check the error message with `assert.ErrorContains`
@@ -187,7 +199,7 @@ The Go formatter used is gofumpt.
 ### User program settings
 
 - For configuration structs, each field Go zero value (i.e. `0` for `int`, `nil` for `*string`) should be an INVALID value in the user sense. This is used to detect when a field is not set, in order to default it, merge it or override it. For example if `""` is not a valid value, the field should be of type `string`. Conversely, if `""` is a valid value, the field should be of type `*string` to distinguish between "not set" and "set to empty string". Notably, boolean fields are ALWAYS of type `*bool` for this reason, since both `true` and `false` are valid values.
-- Configuration reading and handling relies on the Go library github.com/qdm12/gosettings please use it whenever appropriate.
+- Configuration reading and handling relies on the Go library `github.com/qdm12/gosettings` please use it whenever appropriate.
   - Do not wrap errors coming from `reader.Reader` methods, since they already contain the necessary context.
   - All keys passed to `reader.Reader` methods must be in environment variable format, i.e. uppercase with underscores. These get converted to lowercase and dashes for flags notably.
 - For each settings structs, define the following methods, which are usually unexported, but can be exported especially for the top level Settings struct, in this order:
@@ -196,16 +208,19 @@ The Go formatter used is gofumpt.
   - `func (s Settings) validate() error` which validates the settings, and returns an error if anything is invalid
   - `func (s *Settings) read(r *reader.Reader) error` which reads the settings from a gosettings/reader.Reader (which can be from multiple sources, such as environment variables, cli flags, config files etc.)
   - `func (s Settings) String() string` which uses `toLinesNode().String()` to return a string representation of the settings
-  - `func (s Settings) toLinesNode() *gotree.Node` which a github.com/qdm12/gotree `*Node` representing the settings
+  - `func (s Settings) toLinesNode() *gotree.Node` which a `github.com/qdm12/gotree` `*Node` representing the settings
 
 ### Testing
 
-- Use the github.com/stretchr/testify library for assertions
+- Use the `github.com/stretchr/testify` library for assertions
 - Most tests should be table tests with parallel subtests
 - Prefer map-based table tests of the form `map[string]struct{ ... }`, with the key as the test name.
   Use underscores in test names, not spaces, to keep `go test` output searchable.
 - Use `testCases` for the table variable name, and `testCase` for each iterated case value.
-- Define test case data inline in each test case, and duplicate it between test cases rather than sharing variables defined before them. Keep as little as possible before the test cases: only what the assertions themselves need, or the same instance (pointer) needed by several fields of a single test case (i.e. sentinel errors).
+- Write a table-driven test with subtests even when there is only one test case at the moment, so it stays trivially extensible.
+- Do not set test case struct fields to their zero value: omit them.
+- Keep the runner loop of a table test free of logic as much as possible: to vary inputs or mocks between cases, add function fields to the test case struct returning them, for example `makeLogger func(ctrl) *MockLogger` and call them in the subtest to get the mocks.
+- Create test data in the subtest, or in the test case function fields returning it, not in the parent test above the table, so it stays local to where it is used.
 - Run all tests in parallel:
   - call `t.Parallel()` in the top-level test
   - call `t.Parallel()` in each subtest
@@ -215,8 +230,11 @@ The Go formatter used is gofumpt.
 - When writing a new test, make sure it can be extended with more test cases.
 - Always extend the method/function test to have more test cases/subtests rather than adding more tests for a special case such as `Test_FunctionName_Case1` (bad).
 - To have an event-driven testing, time should be injected, never called directly. For example with a field `func() time.Time` or `func(period time.Duration) timer`.
-- Near-duplicate fixtures either share their assertions or comment the single place where they legitimately differ.
+- Tests must run on all supported platforms: prefer platform-agnostic code (e.g. pure Go rather than a shell command) or build-tag the test file. When behavior legitimately differs per platform, keep the test running everywhere and assert the platform-appropriate behavior rather than skipping it.
+- Assert the full result (e.g. the entire slice or struct) rather than a property of it such as its length. Always assert returned results and errors, even in cases expected to succeed.
+- Put a test helper used by several test files in the package's `helpers_test.go`. Do not create one-line helper functions used once: inline them where needed, extra test helper functions are not welcome.
 - Never shadow a package-level name in a test, constants included.
+- Do not use the package constructor (e.g. `New`) to build the receiver of a `Test_StructName_MethodName` test, since it tests the constructor as well as the method: use a composite literal (e.g. `&Provider{storage: storage}`) listing only the fields the method under test reads, and inject the dependencies it needs (e.g. `connPicker: utils.NewConnectionPicker()`).
 
 ### Libraries to use
 

@@ -6,14 +6,11 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/qdm12/dns/v2/pkg/doh"
-	"github.com/qdm12/dns/v2/pkg/dot"
 	cachemiddleware "github.com/qdm12/dns/v2/pkg/middlewares/cache"
 	"github.com/qdm12/dns/v2/pkg/middlewares/cache/lru"
 	filtermiddleware "github.com/qdm12/dns/v2/pkg/middlewares/filter"
 	"github.com/qdm12/dns/v2/pkg/middlewares/filter/mapfilter"
 	"github.com/qdm12/dns/v2/pkg/middlewares/localdns"
-	"github.com/qdm12/dns/v2/pkg/plain"
 	"github.com/qdm12/dns/v2/pkg/provider"
 	"github.com/qdm12/dns/v2/pkg/server"
 	"github.com/qdm12/gluetun/internal/configuration/settings"
@@ -27,52 +24,12 @@ func (l *Loop) SetSettings(ctx context.Context, settings settings.DNS) (
 	return l.state.SetSettings(ctx, settings)
 }
 
-func buildServerSettings(userSettings settings.DNS,
-	filter *mapfilter.Filter, localResolvers []netip.Addr,
-	localSubnets []netip.Prefix, logger Logger) (
+func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
+	filter *mapfilter.Filter, localResolvers []netip.Addr, logger Logger) (
 	serverSettings server.Settings, err error,
 ) {
 	serverSettings.Logger = logger
 
-	upstreamResolvers := buildProviders(userSettings, localSubnets, logger)
-
-	ipVersion := "ipv4"
-	if *userSettings.IPv6 {
-		ipVersion = "ipv6"
-	}
-
-	var dialer server.Dialer
-	switch userSettings.UpstreamType {
-	case settings.DNSUpstreamTypeDot:
-		dialerSettings := dot.Settings{
-			UpstreamResolvers: upstreamResolvers,
-			IPVersion:         ipVersion,
-		}
-		dialer, err = dot.New(dialerSettings)
-		if err != nil {
-			return server.Settings{}, fmt.Errorf("creating DNS over TLS dialer: %w", err)
-		}
-	case settings.DNSUpstreamTypeDoh:
-		dialerSettings := doh.Settings{
-			UpstreamResolvers: upstreamResolvers,
-			IPVersion:         ipVersion,
-		}
-		dialer, err = doh.New(dialerSettings)
-		if err != nil {
-			return server.Settings{}, fmt.Errorf("creating DNS over HTTPS dialer: %w", err)
-		}
-	case settings.DNSUpstreamTypePlain:
-		dialerSettings := plain.Settings{
-			UpstreamResolvers: upstreamResolvers,
-			IPVersion:         ipVersion,
-		}
-		dialer, err = plain.New(dialerSettings)
-		if err != nil {
-			return server.Settings{}, fmt.Errorf("creating plain DNS dialer: %w", err)
-		}
-	default:
-		panic("unknown upstream type: " + userSettings.UpstreamType)
-	}
 	serverSettings.Dialer = dialer
 
 	if *userSettings.Caching {
