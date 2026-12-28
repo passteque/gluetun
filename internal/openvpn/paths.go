@@ -1,3 +1,3 @@
 package openvpn
 
-const configPath = "/etc/openvpn/target.ovpn"
+const configPath = "/tmp/gluetun/target.ovpn"

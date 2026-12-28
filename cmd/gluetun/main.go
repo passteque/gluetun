@@ -607,7 +607,7 @@ func createDirectories() error {
 	case errors.Is(err, os.ErrNotExist):
 		// TODO v4: remove world permission (0770 or 2770)
 		// TODO v4: chown root:PGID for sharing with nonrootuser
-		const tmpPermission = fs.FileMode(0o774)
+		const tmpPermission = fs.FileMode(0o775)
 		err = os.MkdirAll("/tmp/gluetun", tmpPermission)
 		if err != nil {
 			return fmt.Errorf("creating /tmp/gluetun: %w", err)

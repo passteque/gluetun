@@ -62,7 +62,7 @@ func Test_modifyConfig(t *testing.T) {
 				"pull-filter ignore \"auth-token\"",
 				"auth-retry nointeract",
 				"suppress-timestamps",
-				"auth-user-pass /etc/openvpn/auth.conf",
+				"auth-user-pass /tmp/gluetun/auth.conf",
 				"verb 0",
 				"data-ciphers-fallback cipher",
 				"data-ciphers cipher",

@@ -40,6 +40,7 @@ func Test_processLogLine(t *testing.T) {
 			"",
 			levelInfo,
 		},
+
 		"openvpn success": {
 			"Initialization Sequence Completed",
 			"Initialization Sequence Completed",
