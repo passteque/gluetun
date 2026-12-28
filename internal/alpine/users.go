@@ -4,34 +4,46 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/user"
 	"strconv"
+	"strings"
 )
 
 // CreateUser creates a user in Alpine with the given UID and GID,
 // and returns the username to use for the given UID, which is either
 // the given username or the username of an existing user with this UID.
 func (a *Alpine) CreateUser(username string, uid, gid int) (createdUsername string, err error) {
-	UIDStr := strconv.Itoa(uid)
-	u, err := a.lookupID(UIDStr)
-	_, unknownUID := err.(user.UnknownUserIdError)
-	if err != nil && !unknownUID {
-		return "", err
+	passwdData, err := os.ReadFile(a.passwdPath)
+	if err != nil {
+		return "", fmt.Errorf("reading passwd file: %w", err)
 	}
 
-	if u != nil {
-		return u.Username, nil
+	var existingUsername string
+	var existingUsernameID string
+	for _, line := range strings.Split(string(passwdData), "\n") {
+		if line == "" {
+			continue
+		}
+
+		fields := strings.Split(line, ":")
+		if len(fields) < 4 { //nolint:mnd
+			continue
+		}
+
+		lineUID, err := strconv.Atoi(fields[2])
+		switch {
+		case err != nil:
+			continue
+		case lineUID == uid:
+			return fields[0], nil
+		case fields[0] == username:
+			existingUsername = fields[0]
+			existingUsernameID = fields[2]
+		}
 	}
 
-	u, err = a.lookup(username)
-	_, unknownUsername := err.(user.UnknownUserError)
-	if err != nil && !unknownUsername {
-		return "", err
-	}
-
-	if u != nil {
+	if existingUsername != "" {
 		return "", fmt.Errorf("user already exists: with name %s for ID %s instead of %d",
-			username, u.Uid, uid)
+			existingUsername, existingUsernameID, uid)
 	}
 
 	const permission = fs.FileMode(0o644)
