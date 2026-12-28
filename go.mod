@@ -17,7 +17,7 @@ require (
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/qdm12/dns/v2 v2.0.0-rc9.0.20261221174842-c994434b7f32
+	github.com/qdm12/dns/v2 v2.0.0-rc9.0.20261228025101-9302d28b575e
 	github.com/qdm12/gluetun-servers v0.5.0
 	github.com/qdm12/goservices v0.1.1-0.20251104135713-6bee97bd4978
 	github.com/qdm12/gosettings v0.5.0
