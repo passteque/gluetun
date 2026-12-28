@@ -18,31 +18,35 @@ import (
 )
 
 type Loop struct {
-	statusManager  *loopstate.State
-	state          *state.State
-	server         *server.Server
-	dialer         atomic.Pointer[renewableDialer] // nil if the server is not used
-	filter         *mapfilter.Filter
-	localResolvers []netip.Addr
-	resolvConf     string
-	client         *http.Client
-	logger         Logger
-	userTrigger    bool
-	listsLoaded    atomic.Bool // block lists downloaded at least once
-	start          <-chan struct{}
-	running        chan<- models.LoopStatus
-	stop           <-chan struct{}
-	stopped        chan<- struct{}
-	updateTicker   <-chan struct{}
-	backoffTime    time.Duration
-	timeNow        func() time.Time
-	timeSince      func(time.Time) time.Duration
+	statusManager     *loopstate.State
+	state             *state.State
+	server            dnsServer
+	dialer            atomic.Pointer[renewableDialer] // nil if the server is not used
+	filter            *mapfilter.Filter
+	localResolvers    []netip.Addr
+	resolvConf        string
+	client            *http.Client
+	logger            Logger
+	portRedirector    PortRedirector
+	redirectedDNSPort uint16
+	userTrigger       bool
+	listsLoaded       atomic.Bool // block lists downloaded at least once
+	start             <-chan struct{}
+	running           chan<- models.LoopStatus
+	stop              <-chan struct{}
+	stopped           chan<- struct{}
+	updateTicker      <-chan struct{}
+	backoffTime       time.Duration
+	timeNow           func() time.Time
+	timeSince         func(time.Time) time.Duration
+	newServer         func(server.Settings) (dnsServer, error)
 }
 
 const defaultBackoffTime = 10 * time.Second
 
 func NewLoop(settings settings.DNS,
 	client *http.Client, logger Logger, localResolvers []netip.Addr,
+	portRedirector PortRedirector,
 ) (loop *Loop, err error) {
 	start := make(chan struct{})
 	running := make(chan models.LoopStatus)
@@ -64,6 +68,7 @@ func NewLoop(settings settings.DNS,
 		statusManager:  statusManager,
 		state:          state,
 		server:         nil,
+		portRedirector: portRedirector,
 		filter:         filter,
 		localResolvers: localResolvers,
 		resolvConf:     "/etc/resolv.conf",
@@ -78,6 +83,9 @@ func NewLoop(settings settings.DNS,
 		backoffTime:    defaultBackoffTime,
 		timeNow:        time.Now,
 		timeSince:      time.Since,
+		newServer: func(serverSettings server.Settings) (dnsServer, error) {
+			return server.New(serverSettings)
+		},
 	}, nil
 }
 

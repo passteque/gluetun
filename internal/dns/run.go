@@ -80,6 +80,7 @@ func (l *Loop) runWait(ctx context.Context, runError <-chan error) (exitLoop boo
 			l.logger.Info("starting")
 			return false
 		case err := <-runError: // unexpected error
+			l.removeDNSPortRedirect()
 			l.statusManager.SetStatus(constants.Crashed)
 			const fallback = true
 			l.useUnencryptedDNS(fallback)
@@ -90,8 +91,26 @@ func (l *Loop) runWait(ctx context.Context, runError <-chan error) (exitLoop boo
 }
 
 func (l *Loop) stopServer() {
+	defer l.removeDNSPortRedirect()
+	if l.server == nil {
+		return
+	}
 	stopErr := l.server.Stop()
 	if stopErr != nil {
 		l.logger.Error("stopping server: " + stopErr.Error())
 	}
+}
+
+func (l *Loop) removeDNSPortRedirect() {
+	if l.redirectedDNSPort == 0 {
+		return
+	}
+	const defaultDNSPort = 53
+	const removeRedirectionPort = 0 // A zero destination port removes the redirection.
+	err := l.portRedirector.RedirectPort(context.Background(), "*", defaultDNSPort, removeRedirectionPort)
+	if err != nil {
+		l.logger.Error("removing DNS port redirection: " + err.Error())
+		return
+	}
+	l.redirectedDNSPort = 0
 }
