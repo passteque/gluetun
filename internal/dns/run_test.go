@@ -19,19 +19,28 @@ import (
 func Test_Loop_Run(t *testing.T) {
 	t.Parallel()
 
+	const plainDNSIterations = 200
+
 	testCases := map[string]struct {
-		iterations       uint
-		makeLogger       func(ctrl *gomock.Controller, iterations uint) Logger
+		makeLogger       func(ctrl *gomock.Controller) Logger
 		makeLoop         func(t *testing.T, logger Logger) *Loop
 		interactWithLoop func(t *testing.T, loop *Loop)
 	}{
 		"plain_dns_apply_status_running_repeatedly": {
-			iterations: 200,
-			makeLogger: func(ctrl *gomock.Controller, iterations uint) Logger {
+			makeLogger: func(ctrl *gomock.Controller) Logger {
 				plainAddresses := []netip.AddrPort{netip.MustParseAddrPort("1.1.1.1:53")}
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Infof("ready and using plain DNS resolvers: %v", plainAddresses).
-					Times(int(iterations))
+				calls := make([]any, 0, plainDNSIterations*3-1)
+				for i := range plainDNSIterations {
+					if i > 0 {
+						calls = append(calls, logger.EXPECT().Info("starting"))
+					}
+					calls = append(calls,
+						logger.EXPECT().Infof("ready and using plain DNS resolvers: %v", plainAddresses),
+						logger.EXPECT().Info("stopping"),
+					)
+				}
+				gomock.InOrder(calls...)
 				return logger
 			},
 			makeLoop: func(t *testing.T, logger Logger) *Loop {
@@ -63,9 +72,15 @@ func Test_Loop_Run(t *testing.T) {
 			interactWithLoop: func(t *testing.T, loop *Loop) {
 				t.Helper()
 
-				outcome, err := loop.ApplyStatus(t.Context(), constants.Running)
-				require.NoError(t, err)
-				require.Equal(t, "running", outcome)
+				for range plainDNSIterations {
+					outcome, err := loop.ApplyStatus(t.Context(), constants.Running)
+					require.NoError(t, err)
+					require.Equal(t, "running", outcome)
+
+					outcome, err = loop.ApplyStatus(t.Context(), constants.Stopped)
+					require.NoError(t, err)
+					require.Equal(t, "stopped", outcome)
+				}
 			},
 		},
 	}
@@ -75,19 +90,17 @@ func Test_Loop_Run(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			logger := testCase.makeLogger(ctrl, testCase.iterations)
+			logger := testCase.makeLogger(ctrl)
 
-			for range testCase.iterations {
-				loop := testCase.makeLoop(t, logger)
-				ctx, cancel := context.WithCancel(t.Context())
-				done := make(chan struct{})
-				go loop.Run(ctx, done)
+			loop := testCase.makeLoop(t, logger)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go loop.Run(ctx, done)
 
-				testCase.interactWithLoop(t, loop)
+			testCase.interactWithLoop(t, loop)
 
-				cancel()
-				<-done
-			}
+			cancel()
+			<-done
 		})
 	}
 }
