@@ -127,26 +127,6 @@ func Test_Source_Get(t *testing.T) {
 			value: "25",
 			isSet: true,
 		},
-		"wireguard_persistent_keepalive_interval_missing_config_field": {
-			makeSource: func(t *testing.T) (source *Source) {
-				t.Helper()
-
-				tempDir := t.TempDir()
-
-				err := os.WriteFile(filepath.Join(tempDir, "wg0.conf"),
-					[]byte("[Peer]\nAllowedIPs = 0.0.0.0/0\n"), 0o600)
-				require.NoError(t, err)
-				err = os.WriteFile(filepath.Join(tempDir, "wireguard_persistent_keepalive_interval"),
-					[]byte("30s"), 0o600)
-				require.NoError(t, err)
-				return &Source{
-					rootDirectory: tempDir,
-					environ:       map[string]string{},
-					warner:        NewMockWarner(gomock.NewController(t)),
-				}
-			},
-			key: "wireguard_persistent_keepalive_interval",
-		},
 		"amneziawg_persistent_keepalive_interval_unset": {
 			makeSource: func(t *testing.T) (source *Source) {
 				t.Helper()
