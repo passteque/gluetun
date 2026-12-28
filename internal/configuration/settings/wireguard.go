@@ -311,9 +311,7 @@ func (w *Wireguard) read(r *reader.Reader, amneziaWG bool) (err error) {
 func parsePersistentKeepaliveInterval(value *string) (interval *time.Duration, err error) {
 	if value == nil {
 		return nil, nil //nolint:nilnil // a nil value means the setting is not set
-	}
-
-	if *value == "off" {
+	} else if *value == "off" {
 		return new(time.Duration(0)), nil
 	}
 
