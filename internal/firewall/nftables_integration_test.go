@@ -318,7 +318,7 @@ func assertRulesIdentifyThemselves(t *testing.T, conn *nftableslib.Conn,
 ) {
 	t.Helper()
 
-	const pattern = `^gluetun:v1:[0-9a-f]{16}$`
+	const pattern = `^gluetun:v1:[A-Za-z0-9+/]{11}$`
 	for _, chainName := range chainNames {
 		rules, err := conn.GetRules(table, chains[chainName])
 		require.NoError(t, err)
