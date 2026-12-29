@@ -102,10 +102,10 @@ func extractProto(line string) (protocol string, err error) {
 
 func parseProto(field string) (protocol string, err error) {
 	switch field {
-	case "tcp", "tcp4", "tcp6", "tcp-client":
+	case "tcp", "tcp4", "tcp6", "tcp-client", "tcp4-client", "tcp6-client":
 		// tcp4, tcp6 can be assimilated as tcp since the IP version is
 		// determined by the remote IP address version.
-		// tcp-client is a synonym of tcp for OpenVPN 2.5+ acting in client mode.
+		// The -client variants are synonyms for OpenVPN 2.5+ acting in client mode.
 		return constants.TCP, nil
 	case "udp", "udp4", "udp6":
 		// udp4, udp6 can be assimilated as udp since the IP version is
