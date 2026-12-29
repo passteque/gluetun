@@ -30,7 +30,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				break
 			}
 
-			l.signalOrSetStatus(constants.Crashed)
+			l.signalOrSetStatus(ctx, constants.Crashed)
 
 			if ctx.Err() != nil {
 				return
@@ -38,7 +38,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 			l.logAndWait(ctx, err)
 			settings = l.GetSettings()
 		}
-		l.signalOrSetStatus(constants.Running)
+		l.signalOrSetStatus(ctx, constants.Running)
 
 		settings = l.GetSettings()
 		if !*settings.KeepNameserver && !*settings.ServerEnabled {

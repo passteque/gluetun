@@ -34,16 +34,16 @@ func (l *Loop) waitForError(ctx context.Context,
 }
 
 func (l *Loop) crashed(ctx context.Context, err error) {
-	l.signalOrSetStatus(constants.Crashed)
+	l.signalOrSetStatus(ctx, constants.Crashed)
 	l.logAndWait(ctx, err)
 }
 
-func (l *Loop) signalOrSetStatus(status models.LoopStatus) {
+func (l *Loop) signalOrSetStatus(ctx context.Context, status models.LoopStatus) {
 	if l.userTrigger {
 		l.userTrigger = false
 		select {
 		case l.running <- status:
-		default: // receiver calling ApplyStatus dropped out
+		case <-ctx.Done():
 		}
 	} else {
 		l.statusManager.SetStatus(status)

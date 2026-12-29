@@ -43,7 +43,7 @@ func (l *Loop) setupServer(ctx context.Context) (runError <-chan error, err erro
 	l.dialer.Store(dialer)
 
 	// use internal DNS server
-	nameserver.UseDNSInternally(nameserver.SettingsInternalDNS{
+	l.setInternalDNS(nameserver.SettingsInternalDNS{
 		AddrPort: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), listeningAddr.Port()),
 	})
 	err = nameserver.UseDNSSystemWide(nameserver.SettingsSystemDNS{
