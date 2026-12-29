@@ -45,10 +45,10 @@ func (l *Loop) setupServer(ctx context.Context, settings settings.DNS) (runError
 	l.dialer.Store(dialer)
 
 	// use internal DNS server
-	nameserver.UseDNSInternally(nameserver.SettingsInternalDNS{
+	l.setInternalDNS(nameserver.SettingsInternalDNS{
 		AddrPort: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), listeningAddr.Port()),
 	})
-	err = UseDNSSystemWide([]netip.Addr(nil))
+	err = UseDNSSystemWide(l.resolvPath, []netip.Addr(nil))
 	if err != nil {
 		l.logger.Error(err.Error())
 	}
@@ -114,7 +114,7 @@ func (l *Loop) startServer(ctx context.Context,
 }
 
 func (l *Loop) usePlainServers(addrPorts []netip.AddrPort) (err error) {
-	nameserver.UseDNSInternally(nameserver.SettingsInternalDNS{
+	l.setInternalDNS(nameserver.SettingsInternalDNS{
 		AddrPort: addrPorts[0],
 	})
 	addresses := make([]netip.Addr, len(addrPorts))
@@ -125,7 +125,7 @@ func (l *Loop) usePlainServers(addrPorts []netip.AddrPort) (err error) {
 		}
 		addresses[i] = addrPort.Addr()
 	}
-	err = UseDNSSystemWide(addresses)
+	err = UseDNSSystemWide(l.resolvPath, addresses)
 	if err != nil {
 		return fmt.Errorf("using DNS system wide: %w", err)
 	}

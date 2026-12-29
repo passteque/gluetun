@@ -37,7 +37,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 				}
 			}
 
-			l.signalOrSetStatus(constants.Crashed)
+			l.signalOrSetStatus(ctx, constants.Crashed)
 			if ctx.Err() != nil {
 				return
 			}
@@ -45,7 +45,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		}
 
 		l.backoffTime = defaultBackoffTime
-		l.signalOrSetStatus(constants.Running)
+		l.signalOrSetStatus(ctx, constants.Running)
 
 		l.userTrigger = false
 

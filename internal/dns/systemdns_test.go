@@ -76,7 +76,7 @@ func Test_useDNSSystemWide(t *testing.T) {
 				}
 			}
 
-			err := useDNSSystemWide(resolvConf, testCase.ips)
+			err := UseDNSSystemWide(resolvConf, testCase.ips)
 
 			if testCase.expectedErrFunc == nil {
 				assert.NoError(t, err)
