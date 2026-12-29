@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/qdm12/gluetun/internal/models"
@@ -240,46 +241,32 @@ func (c *Config) acceptInputToPort(ctx context.Context, intf string, port uint16
 	})
 }
 
-// Used for VPN server side port forwarding, with intf set to the VPN tunnel interface.
+// redirectPort redirects incoming traffic on the specified source port to the
+// specified destination port, for both TCP and UDP protocols, on the interface
+// intf. If intf is empty, it is set to "*" which means all interfaces. If intf
+// is "*" or "lo", locally generated loopback traffic is also redirected. If
+// remove is true, the redirection is removed instead of added.
+// This is used for VPN server side port forwarding, with intf set to the VPN
+// tunnel interface.
 func (c *Config) redirectPort(ctx context.Context, intf string,
 	sourcePort, destinationPort uint16, remove bool,
 ) (err error) {
-	interfaceFlag := "-i " + intf
-	if intf == "*" { // all interfaces
-		interfaceFlag = ""
-	}
-
 	err = c.rulesetLock.Lock(ctx)
 	if err != nil {
 		return fmt.Errorf("waiting for the ruleset lock: %w", err)
 	}
 	defer c.rulesetLock.Unlock()
 
-	err = c.runIptablesInstructionsNoSave(ctx, []string{
-		fmt.Sprintf("-t nat %s PREROUTING %s -p tcp --dport %d -j REDIRECT --to-ports %d",
-			appendOrDelete(remove), interfaceFlag, sourcePort, destinationPort),
-		fmt.Sprintf("%s INPUT %s -p tcp -m tcp --dport %d -j ACCEPT",
-			appendOrDelete(remove), interfaceFlag, destinationPort),
-		fmt.Sprintf("-t nat %s PREROUTING %s -p udp --dport %d -j REDIRECT --to-ports %d",
-			appendOrDelete(remove), interfaceFlag, sourcePort, destinationPort),
-		fmt.Sprintf("%s INPUT %s -p udp -m udp --dport %d -j ACCEPT",
-			appendOrDelete(remove), interfaceFlag, destinationPort),
-	})
+	ipv4Instructions, ipv6Instructions := makeRedirectPortInstructions(
+		intf, sourcePort, destinationPort, remove)
+
+	err = c.runIptablesInstructionsNoSave(ctx, ipv4Instructions)
 	if err != nil {
 		return fmt.Errorf("redirecting IPv4 source port %d to destination port %d on interface %s: %w",
 			sourcePort, destinationPort, intf, err)
 	}
 
-	err = c.runIP6tablesInstructionsNoSave(ctx, []string{
-		fmt.Sprintf("-t nat %s PREROUTING %s -p tcp --dport %d -j REDIRECT --to-ports %d",
-			appendOrDelete(remove), interfaceFlag, sourcePort, destinationPort),
-		fmt.Sprintf("%s INPUT %s -p tcp -m tcp --dport %d -j ACCEPT",
-			appendOrDelete(remove), interfaceFlag, destinationPort),
-		fmt.Sprintf("-t nat %s PREROUTING %s -p udp --dport %d -j REDIRECT --to-ports %d",
-			appendOrDelete(remove), interfaceFlag, sourcePort, destinationPort),
-		fmt.Sprintf("%s INPUT %s -p udp -m udp --dport %d -j ACCEPT",
-			appendOrDelete(remove), interfaceFlag, destinationPort),
-	})
+	err = c.runIP6tablesInstructionsNoSave(ctx, ipv6Instructions)
 	if err != nil {
 		errMessage := err.Error()
 		if strings.Contains(errMessage, "can't initialize ip6tables table `nat': Table does not exist") {
@@ -292,6 +279,37 @@ func (c *Config) redirectPort(ctx context.Context, intf string,
 			sourcePort, destinationPort, intf, err)
 	}
 	return nil
+}
+
+func makeRedirectPortInstructions(intf string, sourcePort, destinationPort uint16,
+	remove bool,
+) (ipv4, ipv6 []string) {
+	interfaceFlag := "-i " + intf
+	if intf == "*" { // all interfaces
+		interfaceFlag = ""
+	}
+
+	action := appendOrDelete(remove)
+	instructions := []string{
+		fmt.Sprintf("-t nat %s PREROUTING %s -p tcp --dport %d -j REDIRECT --to-ports %d",
+			action, interfaceFlag, sourcePort, destinationPort),
+		fmt.Sprintf("%s INPUT %s -p tcp -m tcp --dport %d -j ACCEPT",
+			action, interfaceFlag, destinationPort),
+		fmt.Sprintf("-t nat %s PREROUTING %s -p udp --dport %d -j REDIRECT --to-ports %d",
+			action, interfaceFlag, sourcePort, destinationPort),
+		fmt.Sprintf("%s INPUT %s -p udp -m udp --dport %d -j ACCEPT",
+			action, interfaceFlag, destinationPort),
+	}
+	if intf == "*" || intf == "lo" {
+		instructions = append(instructions,
+			fmt.Sprintf("-t nat %s OUTPUT -o lo -p tcp --dport %d -j REDIRECT --to-ports %d",
+				action, sourcePort, destinationPort),
+			fmt.Sprintf("-t nat %s OUTPUT -o lo -p udp --dport %d -j REDIRECT --to-ports %d",
+				action, sourcePort, destinationPort),
+		)
+	}
+
+	return instructions, slices.Clone(instructions)
 }
 
 func (c *Config) runUserPostRules(ctx context.Context, filepath string, remove bool) error {
