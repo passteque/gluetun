@@ -6,8 +6,10 @@ import (
 )
 
 // RedirectPort redirects a source port to a destination port on the interface
-// intf. If intf is empty, it is set to "*" which means all interfaces.
-// If a redirection for the source port given already exists, it is removed first.
+// intf. If intf is empty, it is set to "*" which means all interfaces. For the
+// wildcard interface or "lo", locally generated loopback traffic is also
+// redirected. If a redirection for the source port given already exists, it is
+// removed first.
 // If the destination port is zero, the redirection for the source port is removed
 // and no new redirection is added.
 func (c *Config) RedirectPort(ctx context.Context, intf string, sourcePort,
