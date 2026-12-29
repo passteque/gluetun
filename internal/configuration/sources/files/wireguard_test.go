@@ -142,12 +142,13 @@ func Test_parseWireguardPeerSection(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		iniData      string
-		preSharedKey *string
-		publicKey    *string
-		endpointIP   *string
-		endpointPort *string
-		errMessage   string
+		iniData             string
+		preSharedKey        *string
+		publicKey           *string
+		endpointIP          *string
+		endpointPort        *string
+		persistentKeepalive *string
+		errMessage          string
 	}{
 		"public key set": {
 			iniData: `[Peer]
@@ -174,10 +175,12 @@ Endpoint = 1.2.3.4:51820`,
 		"all_set": {
 			iniData: `[Peer]
 PublicKey = QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8=
-Endpoint = 1.2.3.4:51820`,
-			publicKey:    ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
-			endpointIP:   ptrTo("1.2.3.4"),
-			endpointPort: ptrTo("51820"),
+Endpoint = 1.2.3.4:51820
+PersistentKeepalive = 25`,
+			publicKey:           ptrTo("QOlCgyA/Sn/c/+YNTIEohrjm8IZV+OZ2AUFIoX20sk8="),
+			endpointIP:          ptrTo("1.2.3.4"),
+			endpointPort:        ptrTo("51820"),
+			persistentKeepalive: ptrTo("25"),
 		},
 		"ipv6_endpoint": {
 			iniData: `[Peer]
@@ -197,12 +200,13 @@ Endpoint = [2a02:bbbb:aaaa:8075::10]:51820`,
 			require.NoError(t, err)
 
 			preSharedKey, publicKey, endpointIP,
-				endpointPort := parseWireguardPeerSection(iniSection)
+				endpointPort, persistentKeepalive := parseWireguardPeerSection(iniSection)
 
 			assert.Equal(t, testCase.preSharedKey, preSharedKey)
 			assert.Equal(t, testCase.publicKey, publicKey)
 			assert.Equal(t, testCase.endpointIP, endpointIP)
 			assert.Equal(t, testCase.endpointPort, endpointPort)
+			assert.Equal(t, testCase.persistentKeepalive, persistentKeepalive)
 			if testCase.errMessage != "" {
 				assert.EqualError(t, err, testCase.errMessage)
 			} else {

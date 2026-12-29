@@ -26,12 +26,13 @@ func (s *Source) lazyLoadWireguardConf() WireguardConfig {
 }
 
 type WireguardConfig struct {
-	PrivateKey   *string
-	PreSharedKey *string
-	Addresses    *string
-	PublicKey    *string
-	EndpointIP   *string
-	EndpointPort *string
+	PrivateKey          *string
+	PreSharedKey        *string
+	Addresses           *string
+	PublicKey           *string
+	EndpointIP          *string
+	EndpointPort        *string
+	PersistentKeepalive *string
 }
 
 var regexINISectionNotExist = regexp.MustCompile(`^section ".+" does not exist$`)
@@ -56,7 +57,7 @@ func ParseWireguardConf(path string) (config WireguardConfig, err error) {
 	peerSection, err := iniFile.GetSection("Peer")
 	if err == nil {
 		config.PreSharedKey, config.PublicKey, config.EndpointIP,
-			config.EndpointPort = parseWireguardPeerSection(peerSection)
+			config.EndpointPort, config.PersistentKeepalive = parseWireguardPeerSection(peerSection)
 	} else if !regexINISectionNotExist.MatchString(err.Error()) {
 		// can never happen
 		return WireguardConfig{}, fmt.Errorf("getting peer section: %w", err)
@@ -76,10 +77,11 @@ func parseWireguardInterfaceSection(interfaceSection *ini.Section) (
 var ErrEndpointHostNotIP = errors.New("endpoint host is not an IP")
 
 func parseWireguardPeerSection(peerSection *ini.Section) (
-	preSharedKey, publicKey, endpointIP, endpointPort *string,
+	preSharedKey, publicKey, endpointIP, endpointPort, persistentKeepalive *string,
 ) {
 	preSharedKey = getINIKeyFromSection(peerSection, "PresharedKey")
 	publicKey = getINIKeyFromSection(peerSection, "PublicKey")
+	persistentKeepalive = getINIKeyFromSection(peerSection, "PersistentKeepalive")
 	endpoint := getINIKeyFromSection(peerSection, "Endpoint")
 	if endpoint != nil {
 		host, port, err := net.SplitHostPort(*endpoint)
@@ -91,7 +93,7 @@ func parseWireguardPeerSection(peerSection *ini.Section) (
 		}
 	}
 
-	return preSharedKey, publicKey, endpointIP, endpointPort
+	return preSharedKey, publicKey, endpointIP, endpointPort, persistentKeepalive
 }
 
 var regexINIKeyNotExist = regexp.MustCompile(`key ".*" not exists$`)

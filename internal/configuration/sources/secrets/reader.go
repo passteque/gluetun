@@ -81,6 +81,8 @@ func (s *Source) Get(key string) (value string, isSet bool) {
 		return strPtrToStringIsSet(s.lazyLoadWireguardConf().EndpointIP)
 	case "wireguard_endpoint_port":
 		return strPtrToStringIsSet(s.lazyLoadWireguardConf().EndpointPort)
+	case "wireguard_persistent_keepalive_interval":
+		return strPtrToStringIsSet(s.lazyLoadWireguardConf().PersistentKeepalive)
 	}
 
 	value, isSet, err := files.ReadFromFile(path)

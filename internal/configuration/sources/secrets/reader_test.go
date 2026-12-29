@@ -88,6 +88,23 @@ func Test_Source_Get(t *testing.T) {
 			value: "A",
 			isSet: true,
 		},
+		"wireguard_persistent_keepalive_interval": {
+			makeSource: func(tempDir string) (source *Source, err error) {
+				const permission = fs.FileMode(0o600)
+				err = os.WriteFile(filepath.Join(tempDir, "wg0.conf"),
+					[]byte("[Peer]\nPersistentKeepalive = 25\n"), permission)
+				if err != nil {
+					return nil, err
+				}
+				return &Source{
+					rootDirectory: tempDir,
+					environ:       map[string]string{},
+				}, nil
+			},
+			key:   "wireguard_persistent_keepalive_interval",
+			value: "25",
+			isSet: true,
+		},
 	}
 
 	for name, testCase := range testCases {
