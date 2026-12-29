@@ -30,7 +30,7 @@ func (r *Runner) Run(ctx context.Context, errCh chan<- error, ready chan<- struc
 	}
 
 	streamDone := make(chan struct{})
-	go streamLines(streamDone, r.logger,
+	go streamLines(ctx, streamDone, r.logger,
 		stdoutLines, stderrLines, ready)
 
 	select {

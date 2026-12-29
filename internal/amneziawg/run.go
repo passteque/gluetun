@@ -15,7 +15,8 @@ import (
 // Run runs the amneziawg interface and waits until the context is done, then it cleans up the
 // interface and returns any error that occurred during setup or waiting. It sends an error to
 // waitError if any error occurs during setup or waiting, otherwise it sends nil when the context
-// is done. It sends a signal to ready when the setup is complete and the interface is ready to use.
+// is done. It sends a signal to ready when the setup is complete and the interface is ready to use,
+// unless the context is done.
 // See https://github.com/amnezia-vpn/amneziawg-go/blob/master/main.go
 func (a *Amneziawg) Run(ctx context.Context, waitError chan<- error, ready chan<- struct{}) {
 	setup := func(ctx context.Context, cleanups *cleanup.Cleanups) (
