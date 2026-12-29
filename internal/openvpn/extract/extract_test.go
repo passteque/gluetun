@@ -235,6 +235,14 @@ func Test_extractProto(t *testing.T) {
 			line:     "proto tcp",
 			protocol: constants.TCP,
 		},
+		"tcp4-client": {
+			line:     "proto tcp4-client",
+			protocol: constants.TCP,
+		},
+		"tcp6-client": {
+			line:     "proto tcp6-client",
+			protocol: constants.TCP,
+		},
 	}
 
 	for name, testCase := range testCases {
