@@ -169,3 +169,54 @@ func Test_Wireguard_setDefaults(t *testing.T) {
 		})
 	}
 }
+
+func Test_parsePersistentKeepaliveInterval(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		value      *string
+		interval   *time.Duration
+		errMessage string
+	}{
+		"not_set": {},
+		"duration": {
+			value:    new("1m30s"),
+			interval: new(90 * time.Second),
+		},
+		"zero": {
+			value:    new("0"),
+			interval: new(time.Duration(0)),
+		},
+		"seconds": {
+			value:    new("25"),
+			interval: new(25 * time.Second),
+		},
+		"off": {
+			value:    new("off"),
+			interval: new(time.Duration(0)),
+		},
+		"seconds_too_large": {
+			value:      new("65536"),
+			errMessage: "parsing duration: time: missing unit in duration",
+		},
+		"invalid": {
+			value:      new("abc"),
+			errMessage: "parsing duration: time: invalid duration",
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			interval, err := parsePersistentKeepaliveInterval(testCase.value)
+
+			if testCase.errMessage != "" {
+				assert.ErrorContains(t, err, testCase.errMessage)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, testCase.interval, interval)
+		})
+	}
+}
