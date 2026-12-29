@@ -1,10 +1,11 @@
 package openvpn
 
 import (
+	"context"
 	"strings"
 )
 
-func streamLines(done chan<- struct{},
+func streamLines(ctx context.Context, done chan<- struct{},
 	logger Logger, stdout, stderr <-chan string,
 	tunnelReady chan<- struct{},
 ) {
@@ -51,7 +52,11 @@ func streamLines(done chan<- struct{},
 		if strings.Contains(line, "Initialization Sequence Completed") {
 			// do not close tunnelReady in case the initialization
 			// happens multiple times without Openvpn restarting
-			tunnelReady <- struct{}{}
+			select {
+			case tunnelReady <- struct{}{}:
+			case <-ctx.Done():
+				// The VPN loop no longer receives from tunnelReady when it is stopping.
+			}
 		}
 	}
 }
