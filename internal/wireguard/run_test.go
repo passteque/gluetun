@@ -31,13 +31,7 @@ type teardownRecorder struct {
 	// when at least one IP rule was removed.
 	linkExistedOnRuleDel bool
 }
-
-func (r *teardownRecorder) RuleAdd(rule netlink.Rule) error {
-	err := r.NetLinker.RuleAdd(rule)
-	if err != nil {
-		return err
-	}
-	if rule.Family == netlink.FamilyV4 {
+	} else if rule.Family == netlink.FamilyV4 {
 		close(r.ruleAdded)
 	}
 	return nil
