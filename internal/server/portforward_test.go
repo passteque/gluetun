@@ -101,3 +101,29 @@ func Test_PortForwardHandler_setPortForwarded(t *testing.T) {
 		})
 	}
 }
+
+// A GET response can be sent back as is, and its single port field is ignored.
+func Test_PortForwardHandler_setPortForwarded_getResponse(t *testing.T) {
+	t.Parallel()
+
+	ports := []uint16{45066, 45067}
+	ctrl := gomock.NewController(t)
+	portForward := NewMockPortForwarding(ctrl)
+	portForward.EXPECT().GetPortsForwarded().Return(ports)
+	portForward.EXPECT().SetPortsForwarded(ports).Return(nil)
+	handler := &portForwardHandler{ctx: t.Context(), portForward: portForward, warner: NewMockLogger(ctrl)}
+
+	const path = "/v1/portforward"
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	require.NoError(t, err)
+	getRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(getRecorder, request)
+	require.JSONEq(t, `{"port":45066,"ports":[45066,45067]}`, getRecorder.Body.String())
+
+	request, err = http.NewRequestWithContext(t.Context(), http.MethodPut, path, getRecorder.Body)
+	require.NoError(t, err)
+	putRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(putRecorder, request)
+
+	assert.Equal(t, http.StatusOK, putRecorder.Code)
+}

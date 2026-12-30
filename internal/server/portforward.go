@@ -53,6 +53,10 @@ func (h *portForwardHandler) getPortForwarded(w http.ResponseWriter) {
 }
 
 func (h *portForwardHandler) setPortForwarded(w http.ResponseWriter, r *http.Request) {
+	// data.Port is accepted but ignored, only data.Ports is used. It is not rejected
+	// as an unknown field so that a GET response, which has both fields for
+	// retro-compatibility, can be sent back as is.
+	// TODO v4 remove support for port
 	var data portsWrapper
 
 	decoder := json.NewDecoder(r.Body)
