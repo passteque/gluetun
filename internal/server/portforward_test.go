@@ -127,3 +127,44 @@ func Test_PortForwardHandler_setPortForwarded_getResponse(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, putRecorder.Code)
 }
+
+func Test_PortForwardHandler_setPortForwarded_ports(t *testing.T) {
+	t.Parallel()
+
+	const missing = "failed setting forwarded ports: ports field is missing"
+	testCases := map[string]struct {
+		body           string
+		expectedStatus int
+		expectedBody   string
+	}{
+		"empty_clears": {body: `{"ports":[]}`, expectedStatus: http.StatusOK},
+		"only_port":    {body: `{"port":45066}`, expectedStatus: http.StatusBadRequest, expectedBody: missing},
+		"empty_object": {body: `{}`, expectedStatus: http.StatusBadRequest, expectedBody: missing},
+		"null":         {body: `{"ports":null}`, expectedStatus: http.StatusBadRequest, expectedBody: missing},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			logger := NewMockLogger(ctrl)
+			portForward := NewMockPortForwarding(ctrl)
+			if testCase.expectedStatus == http.StatusOK {
+				portForward.EXPECT().SetPortsForwarded([]uint16{}).Return(nil)
+			} else {
+				logger.EXPECT().Warn(testCase.expectedBody)
+			}
+			handler := &portForwardHandler{ctx: t.Context(), portForward: portForward, warner: logger}
+
+			request, err := http.NewRequestWithContext(t.Context(),
+				http.MethodPut, "/v1/portforward", strings.NewReader(testCase.body))
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+
+			assert.Equal(t, testCase.expectedStatus, recorder.Code)
+			assert.Equal(t, testCase.expectedBody, strings.TrimSpace(recorder.Body.String()))
+		})
+	}
+}

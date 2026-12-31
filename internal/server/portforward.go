@@ -68,6 +68,14 @@ func (h *portForwardHandler) setPortForwarded(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Without this, a request with only the ignored port field clears the ports.
+	if data.Ports == nil {
+		const message = "failed setting forwarded ports: ports field is missing"
+		h.warner.Warn(message)
+		http.Error(w, message, http.StatusBadRequest)
+		return
+	}
+
 	err = h.portForward.SetPortsForwarded(data.Ports)
 	if err != nil {
 		err = fmt.Errorf("setting forwarded ports: %w", err)
