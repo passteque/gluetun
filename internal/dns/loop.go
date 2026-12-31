@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -32,6 +33,9 @@ type Loop struct {
 	redirectedDNSPort uint16
 	userTrigger       bool
 	listsLoaded       atomic.Bool // block lists downloaded at least once
+	updateMutex       sync.Mutex
+	updateRetry       time.Duration
+	updateRetryMax    time.Duration
 	start             <-chan struct{}
 	running           chan<- models.LoopStatus
 	stop              <-chan struct{}
@@ -84,6 +88,8 @@ func NewLoop(settings settings.DNS,
 		stopped:        stopped,
 		updateTicker:   updateTicker,
 		backoffTime:    defaultBackoffTime,
+		updateRetry:    defaultBlockListRetryInitial,
+		updateRetryMax: defaultBlockListRetryMax,
 		resolvPath:     "/etc/resolv.conf",
 		timeNow:        time.Now,
 		timeSince:      time.Since,
