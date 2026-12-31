@@ -240,6 +240,7 @@
         "setuid32",
         "shutdown",
         "sigaltstack",
+        "sigreturn",
         "socketcall",
         "socketpair",
         "splice",
