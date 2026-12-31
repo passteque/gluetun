@@ -74,7 +74,7 @@ func (s *Service) cleanup() (err error) {
 
 	redirectionWasEnabled := !slices.Equal(s.settings.ListeningPorts, []uint16{0})
 	for internalPort, port := range s.internalToExternalPorts {
-		err = s.portAllower.RemoveAllowedPort(context.Background(), internalPort)
+		err = s.portAllower.RemoveAllowedPort(context.Background(), internalPort, s.settings.Interface)
 		if err != nil {
 			return fmt.Errorf("blocking previous port in firewall: %w", err)
 		}

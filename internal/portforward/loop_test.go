@@ -163,7 +163,7 @@ func Test_Loop_failedPortForwardRetry(t *testing.T) {
 					return ctx.Err()
 				})
 			logger.EXPECT().Info("stopping")
-			portAllower.EXPECT().RemoveAllowedPort(context.Background(), forwardedPort).Return(nil)
+			portAllower.EXPECT().RemoveAllowedPort(context.Background(), forwardedPort, vpnInterface).Return(nil)
 			logger.EXPECT().Info("clearing port file " + portFilepath)
 
 			// The retry timer belongs to the test, which decides when the retry
@@ -739,7 +739,7 @@ func Test_Loop_failedPortForwardRetryDelayReset(t *testing.T) {
 					}
 					return errKeepPort
 				})
-			portAllower.EXPECT().RemoveAllowedPort(context.Background(), forwardedPort).Return(nil)
+			portAllower.EXPECT().RemoveAllowedPort(context.Background(), forwardedPort, vpnInterface).Return(nil)
 			logger.EXPECT().Info("clearing port file " + portFilepath)
 
 			retryTimer := NewMocktimer(ctrl)
@@ -1046,7 +1046,7 @@ func Test_Loop_publicIPRefresh(t *testing.T) { //nolint:gocognit
 			}
 			// A service which crashed cleaned up after itself already, and the loop
 			// stops the live service it leaves behind.
-			portAllower.EXPECT().RemoveAllowedPort(context.Background(), forwardedPort).Return(nil).Times(services)
+			portAllower.EXPECT().RemoveAllowedPort(context.Background(), forwardedPort, vpnInterface).Return(nil).Times(services)
 			logger.EXPECT().Info("clearing port file " + portFilepath).Times(services)
 			logger.EXPECT().Info("stopping").Times(int(testCase.stopped))
 

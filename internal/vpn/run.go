@@ -93,7 +93,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 			case <-tunnelReady:
 				go l.onTunnelUp(vpnCtx, ctx, tunnelUpData) //nolint:gosec
 			case <-ctx.Done():
-				l.cleanup()
+				l.cleanup(vpnInterface)
 				vpnCancel()
 				<-waitError
 				close(waitError)
@@ -101,7 +101,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 			case <-l.stop:
 				l.userTrigger = true
 				l.logger.Info("stopping")
-				l.cleanup()
+				l.cleanup(vpnInterface)
 				vpnCancel()
 				<-waitError
 				// do not close waitError or the waitError
@@ -114,7 +114,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 			case err := <-waitError: // unexpected error
 				l.statusManager.Lock() // prevent SetStatus from running in parallel
 
-				l.cleanup()
+				l.cleanup(vpnInterface)
 				vpnCancel()
 				l.statusManager.SetStatus(constants.Crashed)
 				l.logAndWait(ctx, err)

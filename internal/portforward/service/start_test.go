@@ -35,7 +35,7 @@ func Test_Service_Start_keepPortCrashReported(t *testing.T) {
 
 	portAllower := NewMockPortAllower(ctrl)
 	portAllower.EXPECT().SetAllowedPort(runCtx, uint16(1234), "tun0").Return(nil).Times(1)
-	portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(1234)).Return(nil).Times(1)
+	portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(1234), "tun0").Return(nil).Times(1)
 
 	gateway := netip.MustParseAddr("10.0.0.1")
 	assignedIP := netip.MustParseAddr("10.0.0.2")
@@ -121,7 +121,7 @@ func Test_Service_Start_keepPortCrashWithoutRunErrorReader(t *testing.T) {
 	portAllower.EXPECT().SetAllowedPort(runCtx, uint16(1234), "tun0").Return(nil).Times(1)
 	// Only the crash cleanup removes the allowed port, since the Stop call finds
 	// the service already released.
-	portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(1234)).Return(nil).Times(1)
+	portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(1234), "tun0").Return(nil).Times(1)
 
 	gateway := netip.MustParseAddr("10.0.0.1")
 	assignedIP := netip.MustParseAddr("10.0.0.2")
@@ -210,7 +210,7 @@ func Test_Service_Start_keepPortCrashWaitingForStartStopMutex(t *testing.T) {
 
 	portAllower := NewMockPortAllower(ctrl)
 	portAllower.EXPECT().SetAllowedPort(runCtx, uint16(1234), "tun0").Return(nil).Times(1)
-	portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(1234)).Return(nil).Times(1)
+	portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(1234), "tun0").Return(nil).Times(1)
 
 	gateway := netip.MustParseAddr("10.0.0.1")
 	assignedIP := netip.MustParseAddr("10.0.0.2")

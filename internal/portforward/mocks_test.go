@@ -110,17 +110,17 @@ func (mr *MockPortAllowerMockRecorder) RedirectPort(ctx, intf, sourcePort, desti
 }
 
 // RemoveAllowedPort mocks base method.
-func (m *MockPortAllower) RemoveAllowedPort(ctx context.Context, port uint16) error {
+func (m *MockPortAllower) RemoveAllowedPort(ctx context.Context, port uint16, intf string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "RemoveAllowedPort", ctx, port)
+	ret := m.ctrl.Call(m, "RemoveAllowedPort", ctx, port, intf)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // RemoveAllowedPort indicates an expected call of RemoveAllowedPort.
-func (mr *MockPortAllowerMockRecorder) RemoveAllowedPort(ctx, port any) *gomock.Call {
+func (mr *MockPortAllowerMockRecorder) RemoveAllowedPort(ctx, port, intf any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveAllowedPort", reflect.TypeOf((*MockPortAllower)(nil).RemoveAllowedPort), ctx, port)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveAllowedPort", reflect.TypeOf((*MockPortAllower)(nil).RemoveAllowedPort), ctx, port, intf)
 }
 
 // SetAllowedPort mocks base method.
