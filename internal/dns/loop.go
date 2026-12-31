@@ -34,8 +34,6 @@ type Loop struct {
 	userTrigger       bool
 	listsLoaded       atomic.Bool // block lists downloaded at least once
 	updateMutex       sync.Mutex
-	updateRetry       time.Duration
-	updateRetryMax    time.Duration
 	start             <-chan struct{}
 	running           chan<- models.LoopStatus
 	stop              <-chan struct{}
@@ -45,6 +43,7 @@ type Loop struct {
 	resolvPath        string
 	timeNow           func() time.Time
 	timeSince         func(time.Time) time.Duration
+	newTimer          func(duration time.Duration) timer
 	setInternalDNS    func(nameserver.SettingsInternalDNS)
 	newServer         func(server.Settings) (dnsServer, error)
 }
@@ -88,11 +87,12 @@ func NewLoop(settings settings.DNS,
 		stopped:        stopped,
 		updateTicker:   updateTicker,
 		backoffTime:    defaultBackoffTime,
-		updateRetry:    defaultBlockListRetryInitial,
-		updateRetryMax: defaultBlockListRetryMax,
 		resolvPath:     "/etc/resolv.conf",
 		timeNow:        time.Now,
 		timeSince:      time.Since,
+		newTimer: func(duration time.Duration) timer {
+			return &timeTimer{timer: time.NewTimer(duration)}
+		},
 		setInternalDNS: nameserver.UseDNSInternally,
 		newServer: func(serverSettings server.Settings) (dnsServer, error) {
 			return server.New(serverSettings)

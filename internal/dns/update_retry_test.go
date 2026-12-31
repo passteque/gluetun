@@ -33,17 +33,15 @@ func Test_Loop_loadBlockLists_retriesUntilSuccess(t *testing.T) {
 	fail.Store(true)
 	gomock.InOrder(
 		logger.EXPECT().Info("downloading hostnames and IP block lists"),
-		logger.EXPECT().Warn(gomock.Any()).Do(func(string) {
-			fail.Store(false)
-		}),
+		logger.EXPECT().Warn(gomock.Any()),
+		logger.EXPECT().Info("downloading hostnames and IP block lists"),
+		logger.EXPECT().Warn(gomock.Any()),
 		logger.EXPECT().Info("downloading hostnames and IP block lists"),
 		logger.EXPECT().Debug("filter updated: 1 hostnames, 0 IPs, 0 IP prefixes blocked"),
 	)
 
-	var requestCount atomic.Int32
 	client := &http.Client{
 		Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-			requestCount.Add(1)
 			if fail.Load() {
 				return nil, errors.New("i/o timeout")
 			}
@@ -58,6 +56,15 @@ func Test_Loop_loadBlockLists_retriesUntilSuccess(t *testing.T) {
 		}),
 	}
 
+	timer1 := NewMocktimer(ctrl)
+	ticks1 := make(chan time.Time)
+	timer1.EXPECT().C().Return(ticks1)
+	timer2 := NewMocktimer(ctrl)
+	ticks2 := make(chan time.Time)
+	timer2.EXPECT().C().Return(ticks2)
+	timers := []timer{timer1, timer2}
+	delays := make(chan time.Duration, len(timers))
+
 	dnsSettings := settings.DNS{
 		ServerEnabled: new(true),
 		Blacklist: settings.DNSBlacklist{
@@ -66,18 +73,33 @@ func Test_Loop_loadBlockLists_retriesUntilSuccess(t *testing.T) {
 		},
 	}
 	loop := &Loop{
-		state:          state.New(nil, dnsSettings, nil),
-		filter:         filter,
-		client:         client,
-		logger:         logger,
-		updateRetry:    time.Millisecond,
-		updateRetryMax: 2 * time.Millisecond,
+		state:  state.New(nil, dnsSettings, nil),
+		filter: filter,
+		client: client,
+		logger: logger,
+		newTimer: func(delay time.Duration) timer {
+			delays <- delay
+			timer := timers[0]
+			timers = timers[1:]
+			return timer
+		},
 	}
 
-	loop.loadBlockLists(t.Context())
+	done := make(chan struct{})
+	go func() {
+		loop.loadBlockLists(t.Context())
+		close(done)
+	}()
 
+	assert.Equal(t, 10*time.Second, <-delays)
+	ticks1 <- time.Time{}
+	assert.Equal(t, 20*time.Second, <-delays)
+	fail.Store(false)
+	ticks2 <- time.Time{}
+
+	<-done
 	assert.True(t, loop.listsLoaded.Load())
-	assert.GreaterOrEqual(t, requestCount.Load(), int32(3))
+	assert.Empty(t, timers)
 }
 
 func Test_Loop_loadBlockLists_stopsWhenContextCancelled(t *testing.T) {
@@ -105,6 +127,12 @@ func Test_Loop_loadBlockLists_stopsWhenContextCancelled(t *testing.T) {
 		}),
 	}
 
+	retryTimer := NewMocktimer(ctrl)
+	ticks := make(chan time.Time)
+	retryTimer.EXPECT().C().Return(ticks)
+	retryTimer.EXPECT().Stop()
+	delays := make(chan time.Duration, 1)
+
 	dnsSettings := settings.DNS{
 		ServerEnabled: new(true),
 		Blacklist: settings.DNSBlacklist{
@@ -113,16 +141,19 @@ func Test_Loop_loadBlockLists_stopsWhenContextCancelled(t *testing.T) {
 		},
 	}
 	loop := &Loop{
-		state:          state.New(nil, dnsSettings, nil),
-		filter:         filter,
-		client:         client,
-		logger:         logger,
-		updateRetry:    time.Hour,
-		updateRetryMax: time.Hour,
+		state:  state.New(nil, dnsSettings, nil),
+		filter: filter,
+		client: client,
+		logger: logger,
+		newTimer: func(delay time.Duration) timer {
+			delays <- delay
+			return retryTimer
+		},
 	}
 
 	loop.loadBlockLists(ctx)
 
+	assert.Equal(t, 10*time.Second, <-delays)
 	assert.False(t, loop.listsLoaded.Load())
 }
 

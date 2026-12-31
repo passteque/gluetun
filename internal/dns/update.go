@@ -3,16 +3,11 @@ package dns
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/qdm12/dns/v2/pkg/blockbuilder"
 	"github.com/qdm12/dns/v2/pkg/middlewares/filter/update"
+	"github.com/qdm12/gluetun/internal/backoff"
 	"github.com/qdm12/gluetun/internal/configuration/settings"
-)
-
-const (
-	defaultBlockListRetryInitial = 5 * time.Second
-	defaultBlockListRetryMax     = time.Minute
 )
 
 // OnInternet drops the connections to the upstream resolvers made through the
@@ -42,14 +37,7 @@ func (l *Loop) OnInternet(ctx context.Context) {
 }
 
 func (l *Loop) loadBlockLists(ctx context.Context) {
-	retryInterval := l.updateRetry
-	if retryInterval <= 0 {
-		retryInterval = defaultBlockListRetryInitial
-	}
-	retryMax := l.updateRetryMax
-	if retryMax <= 0 {
-		retryMax = defaultBlockListRetryMax
-	}
+	retryBackoff := backoff.New(initialBlockListRetryDelay, maximumBlockListRetryDelay, neverGiveUp)
 
 	for {
 		if ctx.Err() != nil || l.listsLoaded.Load() {
@@ -69,21 +57,15 @@ func (l *Loop) loadBlockLists(ctx context.Context) {
 			return
 		}
 
-		l.logger.Warn("downloading block lists failed, retrying in " +
-			retryInterval.String() + ": " + err.Error())
-		timer := time.NewTimer(retryInterval)
+		booked := retryBackoff.Failure()
+		l.logger.Warn(fmt.Sprintf("downloading block lists failed - retrying in %s (attempt %d): %s",
+			booked.Delay, booked.Attempts, err))
+		timer := l.newTimer(booked.Delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
-		case <-timer.C:
-		}
-
-		if retryInterval < retryMax {
-			retryInterval *= 2
-			if retryInterval > retryMax {
-				retryInterval = retryMax
-			}
+		case <-timer.C():
 		}
 	}
 }
