@@ -103,8 +103,29 @@ func Test_mergeProviderServers(t *testing.T) {
 				Servers:   persistedServers,
 			},
 		},
+		"older_servers_with_custom_filepath": {
+			hardcoded: models.Servers{
+				Filepath:  "servers/protonvpn.json",
+				Version:   4,
+				Timestamp: 100,
+				Servers:   hardcodedServers,
+			},
+			persisted: models.Servers{
+				Version:   4,
+				Timestamp: 50,
+				Filepath:  "custom/protonvpn.json",
+				Servers:   persistedServers,
+			},
+			expected: models.Servers{
+				Filepath:  "custom/protonvpn.json",
+				Version:   4,
+				Timestamp: 100,
+				Servers:   hardcodedServers,
+			},
+		},
 		"not_preferred_older_timestamp": {
 			hardcoded: models.Servers{
+				Filepath:  "servers/protonvpn.json",
 				Version:   4,
 				Timestamp: 100,
 				Servers:   hardcodedServers,
@@ -115,6 +136,7 @@ func Test_mergeProviderServers(t *testing.T) {
 				Servers:   persistedServers,
 			},
 			expected: models.Servers{
+				Filepath:  "servers/protonvpn.json",
 				Version:   4,
 				Timestamp: 100,
 				Servers:   hardcodedServers,

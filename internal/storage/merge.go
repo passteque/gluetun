@@ -69,7 +69,10 @@ func (s *Storage) mergeProviderServers(provider string,
 		}
 	}
 
-	merged = hardcoded // use all fields from hardcoded
+	merged = hardcoded
+	if persisted.Filepath != "" {
+		merged.Filepath = persisted.Filepath
+	}
 	merged.Servers = make([]models.Server, 0, len(hardcoded.Servers)+len(persistedServerKeyToServer))
 
 	for _, hardcodedServer := range hardcoded.Servers {
