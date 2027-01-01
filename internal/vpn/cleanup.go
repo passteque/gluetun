@@ -9,7 +9,7 @@ import (
 	"github.com/qdm12/gluetun/internal/constants/vpn"
 )
 
-func (l *Loop) cleanup() {
+func (l *Loop) cleanup(vpnInterface string) {
 	settings := l.GetSettings()
 
 	var err error
@@ -22,7 +22,7 @@ func (l *Loop) cleanup() {
 	}
 
 	for _, vpnPort := range l.vpnInputPorts {
-		err := l.fw.RemoveAllowedPort(context.Background(), vpnPort)
+		err := l.fw.RemoveAllowedPort(context.Background(), vpnPort, vpnInterface)
 		if err != nil {
 			l.logger.Error("cannot remove allowed input port from firewall: " + err.Error())
 		}

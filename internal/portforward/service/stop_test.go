@@ -43,7 +43,7 @@ func Test_Service_Stop(t *testing.T) {
 			makePortAllower: func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
-				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914), "tun0").Return(nil)
 				return portAllower
 			},
 		},
@@ -53,9 +53,9 @@ func Test_Service_Stop(t *testing.T) {
 			makePortAllower: func(ctrl *gomock.Controller, ctx context.Context) *MockPortAllower {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
-				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914), "tun0").Return(nil)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5915), "tun0").Return(nil)
-				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5915)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5915), "tun0").Return(nil)
 				return portAllower
 			},
 		},
@@ -67,7 +67,7 @@ func Test_Service_Stop(t *testing.T) {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(5914), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(5914), uint16(6000)).Return(nil)
-				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(5914), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(context.Background(), "tun0", uint16(5914), uint16(0)).Return(nil)
 				return portAllower
 			},
@@ -79,7 +79,7 @@ func Test_Service_Stop(t *testing.T) {
 				portAllower := NewMockPortAllower(ctrl)
 				portAllower.EXPECT().SetAllowedPort(ctx, uint16(56789), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(ctx, "tun0", uint16(56789), uint16(40000)).Return(nil)
-				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(56789)).Return(nil)
+				portAllower.EXPECT().RemoveAllowedPort(context.Background(), uint16(56789), "tun0").Return(nil)
 				portAllower.EXPECT().RedirectPort(context.Background(), "tun0", uint16(56789), uint16(0)).Return(nil)
 				return portAllower
 			},
