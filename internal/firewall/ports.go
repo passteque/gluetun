@@ -53,26 +53,35 @@ func (c *Config) RemoveAllowedPort(ctx context.Context, port uint16, intf string
 		return nil
 	}
 
-	interfaces := c.allowedInputPorts[port]
-	if _, exists := interfaces[intf]; !exists {
+	if !c.enabled {
+		c.logger.Info("firewall disabled, only updating allowed ports internal list")
+		c.deleteAllowedPort(port, intf)
 		return nil
 	}
 
-	if c.enabled {
-		c.logger.Info("removing allowed port " + strconv.Itoa(int(port)) + " through interface " + intf + "...")
-		const remove = true
-		err = c.impl.AcceptInputToPort(ctx, intf, port, remove)
-		if err != nil {
-			return fmt.Errorf("removing allowed port %d on interface %s: %w",
-				port, intf, err)
-		}
-	} else {
-		c.logger.Info("firewall disabled, only updating allowed ports internal list")
+	_, ok := c.allowedInputPorts[port][intf]
+	if !ok {
+		return nil
 	}
 
-	delete(interfaces, intf)
-	if len(interfaces) == 0 {
+	c.logger.Info("removing allowed port " + strconv.Itoa(int(port)) + " through interface " + intf + "...")
+
+	const remove = true
+	err = c.impl.AcceptInputToPort(ctx, intf, port, remove)
+	if err != nil {
+		return fmt.Errorf("removing allowed port %d on interface %s: %w",
+			port, intf, err)
+	}
+	c.deleteAllowedPort(port, intf)
+
+	return nil
+}
+
+// deleteAllowedPort removes the interface from the internal list of the port,
+// and the port entry if this was its last interface.
+func (c *Config) deleteAllowedPort(port uint16, intf string) {
+	delete(c.allowedInputPorts[port], intf)
+	if len(c.allowedInputPorts[port]) == 0 {
 		delete(c.allowedInputPorts, port)
 	}
-	return nil
 }
