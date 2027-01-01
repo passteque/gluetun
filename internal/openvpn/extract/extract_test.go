@@ -78,6 +78,30 @@ func Test_extractDataFromLines(t *testing.T) {
 				Protocol: constants.UDP,
 			},
 		},
+		"other_remote_with_port_and_protocol": {
+			lines: []string{"remote 1.2.3.4", "remote 5.6.7.8 443 tcp"},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1194,
+				Protocol: constants.UDP,
+			},
+		},
+		"protocol_after_other_remote": {
+			lines: []string{"remote 1.2.3.4 1195", "remote 5.6.7.8 443 tcp", "proto udp"},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1195,
+				Protocol: constants.UDP,
+			},
+		},
+		"global_settings_after_other_remote": {
+			lines: []string{"remote 1.2.3.4", "remote example.com 443 tcp", "port 51820", "proto udp"},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     51820,
+				Protocol: constants.UDP,
+			},
+		},
 		"port_after_remote_with_port": {
 			lines: []string{"proto udp", "remote 1.2.3.4 443", "port 51820"},
 			connection: models.Connection{

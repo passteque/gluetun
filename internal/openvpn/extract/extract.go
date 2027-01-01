@@ -32,6 +32,11 @@ func extractDataFromLines(lines []string) (
 			continue
 		}
 
+		// Only global port and proto lines can complete the first remote.
+		if connection.IP.IsValid() && strings.HasPrefix(line, "remote ") {
+			continue
+		}
+
 		ip, port, protocol, err := extractDataFromLine(line)
 		if err != nil {
 			return connection, fmt.Errorf("on line %d: %w", i+1, err)
