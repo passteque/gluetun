@@ -53,10 +53,10 @@ func (h *portForwardHandler) getPortForwarded(w http.ResponseWriter) {
 }
 
 func (h *portForwardHandler) setPortForwarded(w http.ResponseWriter, r *http.Request) {
-	// data.Port is accepted but ignored, only data.Ports is used. It is not rejected
+	// [portsWrapper.Port] is accepted but ignored, only [portsWrapper.Ports] is used. It is not rejected
 	// as an unknown field so that a GET response, which has both fields for
 	// retro-compatibility, can be sent back as is.
-	// TODO v4 remove support for port
+	// TODO v4 remove support for [portsWrapper.Port]
 	var data portsWrapper
 
 	decoder := json.NewDecoder(r.Body)
@@ -69,6 +69,7 @@ func (h *portForwardHandler) setPortForwarded(w http.ResponseWriter, r *http.Req
 	}
 
 	// Without this, a request with only the ignored port field clears the ports.
+	// TODO v4 remove this if block
 	if data.Ports == nil {
 		const message = "failed setting forwarded ports: ports field is missing"
 		h.warner.Warn(message)
