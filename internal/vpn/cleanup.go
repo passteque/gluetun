@@ -5,9 +5,9 @@ import (
 	"errors"
 )
 
-func (l *Loop) cleanup() {
+func (l *Loop) cleanup(vpnInterface string) {
 	for _, vpnPort := range l.vpnInputPorts {
-		err := l.fw.RemoveAllowedPort(context.Background(), vpnPort)
+		err := l.fw.RemoveAllowedPort(context.Background(), vpnPort, vpnInterface)
 		if err != nil {
 			l.logger.Error("cannot remove allowed input port from firewall: " + err.Error())
 		}

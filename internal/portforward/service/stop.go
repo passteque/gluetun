@@ -70,7 +70,7 @@ func (s *Service) cleanup() (err error) {
 	}
 
 	for _, port := range s.ports {
-		err = s.portAllower.RemoveAllowedPort(context.Background(), port)
+		err = s.portAllower.RemoveAllowedPort(context.Background(), port, s.settings.Interface)
 		if err != nil {
 			return fmt.Errorf("blocking previous port in firewall: %w", err)
 		}
