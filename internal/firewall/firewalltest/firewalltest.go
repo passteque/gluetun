@@ -48,7 +48,10 @@ func newSharedConfig() (config *firewall.Config, err error) {
 		defaultRoutes []routing.DefaultRoute
 		localNetworks []routing.LocalNetwork
 	)
-	config, err = firewall.NewConfig(context.Background(), discarded, discarded,
+	// The tests of the packages using this helper change iptables rules, and are
+	// not written for another implementation.
+	const implementation = "iptables"
+	config, err = firewall.NewConfig(context.Background(), implementation, discarded, discarded,
 		command.New(), netlinker, defaultRoutes, localNetworks, lockFilePath)
 	if err != nil {
 		return nil, fmt.Errorf("creating the shared firewall configuration: %w", err)

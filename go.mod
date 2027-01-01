@@ -7,6 +7,7 @@ require (
 	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261221
 	github.com/breml/rootcerts v0.3.9
 	github.com/fatih/color v1.19.0
+	github.com/google/nftables v0.3.0
 	github.com/jsimonetti/rtnetlink v1.4.2
 	github.com/klauspost/compress v1.21.0
 	github.com/klauspost/pgzip v1.3.1
