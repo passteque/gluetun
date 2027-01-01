@@ -86,6 +86,20 @@ func Test_extractDataFromLines(t *testing.T) {
 				Protocol: constants.UDP,
 			},
 		},
+		"comments": {
+			lines: []string{
+				"# remote 5.5.5.5 443 tcp",
+				";remote 5.5.5.5 443 tcp",
+				"proto udp ; not tcp",
+				"remote 1.2.3.4 ;primary",
+				"port 51820 # custom port",
+			},
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     51820,
+				Protocol: constants.UDP,
+			},
+		},
 		"port_in_other_connection_block": {
 			lines: []string{
 				"proto udp",

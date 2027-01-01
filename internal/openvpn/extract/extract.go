@@ -15,9 +15,9 @@ func extractDataFromLines(lines []string) (
 	connection models.Connection, err error,
 ) {
 	for i, line := range lines {
-		hashSymbolIndex := strings.Index(line, "#")
-		if hashSymbolIndex >= 0 {
-			line = line[:hashSymbolIndex]
+		commentIndex := strings.IndexAny(line, "#;")
+		if commentIndex >= 0 {
+			line = line[:commentIndex]
 		}
 		line = strings.TrimSpace(line)
 
