@@ -109,6 +109,44 @@ func Test_modifyConfig(t *testing.T) {
 				"",
 			},
 		},
+		"leading_whitespace": {
+			lines: []string{
+				"  proto tcp",
+				"\tremote 5.5.5.5 443",
+				"  keep me here",
+				"  cipher bla",
+			},
+			settings: settings.OpenVPN{
+				Version:     openvpn.Openvpn25,
+				Ciphers:     []string{"cipher"},
+				ProcessUser: "procuser",
+			}.WithDefaults(providers.Custom),
+			connection: models.Connection{
+				IP:       netip.AddrFrom4([4]byte{1, 2, 3, 4}),
+				Port:     1194,
+				Protocol: constants.UDP,
+			},
+			ipv6Supported: true,
+			modified: []string{
+				"  keep me here",
+				"proto udp",
+				"remote 1.2.3.4 1194",
+				"dev tun0",
+				"mute-replay-warnings",
+				"auth-nocache",
+				"pull-filter ignore \"auth-token\"",
+				"auth-retry nointeract",
+				"suppress-timestamps",
+				"hand-window 20",
+				"verb 1",
+				"data-ciphers-fallback cipher",
+				"data-ciphers cipher",
+				"user procuser",
+				"persist-tun",
+				"persist-key",
+				"",
+			},
+		},
 	}
 
 	for name, testCase := range testCases {

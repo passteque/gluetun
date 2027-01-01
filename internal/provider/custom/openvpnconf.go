@@ -32,7 +32,8 @@ func modifyConfig(lines []string, connection models.Connection,
 	settings settings.OpenVPN, ipv6Supported bool,
 ) (modified []string) {
 	// Remove some lines
-	for _, line := range lines {
+	for _, originalLine := range lines {
+		line := strings.TrimSpace(originalLine)
 		switch {
 		case
 			// Remove empty lines
@@ -61,7 +62,7 @@ func modifyConfig(lines []string, connection models.Connection,
 				`pull-filter ignore "route-ipv6"`,
 				`pull-filter ignore "ifconfig-ipv6"`):
 		default:
-			modified = append(modified, line)
+			modified = append(modified, originalLine)
 		}
 	}
 
