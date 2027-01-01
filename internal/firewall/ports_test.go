@@ -1,6 +1,7 @@
 package firewall
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -17,8 +18,7 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 	testCases := map[string]struct {
 		enabled           bool
 		allowedInputPorts map[uint16]map[string]struct{}
-		newImpl           func(ctrl *gomock.Controller) *MockfirewallImpl
-		newLogger         func(ctrl *gomock.Controller) *MockLogger
+		newMocks          func(ctx context.Context, ctrl *gomock.Controller) (firewallImpl, Logger)
 		expectedPorts     map[uint16]map[string]struct{}
 		errWrapped        error
 		errMessage        string
@@ -27,11 +27,10 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			allowedInputPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}, "tun0": {}},
 			},
-			newImpl: NewMockfirewallImpl,
-			newLogger: func(ctrl *gomock.Controller) *MockLogger {
+			newMocks: func(_ context.Context, ctrl *gomock.Controller) (firewallImpl, Logger) {
 				logger := NewMockLogger(ctrl)
 				logger.EXPECT().Info("firewall disabled, only updating allowed ports internal list")
-				return logger
+				return nil, logger
 			},
 			expectedPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}},
@@ -41,11 +40,10 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			allowedInputPorts: map[uint16]map[string]struct{}{
 				port: {"tun0": {}},
 			},
-			newImpl: NewMockfirewallImpl,
-			newLogger: func(ctrl *gomock.Controller) *MockLogger {
+			newMocks: func(_ context.Context, ctrl *gomock.Controller) (firewallImpl, Logger) {
 				logger := NewMockLogger(ctrl)
 				logger.EXPECT().Info("firewall disabled, only updating allowed ports internal list")
-				return logger
+				return nil, logger
 			},
 			expectedPorts: map[uint16]map[string]struct{}{},
 		},
@@ -54,8 +52,9 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			allowedInputPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}},
 			},
-			newImpl:   NewMockfirewallImpl,
-			newLogger: NewMockLogger,
+			newMocks: func(context.Context, *gomock.Controller) (firewallImpl, Logger) {
+				return nil, nil
+			},
 			expectedPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}},
 			},
@@ -65,15 +64,14 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			allowedInputPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}, "tun0": {}},
 			},
-			newImpl: func(ctrl *gomock.Controller) *MockfirewallImpl {
+			newMocks: func(ctx context.Context, ctrl *gomock.Controller) (firewallImpl, Logger) {
 				impl := NewMockfirewallImpl(ctrl)
-				impl.EXPECT().AcceptInputToPort(gomock.Any(), "tun0", port, true).Return(nil)
-				return impl
-			},
-			newLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info("removing allowed port 8080 through interface tun0...")
-				return logger
+				gomock.InOrder(
+					logger.EXPECT().Info("removing allowed port 8080 through interface tun0..."),
+					impl.EXPECT().AcceptInputToPort(ctx, "tun0", port, true).Return(nil),
+				)
+				return impl, logger
 			},
 			expectedPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}},
@@ -84,15 +82,14 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			allowedInputPorts: map[uint16]map[string]struct{}{
 				port: {"tun0": {}},
 			},
-			newImpl: func(ctrl *gomock.Controller) *MockfirewallImpl {
+			newMocks: func(ctx context.Context, ctrl *gomock.Controller) (firewallImpl, Logger) {
 				impl := NewMockfirewallImpl(ctrl)
-				impl.EXPECT().AcceptInputToPort(gomock.Any(), "tun0", port, true).Return(nil)
-				return impl
-			},
-			newLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info("removing allowed port 8080 through interface tun0...")
-				return logger
+				gomock.InOrder(
+					logger.EXPECT().Info("removing allowed port 8080 through interface tun0..."),
+					impl.EXPECT().AcceptInputToPort(ctx, "tun0", port, true).Return(nil),
+				)
+				return impl, logger
 			},
 			expectedPorts: map[uint16]map[string]struct{}{},
 		},
@@ -101,15 +98,14 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			allowedInputPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}, "tun0": {}},
 			},
-			newImpl: func(ctrl *gomock.Controller) *MockfirewallImpl {
+			newMocks: func(ctx context.Context, ctrl *gomock.Controller) (firewallImpl, Logger) {
 				impl := NewMockfirewallImpl(ctrl)
-				impl.EXPECT().AcceptInputToPort(gomock.Any(), "tun0", port, true).Return(errTest)
-				return impl
-			},
-			newLogger: func(ctrl *gomock.Controller) *MockLogger {
 				logger := NewMockLogger(ctrl)
-				logger.EXPECT().Info("removing allowed port 8080 through interface tun0...")
-				return logger
+				gomock.InOrder(
+					logger.EXPECT().Info("removing allowed port 8080 through interface tun0..."),
+					impl.EXPECT().AcceptInputToPort(ctx, "tun0", port, true).Return(errTest),
+				)
+				return impl, logger
 			},
 			expectedPorts: map[uint16]map[string]struct{}{
 				port: {"eth0": {}, "tun0": {}},
@@ -124,10 +120,12 @@ func Test_Config_RemoveAllowedPort(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
+
+			impl, logger := testCase.newMocks(t.Context(), ctrl)
 			config := &Config{
 				enabled:           testCase.enabled,
-				logger:            testCase.newLogger(ctrl),
-				impl:              testCase.newImpl(ctrl),
+				logger:            logger,
+				impl:              impl,
 				allowedInputPorts: testCase.allowedInputPorts,
 			}
 
