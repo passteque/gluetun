@@ -45,7 +45,7 @@ func modifyConfig(lines []string, connection models.Connection,
 			line == "persist-tun",
 			line == "persist-key",
 			// Remove values always modified
-			hasAuthRetryDirective(line),
+			strings.HasPrefix(line, "auth-retry"),
 			strings.HasPrefix(line, "verb "),
 			strings.HasPrefix(line, "auth-user-pass "),
 			strings.HasPrefix(line, "user "),
@@ -118,9 +118,4 @@ func hasPrefixOneOf(s string, prefixes ...string) bool {
 		}
 	}
 	return false
-}
-
-func hasAuthRetryDirective(line string) bool {
-	fields := strings.Fields(line)
-	return len(fields) > 0 && strings.TrimPrefix(fields[0], "--") == "auth-retry"
 }

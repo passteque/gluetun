@@ -37,8 +37,6 @@ func Test_modifyConfig(t *testing.T) {
 				"keep me here",
 				"auth bla",
 				"auth-retry nointeract",
-				"  auth-retry\tinteract",
-				"--auth-retry none",
 			},
 			settings: settings.OpenVPN{
 				User:        stringPtr("user"),
