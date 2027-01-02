@@ -24,7 +24,7 @@ func (l *Loop) Run(ctx context.Context, done chan<- struct{}) {
 		providerConf := l.providers.Get(settings.Provider.Name)
 
 		portForwarder := getPortForwarder(providerConf, l.providers,
-			*settings.Provider.PortForwarding.Provider)
+			*settings.Provider.PortForwarding.Implementation)
 
 		var vpnRunner interface {
 			Run(ctx context.Context, waitError chan<- error, tunnelReady chan<- struct{})
