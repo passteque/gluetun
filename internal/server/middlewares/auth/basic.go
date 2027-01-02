@@ -7,12 +7,14 @@ import (
 )
 
 type basicAuthMethod struct {
-	authDigest [32]byte
+	usernameDigest [sha256.Size]byte
+	passwordDigest [sha256.Size]byte
 }
 
 func newBasicAuthMethod(username, password string) *basicAuthMethod {
 	return &basicAuthMethod{
-		authDigest: sha256.Sum256([]byte(username + password)),
+		usernameDigest: sha256.Sum256([]byte(username)),
+		passwordDigest: sha256.Sum256([]byte(password)),
 	}
 }
 
@@ -23,7 +25,8 @@ func (a *basicAuthMethod) equal(other authorizationChecker) bool {
 	if !ok {
 		return false
 	}
-	return a.authDigest == otherBasicMethod.authDigest
+	return a.usernameDigest == otherBasicMethod.usernameDigest &&
+		a.passwordDigest == otherBasicMethod.passwordDigest
 }
 
 func (a *basicAuthMethod) isAuthorized(headers http.Header, request *http.Request) bool {
@@ -32,6 +35,9 @@ func (a *basicAuthMethod) isAuthorized(headers http.Header, request *http.Reques
 		headers.Set("WWW-Authenticate", `Basic realm="restricted", charset="UTF-8"`)
 		return false
 	}
-	requestAuthDigest := sha256.Sum256([]byte(username + password))
-	return subtle.ConstantTimeCompare(a.authDigest[:], requestAuthDigest[:]) == 1
+	requestUsernameDigest := sha256.Sum256([]byte(username))
+	requestPasswordDigest := sha256.Sum256([]byte(password))
+	usernameEqual := subtle.ConstantTimeCompare(a.usernameDigest[:], requestUsernameDigest[:]) == 1
+	passwordEqual := subtle.ConstantTimeCompare(a.passwordDigest[:], requestPasswordDigest[:]) == 1
+	return usernameEqual && passwordEqual
 }
