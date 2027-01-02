@@ -8,6 +8,40 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func Test_basicAuthMethod_equal(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		method *basicAuthMethod
+		other  authorizationChecker
+		equal  bool
+	}{
+		"same_credentials": {
+			method: newBasicAuthMethod("admin", "secret"),
+			other:  newBasicAuthMethod("admin", "secret"),
+			equal:  true,
+		},
+		"shifted_boundary_credentials": {
+			method: newBasicAuthMethod("admin", "secret"),
+			other:  newBasicAuthMethod("adm", "insecret"),
+		},
+		"different_method_type": {
+			method: newBasicAuthMethod("admin", "secret"),
+			other:  newNoneMethod(),
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			equal := testCase.method.equal(testCase.other)
+
+			assert.Equal(t, testCase.equal, equal)
+		})
+	}
+}
+
 func Test_basicAuthMethod_isAuthorized(t *testing.T) {
 	t.Parallel()
 
@@ -83,40 +117,6 @@ func Test_basicAuthMethod_isAuthorized(t *testing.T) {
 
 			assert.Equal(t, testCase.authorized, authorized)
 			assert.Equal(t, testCase.wantHeaders, headers)
-		})
-	}
-}
-
-func Test_basicAuthMethod_equal(t *testing.T) {
-	t.Parallel()
-
-	testCases := map[string]struct {
-		method *basicAuthMethod
-		other  authorizationChecker
-		equal  bool
-	}{
-		"same_credentials": {
-			method: newBasicAuthMethod("admin", "secret"),
-			other:  newBasicAuthMethod("admin", "secret"),
-			equal:  true,
-		},
-		"shifted_boundary_credentials": {
-			method: newBasicAuthMethod("admin", "secret"),
-			other:  newBasicAuthMethod("adm", "insecret"),
-		},
-		"different_method_type": {
-			method: newBasicAuthMethod("admin", "secret"),
-			other:  newNoneMethod(),
-		},
-	}
-
-	for name, testCase := range testCases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			equal := testCase.method.equal(testCase.other)
-
-			assert.Equal(t, testCase.equal, equal)
 		})
 	}
 }

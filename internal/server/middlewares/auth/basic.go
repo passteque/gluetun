@@ -37,7 +37,7 @@ func (a *basicAuthMethod) isAuthorized(headers http.Header, request *http.Reques
 	}
 	requestUsernameDigest := sha256.Sum256([]byte(username))
 	requestPasswordDigest := sha256.Sum256([]byte(password))
-	usernameEqual := subtle.ConstantTimeCompare(a.usernameDigest[:], requestUsernameDigest[:])
-	passwordEqual := subtle.ConstantTimeCompare(a.passwordDigest[:], requestPasswordDigest[:])
-	return usernameEqual&passwordEqual == 1
+	usernameEqual := subtle.ConstantTimeCompare(a.usernameDigest[:], requestUsernameDigest[:]) == 1
+	passwordEqual := subtle.ConstantTimeCompare(a.passwordDigest[:], requestPasswordDigest[:]) == 1
+	return usernameEqual && passwordEqual
 }
