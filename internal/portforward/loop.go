@@ -29,6 +29,8 @@ type Loop struct {
 	// stopped while one of its calls is in progress.
 	service      Service
 	serviceMutex sync.Mutex
+	// vpnDown interrupts a service start which would delay a VPN down update.
+	vpnDown vpnDownSignal
 	// Fixed injected objects
 	routing     Routing
 	client      *http.Client
@@ -203,6 +205,13 @@ func (l *Loop) run(runCtx context.Context, runDone chan<- struct{},
 		// Only enable port forward if the VPN tunnel is up
 		*serviceSettings.Enabled = *serviceSettings.Enabled && *l.settings.VPNIsUp
 
+		if serviceSettings.PortForwarder != nil {
+			serviceSettings.PortForwarder = cancelablePortForwarder{
+				portForwarder: serviceSettings.PortForwarder,
+				vpnContext:    l.vpnDown.context(),
+			}
+		}
+
 		newService := service.New(serviceSettings, l.routing, l.client,
 			l.portAllower, l.logger, l.cmder, l.uid, l.gid)
 		l.setService(newService)
@@ -245,6 +254,8 @@ func sendUnlessRunOver(runCtx context.Context, messageCh chan<- error, message e
 }
 
 func (l *Loop) UpdateWith(partialUpdate Settings) (err error) {
+	l.vpnDown.record(partialUpdate.VPNIsUp)
+
 	select {
 	case l.updateTrigger <- partialUpdate:
 		select {
