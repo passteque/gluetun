@@ -62,7 +62,7 @@ type DNS struct {
 	// should be considered local when reading the nameservers from the OS, for example
 	// from /etc/resolv.conf. For example if you use your own DNS server at 55.66.77.88,
 	// then you can set this to 55.66.77.88/32.
-	// This is ignored if LocalNameservers is set.
+	// This is ignored if [DNS.LocalNameservers] is set.
 	PublicNameserverCIDRsAsLocal []netip.Prefix `json:"public_nameserver_cidrs_as_local"`
 	// LocalNameservers is a list of local nameserver addresses, including port,
 	// used to resolve local domain names. For example 192.168.1.1:53.
@@ -70,7 +70,7 @@ type DNS struct {
 	// are rejected.
 	// If empty, the local nameservers are auto-detected from the system DNS
 	// configuration, for example /etc/resolv.conf, at container start.
-	// If set, auto-detection is disabled and PublicNameserverCIDRsAsLocal is ignored.
+	// If set, auto-detection is disabled and [DNS.PublicNameserverCIDRsAsLocal] is ignored.
 	LocalNameservers []netip.AddrPort `json:"local_nameservers"`
 }
 

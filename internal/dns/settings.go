@@ -25,7 +25,7 @@ func (l *Loop) SetSettings(ctx context.Context, settings settings.DNS) (
 }
 
 func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
-	filter *mapfilter.Filter, localResolvers []netip.Addr, logger Logger) (
+	filter *mapfilter.Filter, autoDetectedResolvers []netip.Addr, logger Logger) (
 	serverSettings server.Settings, err error,
 ) {
 	serverSettings.Logger = logger
@@ -54,7 +54,7 @@ func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
 	}
 	serverSettings.Middlewares = append(serverSettings.Middlewares, filterMiddleware)
 
-	localResolversAddrPorts := selectLocalResolvers(userSettings.LocalNameservers, localResolvers)
+	localResolversAddrPorts := selectLocalResolvers(userSettings.LocalNameservers, autoDetectedResolvers)
 	localDNSMiddleware, err := localdns.New(localdns.Settings{
 		Resolvers:          localResolversAddrPorts,
 		PublicNamesAsLocal: userSettings.PublicNamesAsLocal,
@@ -77,8 +77,6 @@ func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
 
 // selectLocalResolvers returns the user configured local nameservers if any,
 // otherwise the auto-detected resolver addresses using the default DNS port.
-// Configuring local nameservers overrides auto-detection and makes
-// [settings.DNS.PublicNameserverCIDRsAsLocal] ignored.
 func selectLocalResolvers(configuredResolvers []netip.AddrPort,
 	autoDetectedResolvers []netip.Addr,
 ) []netip.AddrPort {
@@ -86,12 +84,12 @@ func selectLocalResolvers(configuredResolvers []netip.AddrPort,
 		return configuredResolvers
 	}
 
-	resolvers := make([]netip.AddrPort, len(autoDetectedResolvers))
+	addrPortAutoDetectedResolvers := make([]netip.AddrPort, len(autoDetectedResolvers))
 	const defaultDNSPort = 53
 	for i, addr := range autoDetectedResolvers {
-		resolvers[i] = netip.AddrPortFrom(addr, defaultDNSPort)
+		addrPortAutoDetectedResolvers[i] = netip.AddrPortFrom(addr, defaultDNSPort)
 	}
-	return resolvers
+	return addrPortAutoDetectedResolvers
 }
 
 func buildProviders(userSettings settings.DNS, localSubnets []netip.Prefix,
