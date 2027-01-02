@@ -65,7 +65,9 @@ type DNS struct {
 	// This is ignored if LocalNameservers is set.
 	PublicNameserverCIDRsAsLocal []netip.Prefix `json:"public_nameserver_cidrs_as_local"`
 	// LocalNameservers is a list of local nameserver addresses, including port,
-	// used to resolve local domain names. For example 127.0.0.11:53.
+	// used to resolve local domain names. For example 192.168.1.1:53.
+	// Invalid, unspecified, loopback, multicast and limited broadcast addresses
+	// are rejected.
 	// If empty, the local nameservers are auto-detected from the system DNS
 	// configuration, for example /etc/resolv.conf, at container start.
 	// If set, auto-detection is disabled and PublicNameserverCIDRsAsLocal is ignored.
@@ -109,12 +111,20 @@ func (d DNS) validate() (err error) {
 		}
 	}
 
+	limitedBroadcastIPv4 := netip.AddrFrom4([4]byte{255, 255, 255, 255})
 	for _, addrPort := range d.LocalNameservers {
+		addr := addrPort.Addr().Unmap()
 		switch {
 		case !addrPort.IsValid():
 			return fmt.Errorf("local nameserver %s is not a valid address", addrPort)
-		case addrPort.Addr().IsUnspecified():
+		case addr.IsUnspecified():
 			return fmt.Errorf("local nameserver %s is unspecified", addrPort)
+		case addr.IsLoopback():
+			return fmt.Errorf("local nameserver %s is a loopback address", addrPort)
+		case addr.IsMulticast():
+			return fmt.Errorf("local nameserver %s is a multicast address", addrPort)
+		case addr == limitedBroadcastIPv4:
+			return fmt.Errorf("local nameserver %s is a broadcast address", addrPort)
 		case addrPort.Port() == 0:
 			return fmt.Errorf("local nameserver %s has a zero port", addrPort)
 		}

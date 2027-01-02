@@ -118,9 +118,15 @@ func Test_DNS_validate(t *testing.T) {
 		"local_nameservers": {
 			settings: DNS{
 				LocalNameservers: []netip.AddrPort{
-					netip.MustParseAddrPort("127.0.0.11:53"),
 					netip.MustParseAddrPort("192.168.1.1:5353"),
-					netip.MustParseAddrPort("[::1]:53"),
+					netip.MustParseAddrPort("[fd00::53]:53"),
+				},
+			},
+		},
+		"local_nameserver_non_limited_broadcast_allowed": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{
+					netip.MustParseAddrPort("192.168.1.255:53"),
 				},
 			},
 		},
@@ -141,6 +147,48 @@ func Test_DNS_validate(t *testing.T) {
 				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("[::]:53")},
 			},
 			errMessage: "local nameserver [::]:53 is unspecified",
+		},
+		"local_nameserver_loopback_ipv4": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:53")},
+			},
+			errMessage: "local nameserver 127.0.0.1:53 is a loopback address",
+		},
+		"local_nameserver_loopback_docker_embedded_dns": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("127.0.0.11:53")},
+			},
+			errMessage: "local nameserver 127.0.0.11:53 is a loopback address",
+		},
+		"local_nameserver_loopback_ipv6": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("[::1]:53")},
+			},
+			errMessage: "local nameserver [::1]:53 is a loopback address",
+		},
+		"local_nameserver_multicast_ipv4": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("224.0.0.1:53")},
+			},
+			errMessage: "local nameserver 224.0.0.1:53 is a multicast address",
+		},
+		"local_nameserver_multicast_ipv6": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("[ff02::1]:53")},
+			},
+			errMessage: "local nameserver [ff02::1]:53 is a multicast address",
+		},
+		"local_nameserver_broadcast": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("255.255.255.255:53")},
+			},
+			errMessage: "local nameserver 255.255.255.255:53 is a broadcast address",
+		},
+		"local_nameserver_broadcast_ipv4_mapped": {
+			settings: DNS{
+				LocalNameservers: []netip.AddrPort{netip.MustParseAddrPort("[::ffff:255.255.255.255]:53")},
+			},
+			errMessage: "is a broadcast address",
 		},
 		"local_nameserver_zero_port": {
 			settings: DNS{
@@ -178,8 +226,8 @@ func Test_DNS_String(t *testing.T) {
 		"local_nameservers": {
 			settings: DNS{
 				LocalNameservers: []netip.AddrPort{
-					netip.MustParseAddrPort("127.0.0.11:53"),
-					netip.MustParseAddrPort("192.168.1.1:5353"),
+					netip.MustParseAddrPort("192.168.1.1:53"),
+					netip.MustParseAddrPort("192.168.1.2:5353"),
 				},
 			},
 			s: `DNS settings:
@@ -193,7 +241,7 @@ func Test_DNS_String(t *testing.T) {
 ├── DNS filtering settings:
 |   ├── Block malicious: yes
 |   └── Block ads: no
-└── Local nameservers: 127.0.0.11:53, 192.168.1.1:5353`,
+└── Local nameservers: 192.168.1.1:53, 192.168.1.2:5353`,
 		},
 		"public_nameserver_cidrs_ignored_with_local_nameservers": {
 			settings: DNS{

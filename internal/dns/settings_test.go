@@ -30,10 +30,10 @@ func Test_selectLocalResolvers(t *testing.T) {
 		},
 		"configured_only": {
 			configuredResolvers: []netip.AddrPort{
-				netip.MustParseAddrPort("127.0.0.1:5353"),
+				netip.MustParseAddrPort("192.168.1.1:5353"),
 			},
 			expectedResolvers: []netip.AddrPort{
-				netip.MustParseAddrPort("127.0.0.1:5353"),
+				netip.MustParseAddrPort("192.168.1.1:5353"),
 			},
 		},
 		"configured_overrides_auto_detected": {
