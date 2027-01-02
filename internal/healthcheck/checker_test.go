@@ -303,6 +303,7 @@ func Test_Checker_Start(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, runError)
+		assert.NoError(t, <-runError)
 		assert.Equal(t, smallCheckICMP, checker.smallCheckType)
 		err = checker.Stop()
 		assert.NoError(t, err)
@@ -333,6 +334,7 @@ func Test_Checker_Start(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, runError)
+		assert.NoError(t, <-runError)
 		assert.Equal(t, smallCheckDNS, checker.smallCheckType)
 		err = checker.Stop()
 		assert.NoError(t, err)

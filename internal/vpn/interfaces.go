@@ -91,6 +91,7 @@ type Linker interface {
 }
 
 type DNSLoop interface {
+	OnTunnelUp()
 	OnInternet(ctx context.Context)
 	GetSettings() (settings settings.DNS)
 }

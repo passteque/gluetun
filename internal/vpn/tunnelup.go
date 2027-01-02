@@ -85,9 +85,9 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		}
 	}
 
-	// The DNS server has been started at program start; it now has internet
-	// connectivity to download its block lists.
-	l.dnsLooper.OnInternet(ctx)
+	// The DNS server has been started at program start; renew its upstream
+	// connections now that the tunnel they go through has changed.
+	l.dnsLooper.OnTunnelUp()
 
 	<-l.healthDone // make sure the health checker is stopped before restarting it
 	icmpTargetIPs := l.healthSettings.ICMPTargetIPs
@@ -162,6 +162,7 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 ) {
 	defer close(done)
 	var previousHealthErr error
+	onInternetCalled := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -181,6 +182,10 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 				l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
 			} else if previousHealthErr != nil {
 				l.logger.Info("healthcheck passed successfully after previous failure(s)")
+			}
+			if healthErr == nil && !onInternetCalled {
+				onInternetCalled = true
+				go l.dnsLooper.OnInternet(ctx)
 			}
 			previousHealthErr = healthErr
 		}

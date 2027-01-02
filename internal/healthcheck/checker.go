@@ -65,8 +65,9 @@ func (c *Checker) SetConfig(tlsDialAddrs []string, icmpTargets []netip.Addr,
 // By default, startupOnFail should be false and the behavior is as follows:
 // A blocking 6s-timed TCP+TLS check is performed first. If it fails,
 // an error is returned and the [Checker] is not started.
-// On success, it starts the periodic checks in a separate goroutine, returning
-// the runError error channel and a nil error.
+// On success, a nil error is sent on the runError channel and it starts the
+// periodic checks in a separate goroutine, returning the runError error channel
+// and a nil error.
 //
 // If startupOnFail is true, the behavior is as follows:
 // A blocking 6s-timed TCP+TLS check is performed first. If it fails,
@@ -103,6 +104,8 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 			return nil, err
 		}
 		runErrorCh <- err
+	} else {
+		runErrorCh <- nil
 	}
 
 	ready := make(chan struct{})
