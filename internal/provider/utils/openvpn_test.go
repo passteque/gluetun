@@ -16,21 +16,57 @@ func Test_OpenVPNConfig(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[string]struct {
-		version      string
-		fastIO       bool
-		findLines    []string
-		missingLines []string
+		version string
+		fastIO  bool
+		lines   []string
 	}{
 		"openvpn_2.5_keeps_deprecated_options": {
-			version:   openvpn.Openvpn25,
-			fastIO:    true,
-			findLines: []string{"persist-tun", "persist-key", "fast-io"},
+			version: openvpn.Openvpn25,
+			fastIO:  true,
+			lines: []string{
+				"client",
+				"nobind",
+				"tls-exit",
+				"auth-nocache",
+				"mute-replay-warnings",
+				"auth-retry none",
+				"suppress-timestamps",
+				"hand-window 20",
+				"dev tun0",
+				"verb 1",
+				"proto udp",
+				"remote 1.2.3.4 1194",
+				"pull-filter ignore \"auth-token\"",
+				"fast-io",
+				"explicit-exit-notify",
+				"user nobody",
+				"persist-tun",
+				"persist-key",
+				"",
+			},
 		},
 		"openvpn_2.7_drops_deprecated_options": {
-			version:      openvpn.Openvpn27,
-			fastIO:       true,
-			findLines:    []string{"persist-tun"},
-			missingLines: []string{"persist-key", "fast-io"},
+			version: openvpn.Openvpn27,
+			fastIO:  true,
+			lines: []string{
+				"client",
+				"nobind",
+				"tls-exit",
+				"auth-nocache",
+				"mute-replay-warnings",
+				"auth-retry none",
+				"suppress-timestamps",
+				"hand-window 20",
+				"dev tun0",
+				"verb 1",
+				"proto udp",
+				"remote 1.2.3.4 1194",
+				"pull-filter ignore \"auth-token\"",
+				"explicit-exit-notify",
+				"user nobody",
+				"persist-tun",
+				"",
+			},
 		},
 	}
 	for name, testCase := range testCases {
@@ -52,12 +88,7 @@ func Test_OpenVPNConfig(t *testing.T) {
 
 			lines := OpenVPNConfig(providerSettings, connection, openvpnSettings, true)
 
-			for _, line := range testCase.findLines {
-				assert.Contains(t, lines, line)
-			}
-			for _, line := range testCase.missingLines {
-				assert.NotContains(t, lines, line)
-			}
+			assert.Equal(t, testCase.lines, lines)
 		})
 	}
 }
