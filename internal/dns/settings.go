@@ -54,13 +54,9 @@ func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
 	}
 	serverSettings.Middlewares = append(serverSettings.Middlewares, filterMiddleware)
 
-	localResolversAddrPorts := make([]netip.AddrPort, len(localResolvers))
-	const defaultDNSPort = 53
-	for i, addr := range localResolvers {
-		localResolversAddrPorts[i] = netip.AddrPortFrom(addr, defaultDNSPort)
-	}
+	localResolversAddrPorts := selectLocalResolvers(userSettings.LocalNameservers, localResolvers)
 	localDNSMiddleware, err := localdns.New(localdns.Settings{
-		Resolvers:          localResolversAddrPorts, // auto-detected at container start only
+		Resolvers:          localResolversAddrPorts,
 		PublicNamesAsLocal: userSettings.PublicNamesAsLocal,
 		// The middleware detects the system nameservers itself when it is
 		// given none, so it needs the same exclusions.
@@ -77,6 +73,25 @@ func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
 	serverSettings.Middlewares = append(serverSettings.Middlewares, localDNSMiddleware)
 
 	return serverSettings, nil
+}
+
+// selectLocalResolvers returns the user configured local nameservers if any,
+// otherwise the auto-detected resolver addresses using the default DNS port.
+// Configuring local nameservers overrides auto-detection and makes
+// [settings.DNS.PublicNameserverCIDRsAsLocal] ignored.
+func selectLocalResolvers(configuredResolvers []netip.AddrPort,
+	autoDetectedResolvers []netip.Addr,
+) []netip.AddrPort {
+	if len(configuredResolvers) > 0 {
+		return configuredResolvers
+	}
+
+	resolvers := make([]netip.AddrPort, len(autoDetectedResolvers))
+	const defaultDNSPort = 53
+	for i, addr := range autoDetectedResolvers {
+		resolvers[i] = netip.AddrPortFrom(addr, defaultDNSPort)
+	}
+	return resolvers
 }
 
 func buildProviders(userSettings settings.DNS, localSubnets []netip.Prefix,

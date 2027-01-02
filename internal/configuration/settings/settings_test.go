@@ -223,6 +223,19 @@ func Test_Settings_Read(t *testing.T) {
 				},
 			},
 		},
+		"dns_local_nameservers": {
+			environ: []string{
+				"DNS_LOCAL_NAMESERVERS=127.0.0.11:53,[::1]:53",
+			},
+			expected: Settings{
+				DNS: DNS{
+					LocalNameservers: []netip.AddrPort{
+						netip.MustParseAddrPort("127.0.0.11:53"),
+						netip.MustParseAddrPort("[::1]:53"),
+					},
+				},
+			},
+		},
 	}
 
 	for name, testCase := range testCases {

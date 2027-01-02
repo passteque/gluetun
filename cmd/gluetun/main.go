@@ -212,13 +212,17 @@ func _main(ctx context.Context, buildInfo models.BuildInformation,
 	// Record the DNS resolvers local to this network namespace, before the resolv
 	// configuration file is changed below. The internal DNS server uses them to
 	// resolve local names, for example the Docker embedded DNS server.
-	localResolvers, err := nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
-		PublicCIDRsAsLocal:      allSettings.DNS.PublicNameserverCIDRsAsLocal,
-		ExcludeOwnIPv4Addresses: true,
-		ExcludeOwnIPv6Addresses: true,
-	})
-	if err != nil {
-		logger.Warn("getting private DNS servers: " + err.Error())
+	// Local nameservers configured by the user take precedence over auto-detection.
+	var localResolvers []netip.Addr
+	if len(allSettings.DNS.LocalNameservers) == 0 {
+		localResolvers, err = nameserver.GetPrivateDNSServers(nameserver.SettingsPrivateDNS{
+			PublicCIDRsAsLocal:      allSettings.DNS.PublicNameserverCIDRsAsLocal,
+			ExcludeOwnIPv4Addresses: true,
+			ExcludeOwnIPv6Addresses: true,
+		})
+		if err != nil {
+			logger.Warn("getting private DNS servers: " + err.Error())
+		}
 	}
 
 	// Make the internal DNS server the system wide one, before the firewall is
