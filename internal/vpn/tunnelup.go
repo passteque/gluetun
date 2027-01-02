@@ -162,12 +162,15 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 ) {
 	defer close(done)
 	var previousHealthErr error
-	onInternetCalled := false
+	firstSuccess := l.healthChecker.FirstSuccess()
 	for {
 		select {
 		case <-ctx.Done():
 			_ = l.healthChecker.Stop()
 			return
+		case <-firstSuccess:
+			firstSuccess = nil
+			l.dnsLooper.OnInternet(ctx)
 		case healthErr := <-healthErrCh:
 			l.healthServer.SetError(healthErr)
 			if healthErr != nil {
@@ -182,10 +185,6 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 				l.logger.Info("👉 See https://github.com/qdm12/gluetun-wiki/blob/main/faq/healthcheck.md")
 			} else if previousHealthErr != nil {
 				l.logger.Info("healthcheck passed successfully after previous failure(s)")
-			}
-			if healthErr == nil && !onInternetCalled {
-				onInternetCalled = true
-				go l.dnsLooper.OnInternet(ctx)
 			}
 			previousHealthErr = healthErr
 		}

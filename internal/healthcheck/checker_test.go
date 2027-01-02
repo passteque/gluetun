@@ -303,7 +303,13 @@ func Test_Checker_Start(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, runError)
-		assert.NoError(t, <-runError)
+		firstSuccess := checker.FirstSuccess()
+		require.NotNil(t, firstSuccess)
+		select {
+		case <-firstSuccess:
+		default:
+			t.Error("first success channel is not closed after startup success")
+		}
 		assert.Equal(t, smallCheckICMP, checker.smallCheckType)
 		err = checker.Stop()
 		assert.NoError(t, err)
@@ -334,7 +340,13 @@ func Test_Checker_Start(t *testing.T) {
 
 		require.NoError(t, err)
 		require.NotNil(t, runError)
-		assert.NoError(t, <-runError)
+		firstSuccess := checker.FirstSuccess()
+		require.NotNil(t, firstSuccess)
+		select {
+		case <-firstSuccess:
+		default:
+			t.Error("first success channel is not closed after startup success")
+		}
 		assert.Equal(t, smallCheckDNS, checker.smallCheckType)
 		err = checker.Stop()
 		assert.NoError(t, err)
