@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/qdm12/gluetun/internal/healthcheck/dns"
@@ -27,8 +28,9 @@ type Checker struct {
 	icmpNotPermitted *bool
 
 	// Internal periodic service signals
-	stop context.CancelFunc
-	done <-chan struct{}
+	stop         context.CancelFunc
+	done         <-chan struct{}
+	firstSuccess chan struct{}
 }
 
 func NewChecker(logger Logger) *Checker {
@@ -65,8 +67,9 @@ func (c *Checker) SetConfig(tlsDialAddrs []string, icmpTargets []netip.Addr,
 // By default, startupOnFail should be false and the behavior is as follows:
 // A blocking 6s-timed TCP+TLS check is performed first. If it fails,
 // an error is returned and the [Checker] is not started.
-// On success, it starts the periodic checks in a separate goroutine, returning
-// the runError error channel and a nil error.
+// On success, the channel returned by [Checker.FirstSuccess] is closed and it
+// starts the periodic checks in a separate goroutine, returning the runError
+// error channel and a nil error.
 //
 // If startupOnFail is true, the behavior is as follows:
 // A blocking 6s-timed TCP+TLS check is performed first. If it fails,
@@ -96,7 +99,11 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 	// not be ready to receive from the channel yet.
 	runErrorCh := make(chan error, 1)
 	runError = runErrorCh
+	firstSuccessCh := make(chan struct{})
+	c.firstSuccess = firstSuccessCh
+	var firstSuccessOnce sync.Once
 	err = c.startupCheck(ctx)
+	signalFirstSuccess(err, firstSuccessCh, &firstSuccessOnce)
 	if err != nil {
 		err = fmt.Errorf("startup check: %w", err)
 		if !c.startupOnFail {
@@ -125,6 +132,7 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 				return
 			case <-smallCheckTimer.C:
 				err := c.smallPeriodicCheck(ctx)
+				signalFirstSuccess(err, firstSuccessCh, &firstSuccessOnce)
 				if err != nil {
 					err = fmt.Errorf("small periodic check: %w", err)
 				}
@@ -136,6 +144,7 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 				smallCheckTimer.Reset(smallCheckPeriod)
 			case <-fullCheckTimer.C:
 				err := c.fullPeriodicCheck(ctx)
+				signalFirstSuccess(err, firstSuccessCh, &firstSuccessOnce)
 				if err != nil {
 					err = fmt.Errorf("full periodic check: %w", err)
 				}
@@ -150,6 +159,20 @@ func (c *Checker) Start(ctx context.Context) (runError <-chan error, err error) 
 	}()
 	<-ready
 	return runError, nil
+}
+
+func signalFirstSuccess(err error, firstSuccess chan struct{}, once *sync.Once) {
+	if err == nil {
+		once.Do(func() {
+			close(firstSuccess)
+		})
+	}
+}
+
+// FirstSuccess returns a channel that is closed on the first successful
+// healthcheck after calling [Checker.Start].
+func (c *Checker) FirstSuccess() <-chan struct{} {
+	return c.firstSuccess
 }
 
 func (c *Checker) Stop() error {

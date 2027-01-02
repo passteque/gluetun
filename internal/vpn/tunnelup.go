@@ -85,9 +85,9 @@ func (l *Loop) onTunnelUp(ctx, loopCtx context.Context, data tunnelUpData) {
 		}
 	}
 
-	// The DNS server has been started at program start; it now has internet
-	// connectivity to download its block lists.
-	l.dnsLooper.OnInternet(ctx)
+	// The DNS server has been started at program start; renew its upstream
+	// connections now that the tunnel they go through has changed.
+	l.dnsLooper.OnTunnelUp()
 
 	<-l.healthDone // make sure the health checker is stopped before restarting it
 	icmpTargetIPs := l.healthSettings.ICMPTargetIPs
@@ -162,11 +162,15 @@ func (l *Loop) collectHealthErrors(ctx, loopCtx context.Context,
 ) {
 	defer close(done)
 	var previousHealthErr error
+	firstSuccess := l.healthChecker.FirstSuccess()
 	for {
 		select {
 		case <-ctx.Done():
 			_ = l.healthChecker.Stop()
 			return
+		case <-firstSuccess:
+			firstSuccess = nil
+			l.dnsLooper.OnInternet(ctx)
 		case healthErr := <-healthErrCh:
 			l.healthServer.SetError(healthErr)
 			if healthErr != nil {
