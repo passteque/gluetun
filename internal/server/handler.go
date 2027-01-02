@@ -8,10 +8,12 @@ import (
 
 	"github.com/qdm12/gluetun/internal/models"
 	"github.com/qdm12/gluetun/internal/server/middlewares/auth"
+	"github.com/qdm12/gluetun/internal/server/middlewares/cors"
 	"github.com/qdm12/gluetun/internal/server/middlewares/log"
 )
 
 func newHandler(ctx context.Context, logger Logger, logging bool,
+	corsAllowedOrigins []string,
 	authSettings auth.Settings,
 	buildInfo models.BuildInformation,
 	vpnLooper VPNLooper,
@@ -41,6 +43,7 @@ func newHandler(ctx context.Context, logger Logger, logging bool,
 
 	middlewares := []func(http.Handler) http.Handler{
 		authMiddleware,
+		cors.New(corsAllowedOrigins),
 		log.New(logger, logging),
 	}
 	httpHandler = handler

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/qdm12/gluetun/internal/server/middlewares/auth"
 	"github.com/qdm12/gosettings"
@@ -30,6 +32,11 @@ type ControlServer struct {
 	// AuthDefaultRole is a JSON encoded object defining the default role
 	// that applies to all routes without a previously user-defined role assigned to.
 	AuthDefaultRole string
+	// CORSAllowedOrigins is the list of origins of web pages which are
+	// allowed to use the control server from a browser, for example
+	// "https://dashboard.lan:8443". It can contain "*" to allow every origin.
+	// It defaults to the empty list, meaning no origin is allowed.
+	CORSAllowedOrigins []string
 }
 
 func (c ControlServer) validate() (err error) {
@@ -64,15 +71,62 @@ func (c ControlServer) validate() (err error) {
 		}
 	}
 
+	for _, origin := range c.CORSAllowedOrigins {
+		err = validateCORSOrigin(origin)
+		if err != nil {
+			return fmt.Errorf("CORS allowed origin is not valid: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func validateCORSOrigin(origin string) (err error) {
+	if origin == "*" {
+		return nil
+	}
+
+	originURL, err := url.Parse(origin)
+	if err != nil {
+		return fmt.Errorf("parsing origin: %w", err)
+	}
+
+	// Browsers send only the scheme, host and port, so an origin with
+	// anything else, such as a trailing slash, would never match.
+	if originURL.Scheme == "" || originURL.Host == "" ||
+		origin != originURL.Scheme+"://"+originURL.Host {
+		return fmt.Errorf("origin must be * or in the form scheme://host[:port]: %q", origin)
+	}
+
+	hostname := originURL.Hostname()
+	switch {
+	case hostname == "":
+		return fmt.Errorf("origin has no host: %q", origin)
+	case strings.Contains(hostname, "*"):
+		return fmt.Errorf("origin host cannot contain a wildcard: %q", origin)
+	case strings.HasSuffix(originURL.Host, ":"):
+		return fmt.Errorf("origin port is empty: %q", origin)
+	case originURL.Port() == "":
+		return nil
+	}
+
+	port, err := strconv.ParseUint(originURL.Port(), 10, 16)
+	if err != nil {
+		return fmt.Errorf("parsing origin port: %w", err)
+	} else if port == 0 {
+		return fmt.Errorf("origin port cannot be 0: %q", origin)
+	}
+
 	return nil
 }
 
 func (c *ControlServer) copy() (copied ControlServer) {
 	return ControlServer{
-		Address:         gosettings.CopyPointer(c.Address),
-		Log:             gosettings.CopyPointer(c.Log),
-		AuthFilePath:    c.AuthFilePath,
-		AuthDefaultRole: c.AuthDefaultRole,
+		Address:            gosettings.CopyPointer(c.Address),
+		Log:                gosettings.CopyPointer(c.Log),
+		AuthFilePath:       c.AuthFilePath,
+		AuthDefaultRole:    c.AuthDefaultRole,
+		CORSAllowedOrigins: gosettings.CopySlice(c.CORSAllowedOrigins),
 	}
 }
 
@@ -84,6 +138,7 @@ func (c *ControlServer) overrideWith(other ControlServer) {
 	c.Log = gosettings.OverrideWithPointer(c.Log, other.Log)
 	c.AuthFilePath = gosettings.OverrideWithComparable(c.AuthFilePath, other.AuthFilePath)
 	c.AuthDefaultRole = gosettings.OverrideWithComparable(c.AuthDefaultRole, other.AuthDefaultRole)
+	c.CORSAllowedOrigins = gosettings.OverrideWithSlice(c.CORSAllowedOrigins, other.CORSAllowedOrigins)
 }
 
 func (c *ControlServer) setDefaults() {
@@ -98,6 +153,7 @@ func (c *ControlServer) setDefaults() {
 		roleBytes, _ := json.Marshal(role) //nolint:errchkjson,gosec
 		c.AuthDefaultRole = string(roleBytes)
 	}
+	c.CORSAllowedOrigins = gosettings.DefaultSlice(c.CORSAllowedOrigins, []string{})
 }
 
 func (c ControlServer) String() string {
@@ -114,6 +170,12 @@ func (c ControlServer) toLinesNode() (node *gotree.Node) {
 		_ = json.Unmarshal([]byte(c.AuthDefaultRole), &role)
 		node.AppendNode(role.ToLinesNode())
 	}
+	if len(c.CORSAllowedOrigins) > 0 {
+		originsNode := node.Append("CORS allowed origins:")
+		for _, origin := range c.CORSAllowedOrigins {
+			originsNode.Append(origin)
+		}
+	}
 	return node
 }
 
@@ -127,6 +189,7 @@ func (c *ControlServer) read(r *reader.Reader) (err error) {
 
 	c.AuthFilePath = r.String("HTTP_CONTROL_SERVER_AUTH_CONFIG_FILEPATH", reader.ForceLowercase(false))
 	c.AuthDefaultRole = r.String("HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE", reader.ForceLowercase(false))
+	c.CORSAllowedOrigins = r.CSV("HTTP_CONTROL_SERVER_CORS_ALLOWED_ORIGINS")
 
 	return nil
 }
