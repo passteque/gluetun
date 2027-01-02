@@ -25,7 +25,7 @@ func (l *Loop) SetSettings(ctx context.Context, settings settings.DNS) (
 }
 
 func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
-	filter *mapfilter.Filter, localResolvers []netip.Addr, logger Logger) (
+	filter *mapfilter.Filter, autoDetectedResolvers []netip.Addr, logger Logger) (
 	serverSettings server.Settings, err error,
 ) {
 	serverSettings.Logger = logger
@@ -54,13 +54,9 @@ func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
 	}
 	serverSettings.Middlewares = append(serverSettings.Middlewares, filterMiddleware)
 
-	localResolversAddrPorts := make([]netip.AddrPort, len(localResolvers))
-	const defaultDNSPort = 53
-	for i, addr := range localResolvers {
-		localResolversAddrPorts[i] = netip.AddrPortFrom(addr, defaultDNSPort)
-	}
+	localResolversAddrPorts := selectLocalResolvers(userSettings.LocalNameservers, autoDetectedResolvers)
 	localDNSMiddleware, err := localdns.New(localdns.Settings{
-		Resolvers:          localResolversAddrPorts, // auto-detected at container start only
+		Resolvers:          localResolversAddrPorts,
 		PublicNamesAsLocal: userSettings.PublicNamesAsLocal,
 		// The middleware detects the system nameservers itself when it is
 		// given none, so it needs the same exclusions.
@@ -77,6 +73,23 @@ func buildServerSettings(userSettings settings.DNS, dialer server.Dialer,
 	serverSettings.Middlewares = append(serverSettings.Middlewares, localDNSMiddleware)
 
 	return serverSettings, nil
+}
+
+// selectLocalResolvers returns the user configured local nameservers if any,
+// otherwise the auto-detected resolver addresses using the default DNS port.
+func selectLocalResolvers(configuredResolvers []netip.AddrPort,
+	autoDetectedResolvers []netip.Addr,
+) []netip.AddrPort {
+	if len(configuredResolvers) > 0 {
+		return configuredResolvers
+	}
+
+	addrPortAutoDetectedResolvers := make([]netip.AddrPort, len(autoDetectedResolvers))
+	const defaultDNSPort = 53
+	for i, addr := range autoDetectedResolvers {
+		addrPortAutoDetectedResolvers[i] = netip.AddrPortFrom(addr, defaultDNSPort)
+	}
+	return addrPortAutoDetectedResolvers
 }
 
 func buildProviders(userSettings settings.DNS, localSubnets []netip.Prefix,

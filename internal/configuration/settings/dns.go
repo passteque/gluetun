@@ -62,7 +62,16 @@ type DNS struct {
 	// should be considered local when reading the nameservers from the OS, for example
 	// from /etc/resolv.conf. For example if you use your own DNS server at 55.66.77.88,
 	// then you can set this to 55.66.77.88/32.
+	// This is ignored if [DNS.LocalNameservers] is set.
 	PublicNameserverCIDRsAsLocal []netip.Prefix `json:"public_nameserver_cidrs_as_local"`
+	// LocalNameservers is a list of local nameserver addresses, including port,
+	// used to resolve local domain names. For example 192.168.1.1:53.
+	// Invalid, unspecified, loopback, multicast and limited broadcast addresses
+	// are rejected.
+	// If empty, the local nameservers are auto-detected from the system DNS
+	// configuration, for example /etc/resolv.conf, at container start.
+	// If set, auto-detection is disabled and [DNS.PublicNameserverCIDRsAsLocal] is ignored.
+	LocalNameservers []netip.AddrPort `json:"local_nameservers"`
 }
 
 func (d DNS) validate() (err error) {
@@ -99,6 +108,25 @@ func (d DNS) validate() (err error) {
 			return fmt.Errorf("public nameserver prefix %s is not a public address", prefix)
 		case !prefix.Addr().IsValid():
 			return fmt.Errorf("public nameserver prefix %s is not a valid address", prefix)
+		}
+	}
+
+	limitedBroadcastIPv4 := netip.AddrFrom4([4]byte{255, 255, 255, 255})
+	for _, addrPort := range d.LocalNameservers {
+		addr := addrPort.Addr().Unmap()
+		switch {
+		case !addrPort.IsValid():
+			return fmt.Errorf("local nameserver %s is not a valid address", addrPort)
+		case addr.IsUnspecified():
+			return fmt.Errorf("local nameserver %s is unspecified", addrPort)
+		case addr.IsLoopback():
+			return fmt.Errorf("local nameserver %s is a loopback address", addrPort)
+		case addr.IsMulticast():
+			return fmt.Errorf("local nameserver %s is a multicast address", addrPort)
+		case addr == limitedBroadcastIPv4:
+			return fmt.Errorf("local nameserver %s is a broadcast address", addrPort)
+		case addrPort.Port() == 0:
+			return fmt.Errorf("local nameserver %s has a zero port", addrPort)
 		}
 	}
 
@@ -175,6 +203,7 @@ func (d *DNS) Copy() (copied DNS) {
 		UpstreamPlainAddresses:       gosettings.CopySlice(d.UpstreamPlainAddresses),
 		PublicNamesAsLocal:           gosettings.CopySlice(d.PublicNamesAsLocal),
 		PublicNameserverCIDRsAsLocal: gosettings.CopySlice(d.PublicNameserverCIDRsAsLocal),
+		LocalNameservers:             gosettings.CopySlice(d.LocalNameservers),
 	}
 }
 
@@ -194,6 +223,7 @@ func (d *DNS) overrideWith(other DNS) {
 	d.PublicNamesAsLocal = gosettings.OverrideWithSlice(d.PublicNamesAsLocal, other.PublicNamesAsLocal)
 	d.PublicNameserverCIDRsAsLocal = gosettings.OverrideWithSlice(d.PublicNameserverCIDRsAsLocal,
 		other.PublicNameserverCIDRsAsLocal)
+	d.LocalNameservers = gosettings.OverrideWithSlice(d.LocalNameservers, other.LocalNameservers)
 }
 
 func (d *DNS) setDefaults() {
@@ -213,6 +243,7 @@ func (d *DNS) setDefaults() {
 	d.Blacklist.setDefaults()
 	d.PublicNamesAsLocal = gosettings.DefaultSlice(d.PublicNamesAsLocal, []string{})
 	d.PublicNameserverCIDRsAsLocal = gosettings.DefaultSlice(d.PublicNameserverCIDRsAsLocal, []netip.Prefix{})
+	d.LocalNameservers = gosettings.DefaultSlice(d.LocalNameservers, []netip.AddrPort{})
 }
 
 func defaultDNSProviders() []string {
@@ -275,12 +306,25 @@ func (d DNS) toLinesNode() (node *gotree.Node) {
 	}
 
 	if len(d.PublicNameserverCIDRsAsLocal) > 0 {
-		prefixes := make([]string, len(d.PublicNameserverCIDRsAsLocal))
-		for i, prefix := range d.PublicNameserverCIDRsAsLocal {
-			prefixes[i] = prefix.String()
+		if len(d.LocalNameservers) > 0 {
+			node.Appendf("Public nameserver CIDRs to consider as local: " +
+				"ignored because local nameservers are set")
+		} else {
+			prefixes := make([]string, len(d.PublicNameserverCIDRsAsLocal))
+			for i, prefix := range d.PublicNameserverCIDRsAsLocal {
+				prefixes[i] = prefix.String()
+			}
+			node.Appendf("Public nameserver CIDRs to consider as local: %s",
+				strings.Join(prefixes, ", "))
 		}
-		node.Appendf("Public nameserver CIDRs to consider as local: %s",
-			strings.Join(prefixes, ", "))
+	}
+
+	if len(d.LocalNameservers) > 0 {
+		nameservers := make([]string, len(d.LocalNameservers))
+		for i, addrPort := range d.LocalNameservers {
+			nameservers[i] = addrPort.String()
+		}
+		node.Appendf("Local nameservers: %s", strings.Join(nameservers, ", "))
 	}
 
 	return node
@@ -329,6 +373,11 @@ func (d *DNS) read(r *reader.Reader) (err error) {
 	d.PublicNamesAsLocal = r.CSV("DNS_PUBLIC_NAMES_AS_LOCAL")
 
 	d.PublicNameserverCIDRsAsLocal, err = r.CSVNetipPrefixes("DNS_PUBLIC_NAMESERVER_CIDRS_AS_LOCAL")
+	if err != nil {
+		return err
+	}
+
+	d.LocalNameservers, err = r.CSVNetipAddrPorts("DNS_LOCAL_NAMESERVERS")
 	if err != nil {
 		return err
 	}
